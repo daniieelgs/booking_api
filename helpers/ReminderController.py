@@ -8,10 +8,13 @@ Convenciones:
 - Las horas de antelación son horas **reales** transcurridas (se resta en UTC y se vuelve a la zona del local), así que
   un cambio de hora de verano/invierno de por medio no desplaza el instante por una hora de reloj ingenua.
 - La franja de silencio incluye su inicio y excluye su final (21:00 está dentro; 08:00 ya no).
+- El bloqueo (baja) es **por destino y canal**, no por cliente: un email bloqueado solo corta el recordatorio por
+  email y un teléfono bloqueado solo corta el de WhatsApp. Quien se da de baja por un canal no deja de recibir por el otro
+  (el email del formulario puede ser de una persona y el teléfono de otra).
 - Ninguna función escribe ni lee estado: el barrido (`reminder_sweep`) y la tarea de envío usan estas reglas.
 """
 import datetime
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Mapping, Optional, Sequence, Tuple
 
 import pytz
@@ -37,6 +40,7 @@ SKIP_CANCELLED = 'cancelled'
 SKIP_MOVED = 'moved'
 SKIP_NO_CONTACT = 'no_contact'
 SKIP_OPTED_OUT = 'opted_out'
+SKIP_BLOCKED = 'blocked'  # el destino del canal está bloqueado (baja)
 
 # Motivos por los que una reserva no es elegible (se omite sin crear fila).
 NOT_ELIGIBLE_SYSTEM_DISABLED = 'system_disabled'
@@ -86,10 +90,15 @@ class BookingInfo:
 
 @dataclass(frozen=True)
 class ClientInfo:
-    """Preferencia vigente del cliente (tabla `client`); `None` en `opt_in` = sin respuesta."""
+    """Preferencia vigente del cliente (tabla `client`); `None` en `opt_in` = sin respuesta.
+
+    `email_blocked` y `phone_blocked` dicen si el email o el teléfono **de esta reserva** están en las tablas de
+    destinos bloqueados del local (el llamador los consulta por lotes). No son una propiedad del cliente.
+    """
     opt_in: Optional[bool] = None
-    blocked: bool = False
     opt_in_text_version: Optional[str] = None
+    email_blocked: bool = False
+    phone_blocked: bool = False
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -246,25 +255,25 @@ def booking_opt_in_from_payload(value) -> bool:
 
 
 def apply_consent_decision(client: ClientInfo, new_opt_in: bool) -> ClientInfo:
-    """Aplica la decisión de una reserva a la preferencia del cliente.
+    """Aplica la decisión de una reserva a la preferencia del cliente: la última decisión explícita gana.
 
-    La última decisión explícita gana, salvo el bloqueo: un cliente bloqueado sigue bloqueado y sin aceptar aunque una
-    casilla premarcada diga que sí; el bloqueo solo se levanta de forma explícita (no es cosa de esta función).
+    Los bloqueos no pasan por aquí: viven en las tablas de destinos bloqueados y una casilla marcada nunca los levanta.
     """
-    if client.blocked:
-        return ClientInfo(opt_in=False, blocked=True, opt_in_text_version=client.opt_in_text_version)
-    return ClientInfo(opt_in=bool(new_opt_in), blocked=False, opt_in_text_version=client.opt_in_text_version)
+    return replace(client, opt_in=bool(new_opt_in))
 
 
 def has_consent(booking: BookingInfo, client: ClientInfo) -> Optional[str]:
-    """None si hay consentimiento; si no, el motivo (reserva sin aceptar, cliente que rechazó o bloqueado)."""
+    """None si hay consentimiento; si no, el motivo (reserva sin aceptar o cliente que rechazó)."""
     if not booking.opt_in:
         return NOT_ELIGIBLE_BOOKING_OPT_OUT
-    if client.blocked:
-        return NOT_ELIGIBLE_BLOCKED
     if client.opt_in is False:
         return NOT_ELIGIBLE_CLIENT_OPT_OUT
     return None
+
+
+def is_blocked(channel: str, client: ClientInfo) -> bool:
+    """True si el destino de ese canal (email o teléfono) está bloqueado. No afecta al otro canal."""
+    return client.email_blocked if channel == CHANNEL_EMAIL else client.phone_blocked
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -280,19 +289,25 @@ def _has_destination(channel, booking: BookingInfo):
     return bool(booking.email) if channel == CHANNEL_EMAIL else bool(booking.phone)
 
 
+def _usable(channel, booking: BookingInfo, client: ClientInfo):
+    """Hay destino y no está bloqueado."""
+    return _has_destination(channel, booking) and not is_blocked(channel, client)
+
+
 def resolve_channel(settings: ReminderSettings, booking: BookingInfo, client: ClientInfo,
                     enrolled_channels) -> Optional[str]:
     """Canal efectivo de un cliente, o `None` si no hay forma de avisarle.
 
     WhatsApp solo si el local está en `whatsapp`, el cliente está inscrito en WhatsApp, aceptó de forma explícita (con
-    la versión del texto mostrado) y hay un teléfono válido. Si no, email si está inscrito en email y tiene email.
+    la versión del texto mostrado) y hay un teléfono válido y no bloqueado. Si no, email si está inscrito en email y
+    tiene un email no bloqueado. Un bloqueo en un canal no impide el otro.
     """
     if (settings.channel == CHANNEL_WHATSAPP
             and is_enrolled(settings, CHANNEL_WHATSAPP, enrolled_channels)
             and client.opt_in is True and client.opt_in_text_version
-            and _has_destination(CHANNEL_WHATSAPP, booking)):
+            and _usable(CHANNEL_WHATSAPP, booking, client)):
         return CHANNEL_WHATSAPP
-    if is_enrolled(settings, CHANNEL_EMAIL, enrolled_channels) and _has_destination(CHANNEL_EMAIL, booking):
+    if is_enrolled(settings, CHANNEL_EMAIL, enrolled_channels) and _usable(CHANNEL_EMAIL, booking, client):
         return CHANNEL_EMAIL
     return None
 
@@ -323,6 +338,9 @@ def eligibility_reason(booking: BookingInfo, client: ClientInfo, settings: Remin
     if not any(is_enrolled(settings, c, enrolled_channels) for c in CHANNELS):
         return NOT_ELIGIBLE_NOT_ENROLLED
     if resolve_channel(settings, booking, client, enrolled_channels) is None:
+        # sin canal usable: bloqueado si había destino pero está bloqueado, si no, sin destino
+        if any(_has_destination(c, booking) and is_blocked(c, client) for c in CHANNELS):
+            return NOT_ELIGIBLE_BLOCKED
         return NOT_ELIGIBLE_NO_DESTINATION
     return None
 
@@ -346,6 +364,8 @@ def should_skip(booking: BookingInfo, client: ClientInfo, appointment_start: dat
         return SKIP_NO_CONTACT
     if has_consent(booking, client):
         return SKIP_OPTED_OUT
+    if is_blocked(channel, client):
+        return SKIP_BLOCKED
     if is_too_late(booking.datetime_init, now, settings):
         return SKIP_TOO_LATE
     return None

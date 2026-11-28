@@ -169,17 +169,31 @@ class TestConsent(unittest.TestCase):
         self.assertFalse(rc.apply_consent_decision(client, False).opt_in)
         self.assertTrue(rc.apply_consent_decision(ClientInfo(opt_in=False), True).opt_in)
 
-    def test_block_wins_over_a_later_checked_box(self):
-        result = rc.apply_consent_decision(ClientInfo(opt_in=False, blocked=True), True)
+    def test_a_checked_box_never_lifts_a_block(self):
+        client = ClientInfo(opt_in=False, email_blocked=True, phone_blocked=True)
 
-        self.assertTrue(result.blocked)
-        self.assertFalse(result.opt_in)
+        result = rc.apply_consent_decision(client, True)
+
+        self.assertTrue(result.email_blocked)
+        self.assertTrue(result.phone_blocked)
+        self.assertTrue(rc.is_blocked('email', result))
+        self.assertTrue(rc.is_blocked('whatsapp', result))
 
     def test_has_consent_reasons(self):
         self.assertIsNone(rc.has_consent(booking(), ClientInfo()))
         self.assertEqual(rc.has_consent(booking(opt_in=False), ClientInfo()), rc.NOT_ELIGIBLE_BOOKING_OPT_OUT)
         self.assertEqual(rc.has_consent(booking(), ClientInfo(opt_in=False)), rc.NOT_ELIGIBLE_CLIENT_OPT_OUT)
-        self.assertEqual(rc.has_consent(booking(), ClientInfo(blocked=True)), rc.NOT_ELIGIBLE_BLOCKED)
+
+    def test_blocks_are_not_a_consent_matter(self):
+        self.assertIsNone(rc.has_consent(booking(), ClientInfo(email_blocked=True, phone_blocked=True)))
+
+    def test_block_is_per_channel(self):
+        client = ClientInfo(email_blocked=True)
+
+        self.assertTrue(rc.is_blocked('email', client))
+        self.assertFalse(rc.is_blocked('whatsapp', client))
+        self.assertTrue(rc.is_blocked('whatsapp', ClientInfo(phone_blocked=True)))
+        self.assertFalse(rc.is_blocked('email', ClientInfo(phone_blocked=True)))
 
 
 class TestResolveChannel(unittest.TestCase):
@@ -222,6 +236,29 @@ class TestResolveChannel(unittest.TestCase):
 
         self.assertIsNone(result)
 
+    def test_blocked_email_does_not_stop_whatsapp(self):
+        client = ClientInfo(opt_in=True, opt_in_text_version='v1', email_blocked=True)
+
+        result = rc.resolve_channel(settings(channel='whatsapp'), booking(), client, set())
+
+        self.assertEqual(result, rc.CHANNEL_WHATSAPP)
+
+    def test_blocked_phone_does_not_stop_email(self):
+        client = ClientInfo(opt_in=True, opt_in_text_version='v1', phone_blocked=True)
+
+        result = rc.resolve_channel(settings(channel='whatsapp'), booking(), client, set())
+
+        self.assertEqual(result, rc.CHANNEL_EMAIL)
+
+    def test_blocked_email_on_an_email_local_gives_none(self):
+        self.assertIsNone(rc.resolve_channel(settings(), booking(), ClientInfo(email_blocked=True), set()))
+
+    def test_email_block_does_not_affect_a_different_phone_owner(self):
+        # el email del formulario es de otra persona: su baja no bloquea el teléfono de la reserva
+        client = ClientInfo(opt_in=True, opt_in_text_version='v1', email_blocked=True)
+
+        self.assertFalse(rc.is_blocked('whatsapp', client))
+
     def test_empty_email_is_not_a_destination(self):
         self.assertIsNone(rc.resolve_channel(settings(), booking(email=''), ClientInfo(), set()))
 
@@ -257,7 +294,22 @@ class TestEligibility(unittest.TestCase):
 
     def test_client_rejected_or_blocked(self):
         self.assertEqual(self.reason(client=ClientInfo(opt_in=False)), rc.NOT_ELIGIBLE_CLIENT_OPT_OUT)
-        self.assertEqual(self.reason(client=ClientInfo(opt_in=True, blocked=True)), rc.NOT_ELIGIBLE_BLOCKED)
+
+    def test_blocked_email_on_an_email_local_is_blocked(self):
+        self.assertEqual(self.reason(client=ClientInfo(email_blocked=True)), rc.NOT_ELIGIBLE_BLOCKED)
+
+    def test_blocked_phone_does_not_block_an_email_reminder(self):
+        self.assertIsNone(self.reason(client=ClientInfo(phone_blocked=True)))
+
+    def test_blocked_email_with_no_other_destination_is_blocked_not_no_destination(self):
+        self.assertEqual(self.reason(b=booking(phone=None), client=ClientInfo(email_blocked=True)),
+                         rc.NOT_ELIGIBLE_BLOCKED)
+
+    def test_whatsapp_local_with_blocked_phone_still_reaches_email(self):
+        s = settings(channel='whatsapp')
+        client = ClientInfo(opt_in=True, opt_in_text_version='v1', phone_blocked=True)
+
+        self.assertIsNone(self.reason(s=s, client=client))
 
     def test_client_without_answer_is_eligible_when_the_booking_opted_in(self):
         self.assertIsNone(self.reason(client=ClientInfo(opt_in=None)))
@@ -338,8 +390,15 @@ class TestShouldSkip(unittest.TestCase):
 
     def test_client_opts_out_between_selection_and_send(self):
         self.assertEqual(self.skip_reason(client=ClientInfo(opt_in=False)), rc.SKIP_OPTED_OUT)
-        self.assertEqual(self.skip_reason(client=ClientInfo(blocked=True)), rc.SKIP_OPTED_OUT)
         self.assertEqual(self.skip_reason(b=booking(opt_in=False)), rc.SKIP_OPTED_OUT)
+
+    def test_blocked_destination_of_the_channel_is_skipped(self):
+        self.assertEqual(self.skip_reason(client=ClientInfo(email_blocked=True)), rc.SKIP_BLOCKED)
+        self.assertEqual(self.skip_reason(client=ClientInfo(phone_blocked=True), channel='whatsapp'), rc.SKIP_BLOCKED)
+
+    def test_block_of_the_other_channel_does_not_skip(self):
+        self.assertIsNone(self.skip_reason(client=ClientInfo(phone_blocked=True)))
+        self.assertIsNone(self.skip_reason(client=ClientInfo(email_blocked=True), channel='whatsapp'))
 
     def test_too_late(self):
         self.assertEqual(self.skip_reason(now=aware(2030, 6, 11, 11, 1)), rc.SKIP_TOO_LATE)
