@@ -4,6 +4,8 @@
 .env.test
 public
 migrations
+# el DDL versionado de producción vive en docs/migrations (ver docs/migrations/README.md)
+!/docs/migrations/
 __pycache__
 .pytest_cache
 instance

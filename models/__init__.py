@@ -14,3 +14,8 @@ from models.timetable import TimetableModel
 from models.local_settings import LocalSettingsModel
 from models.smtp_settings import SmtpSettingsModel
 from models.closed import ClosedModel
+from models.client import ClientModel
+from models.reminder import ReminderModel
+from models.reminder_enrollment import ReminderEnrollmentModel
+from models.blocked_email import BlockedEmailModel
+from models.blocked_phone import BlockedPhoneModel

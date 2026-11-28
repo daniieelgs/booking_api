@@ -9,11 +9,16 @@ from flask_jwt_extended import JWTManager
 from sqlalchemy.pool import StaticPool
 
 # every model must be imported before create_all()
+import models.blocked_email  # noqa: F401
+import models.blocked_phone  # noqa: F401
 import models.booking  # noqa: F401
+import models.client  # noqa: F401
 import models.closed  # noqa: F401
 import models.file  # noqa: F401
 import models.local  # noqa: F401
 import models.local_settings  # noqa: F401
+import models.reminder  # noqa: F401
+import models.reminder_enrollment  # noqa: F401
 import models.service  # noqa: F401
 import models.service_booking  # noqa: F401
 import models.session_token  # noqa: F401

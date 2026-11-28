@@ -1,6 +1,10 @@
 -- Reseteo de la base de datos 'bbdd'
 
 -- Eliminar tablas si existen
+DROP TABLE IF EXISTS reminder;
+DROP TABLE IF EXISTS reminder_enrollment;
+DROP TABLE IF EXISTS blocked_email;
+DROP TABLE IF EXISTS blocked_phone;
 DROP TABLE IF EXISTS image;
 DROP TABLE IF EXISTS session_token;
 DROP TABLE IF EXISTS user_session;
@@ -10,6 +14,7 @@ DROP TABLE IF EXISTS service;
 DROP TABLE IF EXISTS work_group_worker;
 DROP TABLE IF EXISTS work_group;
 DROP TABLE IF EXISTS booking;
+DROP TABLE IF EXISTS client;
 DROP TABLE IF EXISTS worker;
 DROP TABLE IF EXISTS status;
 DROP TABLE IF EXISTS weekday;
@@ -100,6 +105,16 @@ CREATE TABLE local_settings (
     cancel_link VARCHAR(500),
     update_link VARCHAR(500),
     booking_timeout INT,
+    reminder_enabled BOOLEAN NOT NULL DEFAULT 0,
+    reminder_activated_at DATETIME NULL,
+    reminder_channel VARCHAR(10) NOT NULL DEFAULT 'email',
+    reminder_rollout_mode VARCHAR(10) NOT NULL DEFAULT 'allowlist',
+    reminder_rollout_percent INT NOT NULL DEFAULT 0,
+    reminder_hours_before INT NOT NULL DEFAULT 24,
+    reminder_quiet_start TIME NULL DEFAULT '21:00:00',
+    reminder_quiet_end TIME NULL DEFAULT '08:00:00',
+    reminder_min_minutes INT NOT NULL DEFAULT 60,
+    reminder_buttons VARCHAR(20) NOT NULL DEFAULT 'cancel',
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL,
     FOREIGN KEY (local_id) REFERENCES local(id) ON DELETE CASCADE
@@ -235,6 +250,26 @@ CREATE TABLE status(
     name VARCHAR(45)
 );
 
+-- Recordatorios: cliente de un local reconocido por su teléfono (ver docs/migrations/reminders-M2-client.sql)
+CREATE TABLE client (
+    id INT NOT NULL AUTO_INCREMENT,
+    local_id CHAR(32) NOT NULL,
+    phone_norm VARCHAR(20) NOT NULL,
+    reminder_opt_in BOOLEAN NULL,
+    reminder_opt_in_at DATETIME NULL,
+    reminder_opt_in_source VARCHAR(20) NULL,
+    reminder_opt_in_text_version VARCHAR(20) NULL,
+    bookings_12m INT NOT NULL DEFAULT 0,
+    active_months_12m INT NOT NULL DEFAULT 0,
+    last_booking_at DATETIME NULL,
+    datetime_created DATETIME NOT NULL,
+    datetime_updated DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_client_local_phone UNIQUE (local_id, phone_norm),
+    KEY ix_client_local_last_booking (local_id, last_booking_at),
+    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
+);
+
 -- Creación de la tabla 'booking'
 CREATE TABLE booking (
     id INT PRIMARY KEY AUTO_INCREMENT,
@@ -252,10 +287,83 @@ CREATE TABLE booking (
     email_updated BOOLEAN NOT NULL DEFAULT 0,
     uuid_log CHAR(36) NOT NULL,
     server_name VARCHAR(100),
+    client_id INT NULL,
+    reminder_opt_in BOOLEAN NOT NULL DEFAULT 0,
+    reminder_opt_in_at DATETIME NULL,
+    reminder_opt_in_text_version VARCHAR(20) NULL,
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL,
+    KEY ix_booking_status_datetime_init (status_id, datetime_init),
+    KEY ix_booking_client_id (client_id),
     FOREIGN KEY (status_id) REFERENCES status(id),
-    FOREIGN KEY (worker_id) REFERENCES worker(id) ON DELETE CASCADE
+    FOREIGN KEY (worker_id) REFERENCES worker(id) ON DELETE CASCADE,
+    FOREIGN KEY (client_id) REFERENCES client(id) ON DELETE SET NULL
+);
+
+-- Recordatorios (ver docs/migrations/reminders-M4-reminder-tables.sql)
+CREATE TABLE reminder (
+    id INT NOT NULL AUTO_INCREMENT,
+    booking_id INT NOT NULL,
+    client_id INT NULL,
+    local_id CHAR(32) NOT NULL,
+    channel VARCHAR(10) NOT NULL,
+    appointment_start DATETIME NOT NULL,
+    status VARCHAR(10) NOT NULL DEFAULT 'pending',
+    attempts INT NOT NULL DEFAULT 0,
+    next_attempt_at DATETIME NULL,
+    claimed_at DATETIME NULL,
+    sent_at DATETIME NULL,
+    message_id VARCHAR(255) NULL,
+    skip_reason VARCHAR(20) NULL,
+    last_error TEXT NULL,
+    datetime_created DATETIME NOT NULL,
+    datetime_updated DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_reminder_booking_start UNIQUE (booking_id, appointment_start),
+    KEY ix_reminder_status_next_attempt (status, next_attempt_at),
+    KEY ix_reminder_local_status (local_id, status),
+    FOREIGN KEY (booking_id) REFERENCES booking (id) ON DELETE CASCADE,
+    FOREIGN KEY (client_id) REFERENCES client (id) ON DELETE SET NULL,
+    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
+);
+
+CREATE TABLE reminder_enrollment (
+    id INT NOT NULL AUTO_INCREMENT,
+    client_id INT NOT NULL,
+    channel VARCHAR(10) NOT NULL,
+    source VARCHAR(20) NOT NULL,
+    enrolled_at DATETIME NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    datetime_updated DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_enrollment_client_channel UNIQUE (client_id, channel),
+    FOREIGN KEY (client_id) REFERENCES client (id) ON DELETE CASCADE
+);
+
+CREATE TABLE blocked_email (
+    id INT NOT NULL AUTO_INCREMENT,
+    local_id CHAR(32) NOT NULL,
+    email_norm VARCHAR(100) NOT NULL,
+    source VARCHAR(20) NOT NULL,
+    blocked_at DATETIME NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    datetime_updated DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_blocked_email_local_email UNIQUE (local_id, email_norm),
+    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
+);
+
+CREATE TABLE blocked_phone (
+    id INT NOT NULL AUTO_INCREMENT,
+    local_id CHAR(32) NOT NULL,
+    phone_norm VARCHAR(20) NOT NULL,
+    source VARCHAR(20) NOT NULL,
+    blocked_at DATETIME NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    datetime_updated DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_blocked_phone_local_phone UNIQUE (local_id, phone_norm),
+    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
 );
 
 -- Creación de la tabla 'service_booking'
