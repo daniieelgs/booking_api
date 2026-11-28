@@ -58,10 +58,35 @@ def create(a):
     if a.dry_run:
         print('DRY RUN: gh', ' '.join(cmd))
         return
+    duplicate = find_duplicate(a.title)
+    if duplicate:
+        sys.exit('Ya existe la issue #%s con el mismo título (%s); no se crea otra.' % duplicate)
     url = gh(*cmd)
     print(url)
     if CONFIG.get('project_number'):
-        gh('project', 'item-add', str(CONFIG['project_number']), '--owner', CONFIG['owner'], '--url', url)
+        add_to_project(url)
+
+
+def find_duplicate(title):
+    """Devuelve (número, estado) de una issue con exactamente el mismo título, o None."""
+    found = json.loads(gh('issue', 'list', '--state', 'all', '--limit', '300', '--search',
+                          'in:title ' + title, '--json', 'number,title,state'))
+    for issue in found:
+        if issue['title'].strip().lower() == title.strip().lower():
+            return issue['number'], issue['state']
+    return None
+
+
+def add_to_project(url):
+    """Añade la issue al tablero. Si el tablero ya la tiene (lo hace una automatización), no es un error.
+
+    Antes, este fallo abortaba el script con la issue ya creada y el reintento la duplicaba.
+    """
+    cmd = ['gh', 'project', 'item-add', str(CONFIG['project_number']), '--owner', CONFIG['owner'], '--url', url]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8')
+    if r.returncode and 'already exists' not in r.stderr.lower():
+        sys.exit('La issue se creó (%s) pero no se pudo añadir al tablero: %s. NO reintentes create.'
+                 % (url, r.stderr.strip()))
 
 
 def audit(_):
