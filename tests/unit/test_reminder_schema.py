@@ -296,6 +296,8 @@ class TestCatalogs(ReminderSchemaTestCase):
 
         self.add_commit(self.reminder(self.booking(), channel='sms'))
 
+        self.assertEqual(ReminderModel.query.one().channel, 'sms')
+
     def test_a_catalog_value_in_use_cannot_be_deleted(self):
         self.add_commit(self.reminder(self.booking()))
 
