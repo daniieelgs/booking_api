@@ -24,6 +24,17 @@ Todo es aditivo: el código antiguo del otro servidor ignora lo nuevo. Orden: M1
 - **Botones del mensaje** (cancelar, cambiar) los decide la plantilla del email o de WhatsApp, no un ajuste.
 - **Instantes.** Los de reservas son hora local del local, como siempre. `reminder.next_attempt_at` y las marcas `datetime_created` son instantes en UTC.
 
+### Relleno de clientes (después de aplicar M1–M4)
+
+`booking.client_id` queda a NULL en las reservas existentes. `scripts/backfill_clients.py` crea los `client` y lo rellena (ver su cabecera; lógica en `helpers/ClientBackfill.py`). Se ejecuta en el mismo entorno que la API, desde la raíz del repo:
+
+```
+python scripts/backfill_clients.py --dry-run     # no escribe nada: muestra qué haría
+python scripts/backfill_clients.py               # lotes de 500 con 0,2 s de pausa
+```
+
+Es idempotente (repetirlo no cambia nada), trabaja por lotes con una transacción corta cada uno y deja sin cliente las reservas sin teléfono o con un teléfono que no es un móvil utilizable (las cuenta en el resumen). Ejecutar primero con `--dry-run` y revisar el resumen. No toca el consentimiento: los clientes del relleno son solo identidad.
+
 ### Antes de aplicar en producción (la BD la comparten los dos servidores)
 
 1. Backup reciente (`docs/db-backups.md`) y horas de baja carga, fuera del horario de apertura.
