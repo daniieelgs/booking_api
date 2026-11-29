@@ -5,10 +5,10 @@
     1. Nuevo campo opcional en el cuerpo: `reminder_opt_in` (bool). `true` = el cliente marcó la casilla de recordatorios; `false` = la rechazó de forma explícita; si se omite no se registra ninguna decisión y la reserva no recibirá recordatorios. La respuesta no cambia.
     2. El servidor guarda una copia del texto de la casilla vigente en ese momento (el de `GET /reminder/local/{local_id}/consent`); el cliente no envía el texto.
     3. Si el teléfono es un móvil utilizable, la reserva se enlaza a su cliente (por local y teléfono normalizado).
-    4. Con `REMINDER_ENABLED` apagado no se registra ni la decisión ni el cliente (el campo se acepta y se ignora).
+    4. Con `REMINDER_ENABLED` apagado no se registra la decisión (el campo se acepta y se ignora), pero el vínculo con el cliente se mantiene siempre.
 
 - **PUT | PATCH | api/v1/booking** y **PUT | PATCH | api/v1/booking/{id}** (recordatorios, #133) :
-    1. Sin cambios en el contrato. Si cambia `client_tlf`, el backend actualiza el vínculo de la reserva con su cliente (el consentimiento de la reserva no cambia). Con el sistema apagado no hace nada.
+    1. Sin cambios en el contrato. Si cambia `client_tlf`, el backend actualiza el vínculo de la reserva con su cliente (el consentimiento de la reserva no cambia). El vínculo se mantiene siempre, esté o no activado el sistema de recordatorios.
 
 - **GET | api/v1/reminder/local/{local_id}/consent** (público) :
     1. Response format

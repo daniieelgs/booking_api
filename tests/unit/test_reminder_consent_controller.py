@@ -216,19 +216,25 @@ class TestSystemSwitchOff(ConsentControllerTestCase):
 
         self.assertEqual(rcc.public_reminder_info(A), {'reminders_enabled': False, 'consent_text': 'Texto A'})
 
-    def test_nothing_is_registered(self):
+    def test_the_consent_is_not_recorded_but_the_client_is_still_linked(self):
         booking = self.booking()
 
         rcc.register_booking_reminder_data(booking, A, True)
 
-        self.assertEqual((ClientModel.query.count(), ReminderConsentModel.query.count()), (0, 0))
+        self.assertEqual((ClientModel.query.count(), ReminderConsentModel.query.count()), (1, 0))
+        db.session.expire_all()
+        self.assertEqual(db.session.get(BookingModel, booking.id).client_id, ClientModel.query.one().id)
 
-    def test_the_client_is_not_synced(self):
-        booking = self.booking()
-
+    def test_the_client_link_is_always_kept_up_to_date(self):
+        booking = self.booking('600000000')
         rcc.sync_booking_client(booking, A)
 
-        self.assertEqual(ClientModel.query.count(), 0)
+        booking.client_tlf = '611111111'
+        db.session.commit()
+        rcc.sync_booking_client(booking, A)
+
+        db.session.expire_all()
+        self.assertEqual(ClientModel.query.get(db.session.get(BookingModel, booking.id).client_id).phone_norm, '34611111111')
 
 
 class TestSyncBookingClient(ConsentControllerTestCase):

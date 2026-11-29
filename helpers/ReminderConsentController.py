@@ -5,7 +5,9 @@ Lo que escribe el `POST` público de la reserva y la baja del email, sobre las t
 - `reminder_consent`: la decisión de la casilla de ESA reserva, con una copia del texto vigente. Sin fila = no acepta.
 - `blocked_email`: baja por destino. Gana sobre cualquier casilla posterior y solo la levanta el salón a mano.
 
-Con el interruptor general `REMINDER_ENABLED` apagado no se hace nada de esto (el sistema está inactivo por completo).
+El vínculo reserva-cliente se mantiene SIEMPRE, con o sin recordatorios: `client` ya no es solo del sistema de recordatorios,
+también identifica a los clientes frecuentes para análisis y estudios de clientela. Con el interruptor general
+`REMINDER_ENABLED` apagado no se registra el consentimiento y la API anuncia que no hay recordatorios.
 Nada de esto puede romper una reserva: los fallos se registran en el log y se sigue. Quien llama ya ha confirmado la
 reserva en la BD.
 """
@@ -81,10 +83,8 @@ def sync_booking_client(booking, local_id, _uuid=None) -> None:
 
     - Con un teléfono utilizable la reserva queda enlazada a su cliente (se crea o se reutiliza).
     - Si el teléfono ya no es utilizable, se desenlaza. Si ya está bien enlazada no se escribe nada.
-    No hace nada con el sistema apagado y nunca lanza: una reserva no falla por esto.
+    Se mantiene siempre, esté o no activado el sistema de recordatorios. Nunca lanza: una reserva no falla por esto.
     """
-    if not REMINDER_ENABLED:
-        return
     try:
         phone = normalize_phone(booking.client_tlf)
         current = db.session.get(ClientModel, booking.client_id) if booking.client_id else None
@@ -105,13 +105,11 @@ def sync_booking_client(booking, local_id, _uuid=None) -> None:
 def register_booking_reminder_data(booking, local_id, opt_in: Optional[bool], _uuid=None) -> None:
     """Enlaza la reserva con su cliente y guarda su consentimiento. `opt_in` es `None` si el POST no traía el campo.
 
-    Con `opt_in` explícito (`True` o `False`) se guarda la decisión; sin el campo no se guarda nada (= no acepta).
-    No hace nada con el sistema apagado y nunca lanza.
+    El enlace con el cliente se hace siempre. Con `opt_in` explícito (`True` o `False`) y el sistema encendido se guarda la
+    decisión; sin el campo, o con el sistema apagado, no se guarda nada (= no acepta). Nunca lanza.
     """
-    if not REMINDER_ENABLED:
-        return
     sync_booking_client(booking, local_id, _uuid)
-    if opt_in is None:
+    if opt_in is None or not REMINDER_ENABLED:
         return
     try:
         record_consent(booking, local_id, opt_in)

@@ -314,13 +314,12 @@ class TestSystemSwitchOff(ReminderConsentTestCase):
 
         self.assertEqual(r.json, {'reminders_enabled': False, 'consent_text': 'Mi texto'})
 
-    def test_a_booking_with_the_checkbox_records_nothing_but_is_created(self):
+    def test_a_booking_with_the_checkbox_records_no_consent_but_is_linked_to_its_client(self):
         booking_id, _ = self.create_booking(reminder_opt_in=True)
 
         db.session.expire_all()
         self.assertIsNone(self.consent_of(booking_id))
-        self.assertEqual(ClientModel.query.count(), 0)
-        self.assertIsNone(db.session.get(BookingModel, booking_id).client_id)
+        self.assertEqual(db.session.get(BookingModel, booking_id).client_id, ClientModel.query.one().id)
 
 
 class PhoneChangeHelpers(ReminderConsentTestCase):
@@ -413,13 +412,14 @@ class TestPhoneChangeOnUpdate(PhoneChangeHelpers):
 class TestPhoneChangeWithTheSystemOff(PhoneChangeHelpers):
     system_enabled = False
 
-    def test_nothing_is_created_or_moved_while_the_system_is_off(self):
+    def test_the_client_link_follows_a_phone_change_even_while_the_system_is_off(self):
         booking_id, token = self.create_booking(client_tlf='600000000')
+        first = self.client_of(booking_id)
 
         self.put_user(token, **self.update_data(booking_id, client_tlf='611111111'))
 
-        self.assertEqual(ClientModel.query.count(), 0)
-        self.assertIsNone(self.client_of(booking_id))
+        self.assertNotEqual(self.client_of(booking_id), first)
+        self.assertEqual(self.phones(), {'34600000000', '34611111111'})
 
 
 class TestStaffBooking(ReminderConsentTestCase):
