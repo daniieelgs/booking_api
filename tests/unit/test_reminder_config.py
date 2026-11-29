@@ -100,16 +100,16 @@ class TestSystemConstants(ConfigTestCase):
     def test_defaults(self):
         self.assertEqual(
             (app_globals.DEFAULT_REMINDER_ENABLED, app_globals.DEFAULT_REMINDER_SWEEP_MINUTES,
-             app_globals.DEFAULT_REMINDER_SETTINGS_CACHE_SECONDS, app_globals.DEFAULT_REMINDER_EMAIL_DAILY_BUDGET_PCT,
+             app_globals.DEFAULT_REMINDER_SETTINGS_CACHE_SECONDS, app_globals.DEFAULT_REMINDER_CLAIM_TTL,
              app_globals.DEFAULT_REMINDER_QUEUE, app_globals.DEFAULT_EMAIL_REMINDER_PAGE),
-            (False, 5, 60, 50, 'reminders', 'email_reminder.html'))
+            (False, 5, 60, 600, 'reminders', 'email_reminder.html'))
 
     def test_every_constant_is_documented_in_env_example(self):
         example = (ROOT / '.env.example').read_text(encoding='utf-8')
         names = [n for n in dir(app_globals) if (n.startswith('REMINDER_') or n == 'EMAIL_REMINDER_PAGE')
                  and not n.startswith('DEFAULT_')]
 
-        self.assertGreaterEqual(len(names), 13)
+        self.assertGreaterEqual(len(names), 12)
         for name in names:
             self.assertIn(name + '=', example, name)
 
@@ -124,11 +124,11 @@ class TestSystemConstants(ConfigTestCase):
 
     def test_the_environment_overrides_the_defaults_at_import(self):
         env = dict(os.environ, REMINDER_ENABLED='true', REMINDER_SWEEP_MINUTES='7', REMINDER_QUEUE='other',
-                   REMINDER_EMAIL_DAILY_BUDGET_PCT='30', FLASK_DEBUG='1')
+                   REMINDER_CLAIM_TTL='30', FLASK_DEBUG='1')
         out = subprocess.run([sys.executable, '-I', '-c',
                               'import sys; sys.path.insert(0, %r); import globals as g; '
                               'print(g.REMINDER_ENABLED, g.REMINDER_SWEEP_MINUTES, g.REMINDER_QUEUE, '
-                              'g.REMINDER_EMAIL_DAILY_BUDGET_PCT)' % str(ROOT)],
+                              'g.REMINDER_CLAIM_TTL)' % str(ROOT)],
                              env=env, capture_output=True, text=True, cwd=str(ROOT))
 
         self.assertEqual(out.stdout.strip().splitlines()[-1], 'True 7 other 30', out.stderr[-300:])

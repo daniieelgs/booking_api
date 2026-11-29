@@ -57,6 +57,8 @@ DEFAULT_MIN_MINUTES = 60
 # Texto de la casilla de consentimiento si el local no configura otro (`local_reminder_settings.consent_text`).
 DEFAULT_CONSENT_TEXT = 'Quiero recibir recordatorios de mi cita.'
 CONSENT_TEXT_MAX_LENGTH = 255
+UNSUBSCRIBE_LINK_MAX_LENGTH = 255
+BOOKING_TOKEN_PLACEHOLDER = '{booking_token}'  # marcador del token en los enlaces del correo (como `cancel_link`)
 # Franja de silencio que se recomienda al activar un local (el runbook la inserta en `local_reminder_quiet_hours`).
 SUGGESTED_QUIET_START = datetime.time(21, 0)
 SUGGESTED_QUIET_END = datetime.time(8, 0)
@@ -76,6 +78,7 @@ class ReminderSettings:
     quiet_end: Optional[datetime.time] = None
     min_minutes: int = DEFAULT_MIN_MINUTES
     consent_text: str = DEFAULT_CONSENT_TEXT  # texto de la casilla; se envía al frontend y se copia en cada consentimiento
+    unsubscribe_link: Optional[str] = None  # enlace de baja del email con `{booking_token}`; NULL = el correo sale sin enlace de baja
 
 
 @dataclass(frozen=True)
@@ -161,6 +164,14 @@ def validate_settings(raw: Mapping) -> Tuple[Optional[ReminderSettings], Sequenc
     if not isinstance(consent_text, str) or not consent_text.strip() or len(consent_text) > CONSENT_TEXT_MAX_LENGTH:
         errors.append('consent_text: texto no vacío de hasta %d caracteres' % CONSENT_TEXT_MAX_LENGTH)
 
+    unsubscribe_link = raw.get('unsubscribe_link')
+    if unsubscribe_link is not None and (not isinstance(unsubscribe_link, str)
+                                         or len(unsubscribe_link) > UNSUBSCRIBE_LINK_MAX_LENGTH):
+        errors.append('unsubscribe_link: texto de hasta %d caracteres o NULL' % UNSUBSCRIBE_LINK_MAX_LENGTH)
+    elif unsubscribe_link is not None and not (unsubscribe_link.startswith(('http://', 'https://'))
+                                               and BOOKING_TOKEN_PLACEHOLDER in unsubscribe_link):
+        errors.append('unsubscribe_link: debe ser una URL http(s) que contenga %s (o NULL)' % BOOKING_TOKEN_PLACEHOLDER)
+
     activated_at = raw.get('activated_at')
     if activated_at is not None and not isinstance(activated_at, datetime.datetime):
         errors.append('activated_at: debe ser fecha y hora o NULL')
@@ -170,7 +181,7 @@ def validate_settings(raw: Mapping) -> Tuple[Optional[ReminderSettings], Sequenc
     return ReminderSettings(
         location=location, enabled=bool(enabled), activated_at=activated_at, channel=channel, rollout_mode=mode,
         rollout_percent=percent, hours_before=hours, quiet_start=start, quiet_end=end, min_minutes=minutes,
-        consent_text=consent_text), []
+        consent_text=consent_text, unsubscribe_link=unsubscribe_link), []
 
 
 # --------------------------------------------------------------------------------------------------------------------

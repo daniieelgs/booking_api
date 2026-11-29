@@ -87,7 +87,8 @@ def _load() -> ConfigSnapshot:
     for row, location in rows:
         raw = {'location': location, 'enabled': row.enabled, 'channel': row.channel, 'rollout_mode': row.rollout_mode,
                'rollout_percent': row.rollout_percent, 'hours_before': row.hours_before,
-               'min_minutes': row.min_minutes, 'consent_text': row.consent_text}
+               'min_minutes': row.min_minutes, 'consent_text': row.consent_text,
+               'unsubscribe_link': row.unsubscribe_link}
         window = quiet.get(row.local_id)
         if window is not None:
             raw.update(quiet_start=window.quiet_start, quiet_end=window.quiet_end)

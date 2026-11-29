@@ -103,7 +103,8 @@ DEFAULT_KEYWORDS_PAGES = {
     "WHATSAPP_LINK": "{whatsapp_link}",
     "WEBSITE": "{website}",
     "COMMENT": "{comment}",
-    "UUID_LOG": "{uuid_log}"
+    "UUID_LOG": "{uuid_log}",
+    "UNSUBSCRIBE_LINK": "{unsubscribe_link}"
 }
 
 DEFAULT_TIMEOUT_CONFIRM_BOOKING = 60
@@ -190,7 +191,6 @@ DEFAULT_REMINDER_DB_STATEMENT_TIMEOUT_S = 10  # tope por consulta del barrido
 DEFAULT_REMINDER_RETRY_MINUTES = 15  # espera entre reintentos de un envío fallido
 DEFAULT_REMINDER_MAX_ATTEMPTS = 5  # intentos antes de abandonar un recordatorio
 DEFAULT_REMINDER_CLAIM_TTL = 600  # segundos que dura el claim de un envío antes de considerarlo muerto
-DEFAULT_REMINDER_EMAIL_DAILY_BUDGET_PCT = 50  # % máximo del cupo diario de email que pueden gastar los recordatorios
 DEFAULT_REMINDER_QUEUE = 'reminders'  # cola de Celery propia (worker y beat aparte)
 DEFAULT_EMAIL_REMINDER_PAGE = 'email_reminder.html'
 
@@ -203,7 +203,6 @@ REMINDER_DB_STATEMENT_TIMEOUT_S = int(os.getenv('REMINDER_DB_STATEMENT_TIMEOUT_S
 REMINDER_RETRY_MINUTES = int(os.getenv('REMINDER_RETRY_MINUTES', DEFAULT_REMINDER_RETRY_MINUTES))
 REMINDER_MAX_ATTEMPTS = int(os.getenv('REMINDER_MAX_ATTEMPTS', DEFAULT_REMINDER_MAX_ATTEMPTS))
 REMINDER_CLAIM_TTL = int(os.getenv('REMINDER_CLAIM_TTL', DEFAULT_REMINDER_CLAIM_TTL))
-REMINDER_EMAIL_DAILY_BUDGET_PCT = int(os.getenv('REMINDER_EMAIL_DAILY_BUDGET_PCT', DEFAULT_REMINDER_EMAIL_DAILY_BUDGET_PCT))
 REMINDER_QUEUE = os.getenv('REMINDER_QUEUE', DEFAULT_REMINDER_QUEUE)
 EMAIL_REMINDER_PAGE = os.getenv('EMAIL_REMINDER_PAGE', DEFAULT_EMAIL_REMINDER_PAGE)
 
@@ -543,3 +542,4 @@ class EmailType():
     CONFIRMED_EMAIL = 1
     CANCELLED_EMAIL = 2
     UPDATED_EMAIL = 3
+    REMINDER_EMAIL = 4

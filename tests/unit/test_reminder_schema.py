@@ -108,7 +108,9 @@ class TestDesignPrinciples(ReminderSchemaTestCase):
         nullable = {(t, c['name']) for t in NEW_TABLES for c in inspector.get_columns(t)
                     if c['nullable'] and not c['primary_key']}
 
-        self.assertEqual(nullable, set(), 'las tablas nuevas no deben tener columnas NULL')
+        # única excepción (decisión del dueño): NULL = "sin enlace de baja", como cancel_link/update_link de local_settings
+        self.assertEqual(nullable, {('local_reminder_settings', 'unsubscribe_link')},
+                         'las tablas nuevas no deben tener columnas NULL salvo el enlace opcional')
 
     def test_the_only_nullable_column_added_to_booking_is_the_client_reference(self):
         nullable = {('booking', c['name']) for c in inspect(db.engine).get_columns('booking')
@@ -173,6 +175,7 @@ class TestDefaults(ReminderSchemaTestCase):
         self.assertEqual((s.channel, s.rollout_mode, s.rollout_percent), ('email', 'allowlist', 0))
         self.assertEqual((s.hours_before, s.min_minutes), (24, 60))
         self.assertEqual(s.consent_text, DEFAULT_CONSENT_TEXT)
+        self.assertIsNone(s.unsubscribe_link)  # sin enlace de baja hasta que el dueño lo configure
 
     def test_settings_inserted_with_plain_sql_get_database_defaults(self):
         db.session.execute(text(
@@ -382,6 +385,9 @@ def created_tables(sql):
                        set(re.findall(r'CONSTRAINT (\w+) UNIQUE', body)),
                        set(re.findall(r'^\s+KEY (\w+)', body, re.M)),
                        set(re.findall(r'CONSTRAINT (\w+) CHECK', body)))
+    for table, column in re.findall(r'ALTER TABLE (\w+)\s+ADD COLUMN IF NOT EXISTS (\w+)', sql):  # columnas añadidas después (M5)
+        if table in found:
+            found[table][0].add(column)
     return found
 
 
@@ -394,8 +400,8 @@ class TestVersionedDdlMatchesModels(ReminderSchemaTestCase):
     def test_the_four_revisions_exist(self):
         names = [f.name for f in sql_files()]
 
-        self.assertEqual(len(names), 4)
-        self.assertTrue(all(any(n.startswith('reminders-M%d-' % i) for n in names) for i in range(1, 5)))
+        self.assertEqual(len(names), 5)
+        self.assertTrue(all(any(n.startswith('reminders-M%d-' % i) for n in names) for i in range(1, 6)))
 
     def test_every_new_table_is_created_with_the_same_columns_as_its_model(self):
         created = created_tables(self.sql)
@@ -449,8 +455,18 @@ class TestVersionedDdlMatchesModels(ReminderSchemaTestCase):
         for table, (columns, *_rest) in created_tables(self.sql).items():
             body = re.search(r'CREATE TABLE IF NOT EXISTS %s \((.*?)\n\);' % table, self.sql, re.S).group(1)
             for column in columns - {'id'}:
-                line = re.search(r'^\s+%s [^\n]*' % column, body, re.M).group(0)
-                self.assertIn('NOT NULL', line, '%s.%s' % (table, column))
+                match = re.search(r'^\s+%s [^\n]*' % column, body, re.M)
+                if match is None:  # columna añadida por un ALTER: la comprueba el test siguiente
+                    continue
+                self.assertIn('NOT NULL', match.group(0), '%s.%s' % (table, column))
+
+    def test_the_column_added_by_alter_is_the_optional_unsubscribe_link(self):
+        added = re.findall(r'ALTER TABLE (?!booking\b)(\w+)\s+ADD COLUMN IF NOT EXISTS (\w+) ([^;]*);', self.sql)
+
+        self.assertEqual({(t, c) for t, c, _ in added}, {('local_reminder_settings', 'unsubscribe_link')})
+        for table, column, definition in added:
+            self.assertIn('NULL DEFAULT NULL', definition, '%s.%s' % (table, column))
+            self.assertNotIn('NOT NULL', definition, '%s.%s' % (table, column))
 
     def test_ddl_is_additive_only(self):
         forbidden = re.compile(r'\b(DROP|TRUNCATE|UPDATE)\b|(?<!ON )\bDELETE\b', re.I)  # ON DELETE CASCADE vale

@@ -10,8 +10,9 @@
 | `reminders-M2-client.sql` | `client` | — |
 | `reminders-M3-booking.sql` | `booking.client_id`, índices e FK | M2 |
 | `reminders-M4-reminder-tables.sql` | `reminder_consent`, `reminder`, `reminder_enrollment`, `blocked_email`, `blocked_phone` | M1, M2 |
+| `reminders-M5-unsubscribe-link.sql` | `local_reminder_settings.unsubscribe_link` (enlace de baja del email) | M1 |
 
-Todo es aditivo: el código antiguo del otro servidor ignora lo nuevo. Orden: M1, M2, M3, M4. **No se modifica ninguna tabla existente salvo `booking`**, que gana una sola columna `client_id` (NULL) y dos índices.
+Todo es aditivo: el código antiguo del otro servidor ignora lo nuevo. Orden: M1, M2, M3, M4, M5. **No se modifica ninguna tabla existente salvo `booking`**, que gana una sola columna `client_id` (NULL) y dos índices.
 
 ### Principios del diseño
 
@@ -24,7 +25,7 @@ Todo es aditivo: el código antiguo del otro servidor ignora lo nuevo. Orden: M1
 - **Botones del mensaje** (cancelar, cambiar) los decide la plantilla del email o de WhatsApp, no un ajuste.
 - **Instantes.** Los de reservas son hora local del local, como siempre. `reminder.next_attempt_at` y las marcas `datetime_created` son instantes en UTC.
 
-### Relleno de clientes (después de aplicar M1–M4)
+### Relleno de clientes (después de aplicar M1–M5)
 
 `booking.client_id` queda a NULL en las reservas existentes. `scripts/backfill_clients.py` crea los `client` y lo rellena (ver su cabecera; lógica en `helpers/ClientBackfill.py`). Se ejecuta en el mismo entorno que la API, desde la raíz del repo:
 
@@ -49,4 +50,4 @@ Los ficheros usan `IF NOT EXISTS`, así que se pueden reaplicar. La única sente
 Escritos contra el esquema de producción (`local.id` es `CHAR(32)`).
 
 - **En cada ejecución de la suite**, `tests/unit/test_reminder_schema.py` comprueba sobre SQLite que los ficheros coinciden con los modelos (tablas, columnas, UNIQUE, índices y CHECK), que las tablas nuevas no tienen NULL, que las UNIQUE y los CHECK rechazan lo que deben y que el DDL es solo aditivo.
-- **En una MariaDB 10.5.19 real** (la misma versión que producción), a mano antes de desplegar: cargar el `db/init.sql` anterior, sembrar datos, aplicar M1–M4, reaplicarlos, comparar el esquema con el de un `db/init.sql` nuevo (columnas, tipos, defectos, índices, FK) y probar un `INSERT` sin las columnas nuevas, las UNIQUE, los CHECK y el `EXPLAIN` de la consulta del barrido con volumen. Estado de esta comprobación: ver la descripción de la PR de F1.2.
+- **En una MariaDB 10.5.19 real** (la misma versión que producción), a mano antes de desplegar: cargar el `db/init.sql` anterior, sembrar datos, aplicar M1–M5, reaplicarlos, comparar el esquema con el de un `db/init.sql` nuevo (columnas, tipos, defectos, índices, FK) y probar un `INSERT` sin las columnas nuevas, las UNIQUE, los CHECK y el `EXPLAIN` de la consulta del barrido con volumen. Estado de esta comprobación: ver la descripción de la PR de F1.2.

@@ -321,6 +321,7 @@ CREATE TABLE local_reminder_settings (
     hours_before INT NOT NULL DEFAULT 24,
     min_minutes INT NOT NULL DEFAULT 60,
     consent_text VARCHAR(255) NOT NULL DEFAULT 'Quiero recibir recordatorios de mi cita.',
+    unsubscribe_link VARCHAR(255) NULL DEFAULT NULL,
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL,
     PRIMARY KEY (id),
