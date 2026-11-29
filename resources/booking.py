@@ -45,7 +45,7 @@ from models.status import StatusModel
 from models.timetable import TimetableModel
 from models.weekday import WeekdayModel
 from models.worker import WorkerModel
-from helpers.ReminderConsentController import register_booking_reminder_data
+from helpers.ReminderConsentController import register_booking_reminder_data, sync_booking_client
 from schema import BookingCreateSchema, BookingAdminListSchema, BookingAdminParams, BookingAdminPatchSchema, BookingAdminSchema, BookingAdminWeekParams, BookingListSchema, BookingParams, BookingPatchSchema, BookingSchema, BookingSessionParams, BookingWeekParams, CommentSchema, NewBookingSchema, NotifyParams, PublicBookingListSchema, PublicBookingSchema, StatusSchema, UpdateParams, WorkerBookingSchema
 
 blp = Blueprint('booking', __name__, description='Control de reservas.')
@@ -960,6 +960,8 @@ class BookingSession(MethodView):
             log("Unregistering from cache.", uuid=_uuid)
             unregisterFromCache()
             
+            sync_booking_client(booking, local_id, _uuid=_uuid)
+            
             if notify:
                 log(f"Sending confirmation email for booking '{booking.id}'.", uuid=_uuid)
                 send_confirmed_mail_async(booking.local_id, booking.id, _uuid = _uuid)
@@ -1213,6 +1215,8 @@ class BookingAdmin(MethodView):
             token = generateTokens(booking.id, booking.local_id, refresh_token=True, expire_refresh=exp, user_role=USER_ROLE)
             
             commit()
+            
+            sync_booking_client(booking, booking.local_id, _uuid=_uuid)
             
             log(f"Booking '{booking.id}' created by admin.", uuid=_uuid)
             

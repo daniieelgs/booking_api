@@ -2,6 +2,7 @@
 teléfono, bloqueo por email y baja con el token de la reserva (incluido el token de otro local)."""
 import datetime
 import json
+from unittest import mock
 
 from flask_testing import TestCase
 
@@ -20,6 +21,7 @@ PHONE_NORM = '34600000000'
 
 
 class ReminderConsentTestCase(TestCase):
+    system_enabled = True
 
     def create_app(self):
         app = create_app(config_test)
@@ -27,6 +29,9 @@ class ReminderConsentTestCase(TestCase):
         return app
 
     def setUp(self):
+        patcher = mock.patch('helpers.ReminderConsentController.REMINDER_ENABLED', self.system_enabled)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         db.create_all()
         config_test.config(db=db)
         self.local = configure(self.client, config_test.ADMIN_TOKEN, self.assertEqual, -1)
@@ -172,7 +177,6 @@ class TestClientLink(ReminderConsentTestCase):
 class TestReminderFailuresNeverBreakABooking(ReminderConsentTestCase):
 
     def test_an_error_registering_the_reminder_data_still_creates_the_booking(self):
-        from unittest import mock
         with mock.patch('helpers.ReminderConsentController.resolve_client', side_effect=RuntimeError('boom')):
             r = self.post_booking(reminder_opt_in=True)
 
@@ -297,3 +301,146 @@ class TestUnsubscribe(ReminderConsentTestCase):
 
         self.assertEqual(r.status_code, 405)
         self.assertEqual(BlockedEmailModel.query.count(), 0)
+
+
+class TestSystemSwitchOff(ReminderConsentTestCase):
+    """Con `REMINDER_ENABLED` apagado el sistema está inactivo: ni siquiera la API lo anuncia ni se registra nada."""
+    system_enabled = False
+
+    def test_the_info_endpoint_says_off_even_if_the_local_has_it_enabled(self):
+        self.set_settings(enabled=True, consent_text='Mi texto')
+
+        r = self.client.get(getUrl('reminder', 'local', self.local_id, 'consent'), content_type='application/json')
+
+        self.assertEqual(r.json, {'reminders_enabled': False, 'consent_text': 'Mi texto'})
+
+    def test_a_booking_with_the_checkbox_records_nothing_but_is_created(self):
+        booking_id, _ = self.create_booking(reminder_opt_in=True)
+
+        db.session.expire_all()
+        self.assertIsNone(self.consent_of(booking_id))
+        self.assertEqual(ClientModel.query.count(), 0)
+        self.assertIsNone(db.session.get(BookingModel, booking_id).client_id)
+
+
+class PhoneChangeHelpers(ReminderConsentTestCase):
+
+    def update_data(self, booking_id, **overrides):
+        r = self.client.get(setParams(getUrl('booking', booking_id)), headers={'Authorization': f'Bearer {self.local.refresh_token}'})
+        booking = r.json
+        data = {'client_name': booking['client_name'], 'client_email': booking['client_email'],
+                'client_tlf': booking['client_tlf'], 'datetime_init': booking['datetime_init'].replace('T', ' '),
+                'services_ids': [self.local.services[0]['id']]}
+        data.update(overrides)
+        return data
+
+    def put_user(self, token, **data):
+        return self.client.put(setParams(getUrl('booking'), session=token), data=json.dumps(data),
+                               content_type='application/json')
+
+    def client_of(self, booking_id):
+        db.session.expire_all()
+        return db.session.get(BookingModel, booking_id).client_id
+
+    def phones(self):
+        return {c.phone_norm for c in ClientModel.query}
+
+
+class TestPhoneChangeOnUpdate(PhoneChangeHelpers):
+    """Modificar una reserva (después de crearla) deja `client_id` al día con el teléfono nuevo."""
+
+    def test_user_put_with_a_new_phone_moves_the_booking_to_the_new_client(self):
+        booking_id, token = self.create_booking(client_tlf='600000000')
+        first = self.client_of(booking_id)
+
+        r = self.put_user(token, **self.update_data(booking_id, client_tlf='611111111'))
+
+        self.assertEqual(r.status_code, 200, r.json)
+        self.assertNotEqual(self.client_of(booking_id), first)
+        self.assertEqual(self.phones(), {'34600000000', '34611111111'})
+
+    def test_admin_put_with_a_new_phone_moves_the_booking(self):
+        booking_id, _ = self.create_booking(client_tlf='600000000')
+
+        r = self.client.put(getUrl('booking', booking_id), data=json.dumps(self.update_data(booking_id, client_tlf='622222222', new_status='C')),
+                            headers={'Authorization': f'Bearer {self.local.refresh_token}'}, content_type='application/json')
+
+        self.assertEqual(r.status_code, 200, r.json)
+        db.session.expire_all()
+        self.assertEqual(ClientModel.query.get(self.client_of(booking_id)).phone_norm, '34622222222')
+
+    def test_patch_with_a_new_phone_moves_the_booking(self):
+        booking_id, token = self.create_booking(client_tlf='600000000')
+
+        r = self.client.patch(setParams(getUrl('booking'), session=token), data=json.dumps({'client_tlf': '633333333'}),
+                              content_type='application/json')
+
+        self.assertEqual(r.status_code, 200, r.json)
+        self.assertEqual(ClientModel.query.get(self.client_of(booking_id)).phone_norm, '34633333333')
+
+    def test_the_same_phone_in_another_format_keeps_the_client(self):
+        booking_id, token = self.create_booking(client_tlf='600000000')
+        first = self.client_of(booking_id)
+
+        self.put_user(token, **self.update_data(booking_id, client_tlf='+34600000000'))
+
+        self.assertEqual(self.client_of(booking_id), first)
+        self.assertEqual(ClientModel.query.count(), 1)
+
+    def test_an_update_that_does_not_touch_the_phone_keeps_the_client(self):
+        booking_id, token = self.create_booking(client_tlf='600000000')
+        first = self.client_of(booking_id)
+
+        self.put_user(token, **self.update_data(booking_id, client_name='Otro Nombre'))
+
+        self.assertEqual(self.client_of(booking_id), first)
+
+    def test_a_phone_that_is_not_usable_unlinks_the_booking(self):
+        booking_id, token = self.create_booking(client_tlf='600000000')
+
+        self.put_user(token, **self.update_data(booking_id, client_tlf='912345678'))
+
+        self.assertIsNone(self.client_of(booking_id))
+
+    def test_the_consent_of_the_booking_is_kept_when_the_phone_changes(self):
+        booking_id, token = self.create_booking(client_tlf='600000000', reminder_opt_in=True)
+
+        self.put_user(token, **self.update_data(booking_id, client_tlf='611111111'))
+
+        self.assertIs(self.consent_of(booking_id).accepted, True)
+
+
+class TestPhoneChangeWithTheSystemOff(PhoneChangeHelpers):
+    system_enabled = False
+
+    def test_nothing_is_created_or_moved_while_the_system_is_off(self):
+        booking_id, token = self.create_booking(client_tlf='600000000')
+
+        self.put_user(token, **self.update_data(booking_id, client_tlf='611111111'))
+
+        self.assertEqual(ClientModel.query.count(), 0)
+        self.assertIsNone(self.client_of(booking_id))
+
+
+class TestStaffBooking(ReminderConsentTestCase):
+
+    def test_a_booking_created_by_the_local_is_linked_to_its_client(self):
+        data = self.booking_data(client_tlf='600000000')
+
+        r = self.client.post(getUrl('booking'), data=json.dumps(data),
+                             headers={'Authorization': f'Bearer {self.local.refresh_token}'}, content_type='application/json')
+
+        self.assertEqual(r.status_code, 201, r.json)
+        db.session.expire_all()
+        self.assertEqual(db.session.get(BookingModel, r.json['id']).client_id, ClientModel.query.one().id)
+
+    def test_a_booking_created_by_the_admin_token_is_linked_to_its_client(self):
+        data = self.booking_data(client_tlf='600000000')
+        data['worker_id'] = self.local.workers[0]['id']
+
+        r = self.client.post(getUrl('booking', 'admin'), data=json.dumps(data),
+                             headers={'Authorization': f'Bearer {config_test.ADMIN_TOKEN}'}, content_type='application/json')
+
+        self.assertEqual(r.status_code, 201, r.json)
+        db.session.expire_all()
+        self.assertEqual(db.session.get(BookingModel, r.json['booking']['id']).client_id, ClientModel.query.one().id)

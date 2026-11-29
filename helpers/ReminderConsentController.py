@@ -5,15 +5,16 @@ Lo que escribe el `POST` público de la reserva y la baja del email, sobre las t
 - `reminder_consent`: la decisión de la casilla de ESA reserva, con una copia del texto vigente. Sin fila = no acepta.
 - `blocked_email`: baja por destino. Gana sobre cualquier casilla posterior y solo la levanta el salón a mano.
 
-Nada de esto puede romper una reserva: `register_booking_reminder_data` registra los fallos en el log y sigue. Quien lo
-llama ya ha confirmado la reserva en la BD.
+Con el interruptor general `REMINDER_ENABLED` apagado no se hace nada de esto (el sistema está inactivo por completo).
+Nada de esto puede romper una reserva: los fallos se registran en el log y se sigue. Quien llama ya ha confirmado la
+reserva en la BD.
 """
 from typing import Optional
 
 from sqlalchemy.exc import IntegrityError
 
-from db import addAndCommit, rollback
-from globals import log
+from db import addAndCommit, db, rollback
+from globals import REMINDER_ENABLED, log
 from helpers.PhoneHelper import normalize_phone
 from models.blocked_email import BlockedEmailModel
 from models.client import ClientModel
@@ -38,11 +39,14 @@ def get_reminder_settings(local_id):
 
 
 def public_reminder_info(local_id) -> dict:
-    """Lo que necesita el frontend para pintar la casilla: si hay recordatorios y el texto. Sin ajustes = apagado."""
+    """Lo que necesita el frontend para pintar la casilla: si hay recordatorios y el texto.
+
+    Sin ajustes del local o con el interruptor general apagado, `reminders_enabled` es `False`.
+    """
     settings = get_reminder_settings(local_id)
     if settings is None:
         return {'reminders_enabled': False, 'consent_text': DEFAULT_CONSENT_TEXT}
-    return {'reminders_enabled': bool(settings.enabled), 'consent_text': settings.consent_text}
+    return {'reminders_enabled': bool(REMINDER_ENABLED and settings.enabled), 'consent_text': settings.consent_text}
 
 
 def resolve_client(local_id, phone_norm) -> ClientModel:
@@ -72,23 +76,48 @@ def record_consent(booking, local_id, accepted: bool) -> ReminderConsentModel:
     return consent
 
 
+def sync_booking_client(booking, local_id, _uuid=None) -> None:
+    """Deja `booking.client_id` al día con el teléfono actual de la reserva (tras crearla o modificarla).
+
+    - Con un teléfono utilizable la reserva queda enlazada a su cliente (se crea o se reutiliza).
+    - Si el teléfono ya no es utilizable, se desenlaza. Si ya está bien enlazada no se escribe nada.
+    No hace nada con el sistema apagado y nunca lanza: una reserva no falla por esto.
+    """
+    if not REMINDER_ENABLED:
+        return
+    try:
+        phone = normalize_phone(booking.client_tlf)
+        current = db.session.get(ClientModel, booking.client_id) if booking.client_id else None
+        if phone is None:
+            target_id = None
+        elif current is not None and current.phone_norm == phone and current.local_id == local_id:
+            return
+        else:
+            target_id = resolve_client(local_id, phone).id
+        if booking.client_id != target_id:
+            booking.client_id = target_id
+            addAndCommit(booking)
+    except Exception as e:
+        rollback()
+        log(f"Could not sync the client of booking '{booking.id}'.", uuid=_uuid, level='ERROR', error=e)
+
+
 def register_booking_reminder_data(booking, local_id, opt_in: Optional[bool], _uuid=None) -> None:
     """Enlaza la reserva con su cliente y guarda su consentimiento. `opt_in` es `None` si el POST no traía el campo.
 
-    - Con un teléfono utilizable la reserva se enlaza a su cliente (se cree o no el consentimiento).
-    - Con `opt_in` explícito (`True` o `False`) se guarda la decisión; sin el campo no se guarda nada (= no acepta).
-    Cualquier error se registra y se ignora: una reserva no falla por esto.
+    Con `opt_in` explícito (`True` o `False`) se guarda la decisión; sin el campo no se guarda nada (= no acepta).
+    No hace nada con el sistema apagado y nunca lanza.
     """
+    if not REMINDER_ENABLED:
+        return
+    sync_booking_client(booking, local_id, _uuid)
+    if opt_in is None:
+        return
     try:
-        phone = normalize_phone(booking.client_tlf)
-        if phone:
-            booking.client_id = resolve_client(local_id, phone).id
-            addAndCommit(booking)
-        if opt_in is not None:
-            record_consent(booking, local_id, opt_in)
+        record_consent(booking, local_id, opt_in)
     except Exception as e:
         rollback()
-        log(f"Could not register the reminder data of booking '{booking.id}'.", uuid=_uuid, level='ERROR', error=e)
+        log(f"Could not record the reminder consent of booking '{booking.id}'.", uuid=_uuid, level='ERROR', error=e)
 
 
 def is_email_blocked(local_id, email) -> bool:

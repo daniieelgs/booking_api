@@ -173,6 +173,12 @@ DEFAULT_EXPORT_DATABASE_PERFORMANCE_FILENAME = 'data_test_performance.sql'
 
 #-------------------------------
 
+# Interruptor general de los recordatorios de reserva. Apagado = el sistema no hace nada: no se barre, no se envía, no se
+# registra consentimiento ni se enlaza el cliente, y la API informa de que no hay recordatorios. Se activa a mano, local a
+# local, con `local_reminder_settings`, solo cuando el servidor lo tiene encendido (el secundario lo deja apagado).
+DEFAULT_REMINDER_ENABLED = False
+REMINDER_ENABLED = os.getenv('REMINDER_ENABLED', str(DEFAULT_REMINDER_ENABLED)).strip().lower() in ('1', 'true', 'yes')
+
 DEBUG = os.getenv('FLASK_DEBUG', 'False') == '1' or os.getenv('FLASK_DEBUG', 'False') == 1 or os.getenv('FLASK_DEBUG', 'False') == 'True'
 
 DATABASE_NAME = os.getenv('DATABASE_NAME')

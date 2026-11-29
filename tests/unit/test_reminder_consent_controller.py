@@ -20,6 +20,13 @@ NOW = datetime.datetime(2030, 6, 1, 10, 0)
 
 
 class ConsentControllerTestCase(DbTestCase):
+    system_enabled = True
+
+    def setUp(self):
+        patcher = mock.patch.object(rcc, 'REMINDER_ENABLED', self.system_enabled)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
 
     def seed(self):
         super().seed()
@@ -149,7 +156,7 @@ class TestRegisterBookingReminderData(ConsentControllerTestCase):
 
         self.assertEqual((ClientModel.query.count(), ReminderConsentModel.query.count()), (0, 1))
 
-    def test_errors_are_swallowed_and_logged(self):
+    def test_a_client_error_is_logged_and_does_not_lose_the_consent(self):
         booking = self.booking()
 
         with mock.patch.object(rcc, 'resolve_client', side_effect=RuntimeError('boom')), \
@@ -157,7 +164,16 @@ class TestRegisterBookingReminderData(ConsentControllerTestCase):
             rcc.register_booking_reminder_data(booking, A, True)  # no lanza
 
         self.assertEqual(log.call_args.kwargs['level'], 'ERROR')
-        self.assertEqual(ReminderConsentModel.query.count(), 0)
+        self.assertEqual((ClientModel.query.count(), ReminderConsentModel.query.count()), (0, 1))
+
+    def test_a_consent_error_is_logged_and_never_raised(self):
+        booking = self.booking()
+
+        with mock.patch.object(rcc, 'record_consent', side_effect=RuntimeError('boom')), \
+                mock.patch.object(rcc, 'log') as log:
+            rcc.register_booking_reminder_data(booking, A, True)
+
+        self.assertEqual(log.call_args.kwargs['level'], 'ERROR')
 
 
 class TestBlockEmail(ConsentControllerTestCase):
@@ -189,3 +205,107 @@ class TestBlockEmail(ConsentControllerTestCase):
         with self.assertRaises(ValueError):
             rcc.block_email(A, 'nonsense')
         self.assertFalse(rcc.is_email_blocked(A, None))
+
+
+class TestSystemSwitchOff(ConsentControllerTestCase):
+    """Con `REMINDER_ENABLED` apagado el sistema está inactivo por completo."""
+    system_enabled = False
+
+    def test_public_info_says_off_even_if_the_local_is_enabled(self):
+        self.settings(A, enabled=True, consent_text='Texto A')
+
+        self.assertEqual(rcc.public_reminder_info(A), {'reminders_enabled': False, 'consent_text': 'Texto A'})
+
+    def test_nothing_is_registered(self):
+        booking = self.booking()
+
+        rcc.register_booking_reminder_data(booking, A, True)
+
+        self.assertEqual((ClientModel.query.count(), ReminderConsentModel.query.count()), (0, 0))
+
+    def test_the_client_is_not_synced(self):
+        booking = self.booking()
+
+        rcc.sync_booking_client(booking, A)
+
+        self.assertEqual(ClientModel.query.count(), 0)
+
+
+class TestSyncBookingClient(ConsentControllerTestCase):
+
+    def reload(self, booking):
+        db.session.expire_all()
+        return db.session.get(BookingModel, booking.id)
+
+    def test_links_a_booking_without_client(self):
+        booking = self.booking('600000000')
+
+        rcc.sync_booking_client(booking, A)
+
+        self.assertEqual(self.reload(booking).client_id, ClientModel.query.one().id)
+
+    def test_a_new_phone_moves_the_booking_to_another_client(self):
+        booking = self.booking('600000000')
+        rcc.sync_booking_client(booking, A)
+        first = self.reload(booking).client_id
+
+        booking.client_tlf = '611 111 111'
+        db.session.commit()
+        rcc.sync_booking_client(booking, A)
+
+        second = self.reload(booking).client_id
+        self.assertNotEqual(first, second)
+        self.assertEqual({c.phone_norm for c in ClientModel.query}, {'34600000000', '34611111111'})  # el viejo no se borra
+
+    def test_the_same_phone_in_another_format_changes_nothing(self):
+        booking = self.booking('600000000')
+        rcc.sync_booking_client(booking, A)
+        before = self.reload(booking)
+        stamp = before.datetime_updated
+
+        booking.client_tlf = '+34 600 000 000'
+        rcc.sync_booking_client(booking, A)
+
+        self.assertEqual(self.reload(booking).datetime_updated, stamp)  # sin escritura
+        self.assertEqual(ClientModel.query.count(), 1)
+
+    def test_a_phone_that_is_no_longer_usable_unlinks_the_booking(self):
+        booking = self.booking('600000000')
+        rcc.sync_booking_client(booking, A)
+
+        booking.client_tlf = '912345678'
+        db.session.commit()
+        rcc.sync_booking_client(booking, A)
+
+        self.assertIsNone(self.reload(booking).client_id)
+
+    def test_the_new_phone_reuses_an_existing_client(self):
+        other = rcc.resolve_client(A, '34611111111')
+        booking = self.booking('600000000')
+        rcc.sync_booking_client(booking, A)
+
+        booking.client_tlf = '611111111'
+        db.session.commit()
+        rcc.sync_booking_client(booking, A)
+
+        self.assertEqual(self.reload(booking).client_id, other.id)
+        self.assertEqual(ClientModel.query.count(), 2)
+
+    def test_the_consent_of_the_booking_stays_with_the_booking(self):
+        booking = self.booking('600000000')
+        rcc.register_booking_reminder_data(booking, A, True)
+
+        booking.client_tlf = '611111111'
+        db.session.commit()
+        rcc.sync_booking_client(booking, A)
+
+        self.assertEqual(ReminderConsentModel.query.filter_by(booking_id=booking.id).one().accepted, True)
+
+    def test_errors_are_logged_and_never_raised(self):
+        booking = self.booking('600000000')
+
+        with mock.patch.object(rcc, 'resolve_client', side_effect=RuntimeError('boom')), \
+                mock.patch.object(rcc, 'log') as log:
+            rcc.sync_booking_client(booking, A)
+
+        self.assertEqual(log.call_args.kwargs['level'], 'ERROR')
