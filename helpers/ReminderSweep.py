@@ -37,6 +37,7 @@ import globals as app_globals
 from db import db
 from helpers import ReminderClaim as rcl
 from helpers import ReminderConfig as cfg
+from helpers import ReminderMonitor as monitor
 from helpers import ReminderController as rc
 from helpers.ReminderSender import utc_to_local_naive
 from helpers.Database import delete_key_value_cache, set_key_if_absent
@@ -69,6 +70,11 @@ class SweepStats:
     enqueued: int = 0  # tareas de envío encoladas
     recovered: int = 0  # claims caducados rescatados
     errors: int = 0
+    retrying: int = 0  # `pending` con algún intento fallido (ver `ReminderMonitor`)
+    overdue: int = 0  # ya tocaban hace más de REMINDER_ALERT_OVERDUE_MINUTES y no han salido
+    sending_expired: int = 0  # `sending` con el claim caducado tras el rescate
+    abandoned_recent: int = 0  # abandonados desde el barrido anterior
+    alerts: list = field(default_factory=list)  # códigos de los avisos que han saltado en esta pasada
     queries: int = 0
     seconds: float = 0.0
     skipped: Counter = field(default_factory=Counter)  # por motivo de `eligibility_reason` u otro
@@ -76,7 +82,8 @@ class SweepStats:
     def summary(self) -> str:
         return (f"off={self.off} locked={self.locked} truncated={self.truncated} locals={self.locals} scanned={self.scanned} "
                 f"created={self.created} enqueued={self.enqueued} recovered={self.recovered} errors={self.errors} "
-                f"skipped={dict(self.skipped)} queries={self.queries} seconds={self.seconds:.2f}")
+                f"retrying={self.retrying} overdue={self.overdue} sending_expired={self.sending_expired} abandoned={self.abandoned_recent} "
+                f"alerts={self.alerts} skipped={dict(self.skipped)} queries={self.queries} seconds={self.seconds:.2f}")
 
 
 # Se sustituyen en los tests.
@@ -364,7 +371,7 @@ def sweep(enqueue: Callable[[int], None], now: Optional[datetime.datetime] = Non
         return stats
     try:
         with _count_queries(stats):
-            _run(enqueue, now, deadline, stats)
+            _run(enqueue, now, deadline, stats, _uuid)
     finally:
         if lock:
             try:
@@ -376,7 +383,7 @@ def sweep(enqueue: Callable[[int], None], now: Optional[datetime.datetime] = Non
     return stats
 
 
-def _run(enqueue, now, deadline, stats):
+def _run(enqueue, now, deadline, stats, uuid=None):
     try:
         stats.recovered = rcl.recover_expired_claims(now=now, limit=_batch())
     except Exception as e:
@@ -407,3 +414,16 @@ def _run(enqueue, now, deadline, stats):
         db.session.rollback()
         stats.errors += 1
         app_globals.log('Reminder sweep: could not enqueue the due reminders.', level='ERROR', error=e)
+    _monitor(active, now, stats, uuid)
+
+
+def _monitor(active, now, stats, uuid):
+    """Avisos de salud al final de la pasada. Un fallo aquí nunca rompe el barrido."""
+    try:
+        report = monitor.check(now, active, recovered=stats.recovered, _uuid=uuid)
+    except Exception as e:
+        db.session.rollback()
+        app_globals.log('Reminder sweep: the health check failed.', uuid=uuid, level='WARNING', error=e)
+        return
+    stats.retrying, stats.overdue = report.retrying, report.overdue
+    stats.sending_expired, stats.abandoned_recent, stats.alerts = report.sending_expired, report.abandoned_recent, report.alerts
