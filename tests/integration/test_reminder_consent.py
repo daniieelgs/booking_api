@@ -29,7 +29,7 @@ class ReminderConsentTestCase(TestCase):
         return app
 
     def setUp(self):
-        patcher = mock.patch('helpers.ReminderConsentController.REMINDER_ENABLED', self.system_enabled)
+        patcher = mock.patch('globals.REMINDER_ENABLED', self.system_enabled)
         patcher.start()
         self.addCleanup(patcher.stop)
         db.create_all()
