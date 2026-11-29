@@ -29,3 +29,15 @@ curl -X POST "https://<api>/api/v1/files/pages" -H "Authorization: Bearer <token
 
 **Avisos.** Si la plantilla tiene un enlace **visible** (fuera de comentarios HTML) cuyo ajuste está vacío, el correo se envía igualmente pero el log registra `The page '<pagina>' shows {marcador} but the setting '<ajuste>' is empty` (un aviso por correo y enlace). Los marcadores dentro de comentarios (botones desactivados) o de un bloque opcional ya eliminado no avisan. Un `{cancel_link}` visible con `local_settings.cancel_link` vacío es un fallo de configuración: el botón de cancelar del recordatorio saldría sin destino.
 
+## Recordatorio de cita (tipo `REMINDER_EMAIL`)
+
+Es un correo más (misma rotación de proveedores SMTP y mismas cuotas por local que los demás, **sin presupuesto aparte**), pero con garantías distintas a las de los emails de reserva, porque aquí lo peor no es perder un recordatorio sino enviar dos:
+
+- **Cola y worker propios.** Va por la cola `reminders` y la consume el `reminder-worker` (ver [`infrastructure.md`](infrastructure.md#recordatorios-de-reserva-contenedores-aislados)); una ráfaga de recordatorios no retrasa a los emails de reserva (`priority`). El requisito innegociable de arriba (toda reserva acaba con su email) sigue gobernado por el `worker` de siempre.
+- **A lo sumo uno por reserva y hora de cita.** La BD manda: una fila `reminder` por `(reserva, hora de cita)` (`UNIQUE`) y un *claim* atómico antes de enviar (`pending` → `sending`), así que una tarea entregada dos veces, dos barridos o los dos servidores a la vez envían **un** correo. Un cambio de hora de la cita es otro recordatorio.
+- **Revalidación justo antes de enviar.** Reserva confirmada y a la misma hora, email válido, consentimiento vigente, email no bloqueado y más de `min_minutes` de antelación; si no, la fila pasa a su estado terminal y no sale nada.
+- **Reintentos lineales, sin Celery.** Si el envío falla, la fila vuelve a `pending` con espera `REMINDER_RETRY_MINUTES` × nº de intento y el barrido la reencola; tras `REMINDER_MAX_ATTEMPTS` queda `abandoned` (no se reenvía). La tarea no usa reintentos de Celery (`max_retries=0`).
+- **Riesgo conocido y aceptado.** Si el worker muere **justo** después de que el proveedor SMTP acepte el mensaje y antes de marcar `sent`, el rescate del claim (a los `REMINDER_CLAIM_TTL` segundos) reintentará y puede duplicarlo. Es el precio de no perder nunca un recordatorio; el barrido lo avisa (`Reminder alert [recovered]`).
+- **Plantilla** `email_reminder.html` por local (ver la sección anterior), con enlace de baja opcional (`local_reminder_settings.unsubscribe_link`) y botón de cancelar con el token de la reserva.
+- **Avisos.** Proveedores caídos o sin cuota, recordatorios abandonados, claims atascados y cola retrasada dejan líneas `Reminder alert [...]` en el log; el detalle y qué hacer en cada caso, en [`reminders.md`](reminders.md#avisos-automáticos-log-y-comprobaciones-desde-fuera).
+

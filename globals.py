@@ -191,6 +191,8 @@ DEFAULT_REMINDER_DB_STATEMENT_TIMEOUT_S = 10  # tope por consulta del barrido
 DEFAULT_REMINDER_RETRY_MINUTES = 15  # espera entre reintentos de un envío fallido
 DEFAULT_REMINDER_MAX_ATTEMPTS = 5  # intentos antes de abandonar un recordatorio
 DEFAULT_REMINDER_CLAIM_TTL = 600  # segundos que dura el claim de un envío antes de considerarlo muerto
+DEFAULT_REMINDER_ALERT_RETRYING = 20  # aviso (ERROR en el log) si hay más recordatorios con algún intento fallido que esto
+DEFAULT_REMINDER_ALERT_OVERDUE_MINUTES = 30  # aviso si un recordatorio que ya tocaba lleva más de esto sin enviarse (cola retrasada)
 DEFAULT_REMINDER_QUEUE = 'reminders'  # cola de Celery propia (worker y beat aparte)
 DEFAULT_REMINDER_WORKER_NAME = 'reminders'  # prefijo del nodo del worker de recordatorios (`reminders@host`); /health lo distingue del worker de emails
 DEFAULT_EMAIL_REMINDER_PAGE = 'email_reminder.html'
@@ -204,6 +206,8 @@ REMINDER_DB_STATEMENT_TIMEOUT_S = int(os.getenv('REMINDER_DB_STATEMENT_TIMEOUT_S
 REMINDER_RETRY_MINUTES = int(os.getenv('REMINDER_RETRY_MINUTES', DEFAULT_REMINDER_RETRY_MINUTES))
 REMINDER_MAX_ATTEMPTS = int(os.getenv('REMINDER_MAX_ATTEMPTS', DEFAULT_REMINDER_MAX_ATTEMPTS))
 REMINDER_CLAIM_TTL = int(os.getenv('REMINDER_CLAIM_TTL', DEFAULT_REMINDER_CLAIM_TTL))
+REMINDER_ALERT_RETRYING = int(os.getenv('REMINDER_ALERT_RETRYING', DEFAULT_REMINDER_ALERT_RETRYING))
+REMINDER_ALERT_OVERDUE_MINUTES = int(os.getenv('REMINDER_ALERT_OVERDUE_MINUTES', DEFAULT_REMINDER_ALERT_OVERDUE_MINUTES))
 REMINDER_QUEUE = os.getenv('REMINDER_QUEUE', DEFAULT_REMINDER_QUEUE)
 REMINDER_WORKER_NAME = os.getenv('REMINDER_WORKER_NAME', DEFAULT_REMINDER_WORKER_NAME)
 

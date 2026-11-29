@@ -131,6 +131,28 @@ SELECT r.id, r.booking_id, r.appointment_start, r.status, r.attempts, r.next_att
 
 Los motivos de cada fallo no están en la BD sino en el log (`Reminder '<id>' failed (attempt N)`, `... skipped: <motivo>`, `Reminder sweep: ...` con los contadores de cada pasada).
 
+### Avisos automáticos (log) y comprobaciones desde fuera
+
+Cada envío deja su rastro en el log con el uuid de la tarea (`Reminder '<id>' sent.`, `failed (attempt N); status: ...`, `skipped: <motivo>`). Al final de **cada barrido**, además, se comprueban unos pocos contadores baratos y, si algo va mal, se escribe una línea que se encuentra con un solo `grep "Reminder alert"` en el log del `reminder-worker`:
+
+| Aviso | Nivel | Salta cuando | Qué hacer |
+|---|---|---|---|
+| `[retrying]` | ERROR | hay más de `REMINDER_ALERT_RETRYING` (20) recordatorios con algún intento fallido | Proveedores SMTP caídos o sin cuota ([`email-system.md`](email-system.md)); mira el log de `failed`. |
+| `[abandoned]` | ERROR | un recordatorio ha agotado sus intentos desde el barrido anterior (se mira hasta dos intervalos atrás) | Mira por qué falló cada intento; el recordatorio **no se reenvía** solo. |
+| `[sending_expired]` | ERROR | quedan filas `sending` con el claim caducado **después** del rescate del propio barrido | El rescate no funciona: revisa el log del barrido (`errors=`). |
+| `[recovered]` | WARNING | el barrido rescató claims caducados | Un worker murió a mitad de un envío (reinicio, memoria): posible duplicado. Mira el contenedor. |
+| `[overdue]` | ERROR | hay recordatorios que ya tocaban hace más de `REMINDER_ALERT_OVERDUE_MINUTES` (30) y siguen sin enviarse | Worker atascado o cola retrasada (`LLEN reminders` en Redis, ver `infrastructure.md`). |
+
+Solo cuentan los **locales activados**; el `overdue` ignora a los que están en su franja de silencio o acaban de salir de ella (lo que venció durante el silencio sale al terminar, no es un retraso). Cada línea de barrido (`Reminder sweep: ...`) lleva también los contadores `retrying`, `overdue`, `sending_expired`, `abandoned` y la lista `alerts`. Los umbrales se ajustan con `REMINDER_ALERT_RETRYING` y `REMINDER_ALERT_OVERDUE_MINUTES` (`.env.example`).
+
+**Qué no cubre el log: el worker parado.** El barrido corre **dentro** del `reminder-worker`: si está parado o colgado no hay barrido ni aviso. Eso se vigila desde fuera:
+
+```
+scripts/smoke_test.sh --url <api> --reminder-worker docker-reminder-worker-1 --expect-reminders on [--sudo]
+```
+
+Comprueba que `REMINDER_ENABLED` vale lo esperado **en ese servidor** (lee el valor dentro del contenedor, con el mismo `.env` que usan los procesos): `off` en el secundario y en el primario mientras no haya ningún local activado, `on` en el primario cuando los recordatorios estén en marcha; con `on`, además, que el worker de recordatorios (`reminders@host`) contesta al ping. Úsalo tras cada despliegue. El healthcheck del contenedor (con `autoheal` en el primario) y `scripts/reminder_review.py` (`due_now` creciendo) completan la vigilancia. **`/health` no incluye nada de esto a propósito**: un fallo de recordatorios no debe degradar la API de las reservas.
+
 ## 6. Despliegue gradual
 
 `scripts/reminder_rollout.py` (ver su cabecera; lógica en `helpers/ReminderRollout.py`). Siempre con `--local ID_DEL_LOCAL`; lo que escribe pide `--yes` o `--dry-run`. La inscripción es persistente y auditable (`reminder_enrollment.source`); subir el porcentaje **solo añade** y no toca ningún recordatorio ya creado.
@@ -211,8 +233,8 @@ COMMIT;
 | Síntoma | Qué mirar |
 |---|---|
 | No se crea ninguna fila | ¿`REMINDER_ENABLED=true` y servicios reiniciados? ¿Fila de ajustes con `enabled=1` y válida (en el log: `Invalid reminder settings for local`)? ¿Hay clientes inscritos (`list`)? ¿La reserva tiene consentimiento aceptado (casilla del frontend desplegada)? ¿El envío ideal ya pasó antes de la marca de activación? |
-| Se crean filas pero no salen (`due_now` crece) | Worker de la cola `reminders` parado o sin conexión a Redis; local en franja de silencio; sistema o local apagado. |
-| `sending_expired` no baja | El worker muere durante el envío (memoria, reinicios). El claim caduca a los `REMINDER_CLAIM_TTL` segundos (600) y el barrido lo rescata. |
-| `abandoned` / `retrying` altos | Proveedores SMTP caídos o sin cuota (log de `mail_local_sender`); plantilla mal subida (el render falla). |
+| Se crean filas pero no salen (`due_now` crece) | Worker de la cola `reminders` parado o sin conexión a Redis (aviso `[overdue]`); local en franja de silencio; sistema o local apagado. |
+| `sending_expired` no baja | El worker muere durante el envío (memoria, reinicios). El claim caduca a los `REMINDER_CLAIM_TTL` segundos (600) y el barrido lo rescata (aviso `[recovered]`; si no se rescata, `[sending_expired]`). |
+| `abandoned` / `retrying` altos | Proveedores SMTP caídos o sin cuota (log de `mail_local_sender`); plantilla mal subida (el render falla). Avisos `[retrying]` y `[abandoned]`. |
 | Un correo duplicado | Solo es posible si el worker murió justo entre el SMTP y marcar `sent` (riesgo conocido y aceptado, ver `helpers/ReminderSender.py`). Dos correos en condiciones normales = abrir bug. |
 | `too_late` alto | Reservas hechas con muy poca antelación o `min_minutes` demasiado alto. |

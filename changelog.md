@@ -1,6 +1,9 @@
 
 # Endpoint changelog
 
+- **GET | /health** (recordatorios, #133) :
+    1. Sin cambios de contrato (`{"status": "ok|degraded|error|critical"}`, siempre HTTP 200). El estado del worker se calcula solo con los workers de la cola de emails (`priority,default`): el worker de recordatorios (`reminders@host`) no cuenta, ni para dar `ok` si el de emails está caído ni para degradar la API si es él quien cae. Los avisos de recordatorios van al log, no a `/health` (ver `docs/reminders.md`).
+
 - **POST | api/v1/booking/local/{local_id}** (recordatorios, #133) :
     1. Nuevo campo opcional en el cuerpo: `reminder_opt_in` (bool). `true` = el cliente marcó la casilla de recordatorios; `false` = la rechazó de forma explícita; si se omite no se registra ninguna decisión y la reserva no recibirá recordatorios. La respuesta no cambia.
     2. El servidor guarda una copia del texto de la casilla vigente en ese momento (el de `GET /reminder/local/{local_id}/consent`); el cliente no envía el texto.
