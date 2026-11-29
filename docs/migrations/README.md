@@ -20,6 +20,17 @@ Antes de aplicar en producción (la BD la comparten los dos servidores):
 3. Comprobar con `SHOW CREATE TABLE` y que `GET /health` sigue en `ok`.
 4. Desplegar el código primero en el secundario y verificar; después en el primario.
 
-Los ficheros usan `IF NOT EXISTS`, así que se pueden reaplicar. La única sentencia que no lo admite es la FK de `booking` (M3): si ya existe, MariaDB devuelve un error de nombre duplicado que se puede ignorar.
+Los ficheros usan `IF NOT EXISTS`, así que se pueden reaplicar. La única sentencia que no lo admite es la FK de `booking` (M3): si ya existe, MariaDB devuelve `ERROR 1005 ... errno: 121 "Duplicate key on write or update"`, que se puede ignorar.
 
-Estos ficheros se han escrito contra el esquema de producción (`local.id` es `CHAR(32)`), pero **no se han podido ejecutar contra una MariaDB real** en el entorno de desarrollo (sin Docker): hay que probarlos en una BD de pruebas antes de producción. `tests/unit/test_reminder_schema.py` comprueba que coinciden con los modelos (tablas, columnas, índices y UNIQUE).
+## Cómo se han verificado
+
+Escritos contra el esquema de producción (`local.id` es `CHAR(32)`) y probados en una **MariaDB 10.5.19 real** (la misma versión que producción):
+
+- Se cargó el `db/init.sql` anterior, se sembraron reservas y ajustes, y M1–M4 se aplicaron sin errores sobre esos datos: las reservas existentes quedan con `reminder_opt_in = 0` y el local queda apagado con los valores por defecto.
+- Reaplicarlos es inocuo salvo el error conocido de la FK.
+- El esquema resultante coincide con el de un `db/init.sql` nuevo (columnas, tipos, nulabilidad, defectos, índices y claves foráneas con su regla de borrado).
+- Un `INSERT` sin las columnas nuevas (el código antiguo del otro servidor) funciona y cae en los valores por defecto.
+- Las UNIQUE rechazan duplicados (`reminder` por reserva y hora, aunque cambie el canal; `client`; `blocked_email`) y borrar un cliente deja `client_id` en NULL en reservas y recordatorios, mientras que borrar la reserva borra sus recordatorios.
+- `EXPLAIN` de la consulta de candidatas del barrido con 100.000 reservas sintéticas: usa `ix_booking_status_datetime_init` (≈150 filas examinadas frente a ≈99.500 de un escaneo completo sin el índice).
+
+`tests/unit/test_reminder_schema.py` comprueba además, en cada ejecución de la suite, que los ficheros coinciden con los modelos (tablas, columnas, índices y UNIQUE).
