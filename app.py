@@ -16,6 +16,7 @@ from db import db, deleteAndCommit
 from default_config import DefaultConfig
 
 from globals import API_PREFIX, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
+from helpers.ReminderSweep import beat_schedule as reminder_beat_schedule
 from helpers.ReportController import ensureReportsFolder
 from models.session_token import SessionTokenModel
 
@@ -144,6 +145,7 @@ def create_app(config: Config = DefaultConfig()):
                     'schedule': crontab(hour=DAILY_HOUR, minute=DAILY_MINUTE),
                     "options": {"queue": "priority"}
                 },
+                **reminder_beat_schedule(),  # barrido de recordatorios: vacío con REMINDER_ENABLED apagado
                 # 'execute-daily-at-specific-time': {
                 #     'task': 'celery_app.tasks.test_celery',
                 #     'schedule': crontab(hour=13, minute=46),  # Reemplaza H con la hora y M con los minutos
