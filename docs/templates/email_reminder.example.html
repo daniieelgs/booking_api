@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<!-- Plantilla de EJEMPLO del correo de recordatorio (neutra, sin marca ni datos reales). Reglas y subida: docs/email-system.md -->
+<html lang="es">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>Recordatorio de tu cita en {local_name}</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #F4F4F4;">
+	<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #F4F4F4;">
+		<tr>
+			<td align="center" style="padding: 24px 12px;">
+				<table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" style="max-width: 560px; width: 100%; background-color: #FFFFFF; font-family: Arial, Helvetica, sans-serif; color: #222222;">
+					<tr>
+						<td style="padding: 28px 28px 8px 28px; font-size: 20px; font-weight: bold;">{local_name}</td>
+					</tr>
+					<tr>
+						<td style="padding: 8px 28px; font-size: 15px; line-height: 22px;">
+							Hola {client_name}, te recordamos tu cita.
+						</td>
+					</tr>
+					<tr>
+						<td style="padding: 8px 28px; font-size: 15px; line-height: 24px;">
+							<strong>Fecha:</strong> {date}<br>
+							<strong>Hora:</strong> {time}<br>
+							<strong>Servicio:</strong> {service}<br>
+							<strong>Profesional:</strong> {worker}<br>
+							<strong>Importe:</strong> {cost} &euro;<br>
+							<strong>Dirección:</strong> <a href="{address_maps}">{address}</a>
+						</td>
+					</tr>
+
+					<!-- Botones: el de cancelar va siempre; el de cambiar solo sale si el local tiene el enlace de cambio configurado -->
+					<!-- UPDATE:START -->
+					<tr>
+						<td style="padding: 16px 28px 0 28px;">
+							<a href="{update_link}" target="_blank" style="display: block; padding: 14px 20px; background-color: #333333; color: #FFFFFF; text-align: center; text-decoration: none; font-size: 14px; border-radius: 6px;">Ver o modificar mi cita</a>
+						</td>
+					</tr>
+					<!-- UPDATE:END -->
+					<tr>
+						<td style="padding: 12px 28px 0 28px;">
+							<a href="{cancel_link}" target="_blank" style="display: block; padding: 14px 20px; background-color: #8A1C1C; color: #FFFFFF; text-align: center; text-decoration: none; font-size: 14px; border-radius: 6px;">Cancelar reserva</a>
+						</td>
+					</tr>
+
+					<tr>
+						<td style="padding: 20px 28px 8px 28px; font-size: 13px; line-height: 20px; color: #555555;">
+							¿Dudas? Escríbenos a <a href="mailto:{email_contact}">{email_contact}</a> o llámanos al {phone_contact}.
+						</td>
+					</tr>
+					<tr>
+						<td style="padding: 8px 28px; font-size: 11px; line-height: 18px; color: #8D8D8D; text-align: center;">
+							Si no tienes ninguna cita con nosotros o crees que este correo se envió por error, ignóralo.
+						</td>
+					</tr>
+
+					<!-- UNSUBSCRIBE:START -->
+					<tr>
+						<td style="padding: 0 28px 24px 28px; font-size: 11px; line-height: 18px; color: #7A7A7A; text-align: center;">
+							<a href="{unsubscribe_link}" target="_blank" style="color: #7A7A7A; text-decoration: underline;">No quiero recibir más recordatorios</a>
+						</td>
+					</tr>
+					<!-- UNSUBSCRIBE:END -->
+				</table>
+			</td>
+		</tr>
+	</table>
+	<!-- referencia interna para el soporte: {uuid_log} -->
+</body>
+</html>

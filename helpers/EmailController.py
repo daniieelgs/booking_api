@@ -159,7 +159,27 @@ def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, 
                             
     return False
     
-UNSUBSCRIBE_BLOCK = re.compile(r'<!--\s*UNSUBSCRIBE:START\s*-->.*?<!--\s*UNSUBSCRIBE:END\s*-->', re.S)
+def optional_block(name: str):
+    """Bloque de plantilla entre `<!-- NAME:START -->` y `<!-- NAME:END -->`; se elimina entero si su enlace no está configurado."""
+    return re.compile(r'<!--\s*%s:START\s*-->.*?<!--\s*%s:END\s*-->' % (name, name), re.S)
+
+
+UNSUBSCRIBE_BLOCK = optional_block('UNSUBSCRIBE')
+UPDATE_BLOCK = optional_block('UPDATE')
+HTML_COMMENT = re.compile(r'<!--.*?-->', re.S)
+
+
+def warn_about_empty_links(local: LocalModel, page, template: str, uuid_log, links):
+    """Avisa (no aborta) si la plantilla lleva un enlace **visible** cuyo valor no está configurado: el botón saldría con `href=""`.
+
+    Se ignoran los marcadores dentro de comentarios HTML (los botones desactivados, p. ej. el de cambiar) y los de bloques opcionales
+    que ya se han quitado. Un aviso por correo y enlace, en el log, con el nombre del ajuste que falta.
+    """
+    visible = HTML_COMMENT.sub('', template)
+    for marker, setting, value in links:
+        if marker in visible and not value:
+            log(f"The page '{page}' shows {marker} but the setting '{setting}' is empty; the link will be blank. Local: {local.name}",
+                uuid=uuid_log, level='WARNING')
 
 
 def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:BookingModel, booking_token, page, unsubscribe_link = ''): #TODO mostrar estado de la reserva
@@ -199,8 +219,16 @@ def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:Book
         response = generateFileResponse(local.id, generatePagePath(page))
                 
         template = response.get_data().decode('utf-8')
+        # Bloques opcionales: sin enlace configurado se quitan enteros, en vez de dejar un botón sin destino (`href=""`).
         if not unsubscribe_link:
             template = UNSUBSCRIBE_BLOCK.sub('', template)
+        if not update_link:
+            template = UPDATE_BLOCK.sub('', template)
+        warn_about_empty_links(local, page, template, book.uuid_log, (
+            (KEYWORDS_PAGES['CONFIRMATION_LINK'], 'confirmation_link', confirmation_link),
+            (KEYWORDS_PAGES['CANCEL_LINK'], 'cancel_link', cancel_link),
+            (KEYWORDS_PAGES['UPDATE_LINK'], 'update_link', update_link),
+            (KEYWORDS_PAGES.get('UNSUBSCRIBE_LINK', '{unsubscribe_link}'), 'unsubscribe_link', unsubscribe_link)))
         
         mail_body = (
                     template
