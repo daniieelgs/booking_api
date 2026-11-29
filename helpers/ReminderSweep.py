@@ -226,9 +226,9 @@ def _decide(rows, lookups, settings, now_aware):
         phone, email = normalize_phone(r.client_tlf) or None, normalize_email(r.client_email) or None
         client_id = clients.get(phone)
         accepted, text = prefs.get(client_id, (None, None))
-        created = r.datetime_created or r.datetime_init
         booking = rc.BookingInfo(status=app_globals.CONFIRMED_STATUS, datetime_init=r.datetime_init,
-                                 datetime_created=utc_to_local_naive(created, settings.location), opt_in=True,
+                                 datetime_created=rc.booking_created_local(r.datetime_created, r.datetime_init, settings.location),
+                                 opt_in=True,
                                  email=email, phone=phone)
         client = rc.ClientInfo(opt_in=accepted, opt_in_text=text, email_blocked=email in blocked_emails,
                                phone_blocked=phone in blocked_phones)

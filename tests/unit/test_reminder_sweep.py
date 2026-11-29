@@ -155,6 +155,45 @@ class TestCreatingRows(SweepTestCase):
         self.assertEqual(row.next_attempt_at, created)
         self.assertIn(row.id, self.queued)
 
+    def test_a_late_booking_created_in_database_server_time_is_due_when_it_was_created(self):
+        """Regresión (#162): en la BD real un trigger escribe `datetime_created` con la hora de reloj del servidor (Madrid), no UTC."""
+        self.db_clear_first()
+        # creada a las 10:30 de reloj (08:30 UTC), con la cita a las 09:00 del día siguiente: el envío ideal (09:00 de hoy) ya pasó
+        self.add_booking(tlf='600000001', start=datetime.datetime(2030, 6, 2, 9, 0), created=datetime.datetime(2030, 6, 1, 10, 30))
+
+        stats = self.run_sweep(now=datetime.datetime(2030, 6, 1, 9, 0))  # 11:00 en Madrid, 09:00 UTC
+
+        row = ReminderModel.query.filter_by(booking_id=2).one()
+        self.assertEqual(row.next_attempt_at, datetime.datetime(2030, 6, 1, 8, 30))  # vence al crearse, en UTC
+        self.assertEqual((stats.enqueued, self.queued), (1, [row.id]))  # ya venció: sale en esta pasada, no 2 h después
+
+    def test_the_same_in_winter_with_one_hour_of_offset(self):
+        self.db_clear_first()
+        self.add_booking(tlf='600000001', start=datetime.datetime(2030, 1, 16, 9, 0), created=datetime.datetime(2030, 1, 15, 10, 30))
+
+        self.run_sweep(now=datetime.datetime(2030, 1, 15, 10, 0))  # 11:00 en Madrid
+
+        self.assertEqual(ReminderModel.query.filter_by(booking_id=2).one().next_attempt_at, datetime.datetime(2030, 1, 15, 9, 30))
+
+    def test_the_database_timezone_setting_is_honoured(self):
+        self.db_clear_first()
+        self.add_booking(tlf='600000001', start=datetime.datetime(2030, 6, 2, 9, 0), created=datetime.datetime(2030, 6, 1, 8, 30))
+
+        with mock.patch('globals.DATABASE_TIMEZONE', 'UTC'):  # un servidor de BD en UTC: 08:30 es 08:30 UTC
+            self.run_sweep(now=datetime.datetime(2030, 6, 1, 9, 0))
+
+        self.assertEqual(ReminderModel.query.filter_by(booking_id=2).one().next_attempt_at, datetime.datetime(2030, 6, 1, 8, 30))
+
+    def test_a_booking_without_a_creation_date_uses_the_appointment_as_a_local_time(self):
+        self.db_clear_first()
+        booking = self.add_booking(tlf='600000001', start=datetime.datetime(2030, 6, 2, 9, 0))
+        BookingModel.query.filter_by(id=booking.id).update({'datetime_created': None})
+        db.session.commit()
+
+        self.run_sweep(now=datetime.datetime(2030, 6, 1, 9, 0))
+
+        self.assertEqual(ReminderModel.query.filter_by(booking_id=booking.id).count(), 1)
+
     def test_a_due_time_inside_the_quiet_hours_is_moved_to_the_start_of_the_quiet_window(self):
         db.session.add(LocalReminderQuietHoursModel(local_id=A, quiet_start=datetime.time(21, 0), quiet_end=datetime.time(8, 0),
                                                     datetime_created=CREATED, datetime_updated=CREATED))

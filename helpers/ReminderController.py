@@ -86,7 +86,7 @@ class BookingInfo:
     """Lo mínimo de una reserva que necesitan las reglas."""
     status: str
     datetime_init: datetime.datetime  # ingenuo, hora local
-    datetime_created: datetime.datetime  # ingenuo, hora local
+    datetime_created: datetime.datetime  # ingenuo, hora de reloj del local (ver `booking_created_local`: en la BD viene en hora del servidor)
     opt_in: bool = False  # `booking.reminder_opt_in`: por defecto no acepta
     email: Optional[str] = None
     phone: Optional[str] = None  # teléfono normalizado válido para WhatsApp, si lo hay
@@ -235,6 +235,21 @@ def compute_send_at(datetime_init: datetime.datetime, settings: ReminderSettings
     target = (appointment.astimezone(pytz.utc) - datetime.timedelta(hours=settings.hours_before)) \
         .astimezone(_tz(settings.location))
     return adjust_to_quiet(target, settings.quiet_start, settings.quiet_end, settings.location)
+
+
+def booking_created_local(created: Optional[datetime.datetime], fallback: datetime.datetime, location: str,
+                          database_timezone: Optional[str] = None) -> datetime.datetime:
+    """`booking.datetime_created` como hora de reloj de la zona del local (lo que esperan las reglas).
+
+    En la BD real no es UTC: un trigger (`before_insert_booking`) lo sustituye por `NOW()`, la hora de reloj del **servidor de BD**
+    (`DATABASE_TIMEZONE`, Madrid en producción). Se interpreta en esa zona y se pasa a la del local. Sin fecha de creación (la columna
+    admite NULL) se usa `fallback` (la cita), que ya es hora de reloj local, sin conversión.
+    """
+    if created is None:
+        return fallback
+    import globals as app_globals
+    zone = pytz.timezone(database_timezone or app_globals.DATABASE_TIMEZONE)
+    return zone.localize(created).astimezone(pytz.timezone(location)).replace(tzinfo=None)
 
 
 def compute_due_at(datetime_init, datetime_created, settings: ReminderSettings) -> datetime.datetime:

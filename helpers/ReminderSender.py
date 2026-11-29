@@ -82,11 +82,11 @@ def build_infos(booking: BookingModel, local_id: str, location: str):
     client = ClientModel.query.filter_by(local_id=local_id, phone_norm=phone).first() if phone else None
     consent = ReminderConsentModel.query.filter_by(booking_id=booking.id).first()
     email = normalize_email(booking.client_email)
-    created = booking.datetime_created or booking.datetime_init
 
     booking_info = rc.BookingInfo(
         status=booking.status.status, datetime_init=booking.datetime_init,
-        datetime_created=utc_to_local_naive(created, location), opt_in=bool(consent and consent.accepted),
+        datetime_created=rc.booking_created_local(booking.datetime_created, booking.datetime_init, location),
+        opt_in=bool(consent and consent.accepted),
         email=email, phone=phone)
     accepted, text = client_preference(client)
     client_info = rc.ClientInfo(
