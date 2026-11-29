@@ -12,10 +12,11 @@ from helpers.error.BookingError.BookingNotFoundException import BookingNotFoundE
 from helpers.error.LocalError.LocalNotFoundException import LocalNotFoundException
 from helpers.security import generateTokens, generateUUID
 from models.booking import BookingModel
-from globals import DEBUG, CANCELLED_STATUS, CONFIRMED_STATUS, FILENAME_LOG, PENDING_STATUS, EMAIL_CLAIM_TTL, MAX_RETRIES_SEND_EMAIL, RETRY_SEND_EMAIL, USER_ROLE, EmailType, is_email_test_mode, log
+from globals import REMINDER_QUEUE, DEBUG, CANCELLED_STATUS, CONFIRMED_STATUS, FILENAME_LOG, PENDING_STATUS, EMAIL_CLAIM_TTL, MAX_RETRIES_SEND_EMAIL, RETRY_SEND_EMAIL, USER_ROLE, EmailType, is_email_test_mode, log
 from models.local import LocalModel
 from models.session_token import SessionTokenModel
 from helpers.BookingController import calculateExpireBookingToken, cancelBooking
+from helpers.ReminderSender import send_reminder
 from helpers.Database import delete_key_value_cache, get_key_value_cache, register_key_value_cache, set_key_if_absent
      
 @shared_task(queue='default')   
@@ -210,6 +211,12 @@ def send_mail_task_body(self, local_id, booking_id, email_type: int, _uuid = Non
         log(f"Error sending email. Retrying in {self.default_retry_delay} seconds.", uuid=_uuid, error=exc, level="ERROR", save_cache=True)
         self.retry(exc=exc)
         
+# Recordatorio de reserva (#133). Cola propia, sin reintentos de Celery: si falla, el barrido vuelve a encontrar la fila.
+# Todo el flujo (claim, revalidación, envío, cierre) está en `helpers/ReminderSender.py`.
+@shared_task(queue=REMINDER_QUEUE, max_retries=0)
+def send_reminder_task(reminder_id, _uuid=None):
+    return send_reminder(reminder_id, _uuid=_uuid or generateUUID())
+
 #execue at especific time
 @shared_task(queue='default')
 def daily_worker():

@@ -173,6 +173,7 @@ class TestDefaults(ReminderSchemaTestCase):
         self.assertEqual((s.channel, s.rollout_mode, s.rollout_percent), ('email', 'allowlist', 0))
         self.assertEqual((s.hours_before, s.min_minutes), (24, 60))
         self.assertEqual(s.consent_text, DEFAULT_CONSENT_TEXT)
+        self.assertEqual(s.unsubscribe_link, '')  # sin enlace de baja hasta que el dueño lo configure
 
     def test_settings_inserted_with_plain_sql_get_database_defaults(self):
         db.session.execute(text(
@@ -382,6 +383,9 @@ def created_tables(sql):
                        set(re.findall(r'CONSTRAINT (\w+) UNIQUE', body)),
                        set(re.findall(r'^\s+KEY (\w+)', body, re.M)),
                        set(re.findall(r'CONSTRAINT (\w+) CHECK', body)))
+    for table, column in re.findall(r'ALTER TABLE (\w+)\s+ADD COLUMN IF NOT EXISTS (\w+)', sql):  # columnas añadidas después (M5)
+        if table in found:
+            found[table][0].add(column)
     return found
 
 
@@ -394,8 +398,8 @@ class TestVersionedDdlMatchesModels(ReminderSchemaTestCase):
     def test_the_four_revisions_exist(self):
         names = [f.name for f in sql_files()]
 
-        self.assertEqual(len(names), 4)
-        self.assertTrue(all(any(n.startswith('reminders-M%d-' % i) for n in names) for i in range(1, 5)))
+        self.assertEqual(len(names), 5)
+        self.assertTrue(all(any(n.startswith('reminders-M%d-' % i) for n in names) for i in range(1, 6)))
 
     def test_every_new_table_is_created_with_the_same_columns_as_its_model(self):
         created = created_tables(self.sql)
@@ -449,8 +453,17 @@ class TestVersionedDdlMatchesModels(ReminderSchemaTestCase):
         for table, (columns, *_rest) in created_tables(self.sql).items():
             body = re.search(r'CREATE TABLE IF NOT EXISTS %s \((.*?)\n\);' % table, self.sql, re.S).group(1)
             for column in columns - {'id'}:
-                line = re.search(r'^\s+%s [^\n]*' % column, body, re.M).group(0)
-                self.assertIn('NOT NULL', line, '%s.%s' % (table, column))
+                match = re.search(r'^\s+%s [^\n]*' % column, body, re.M)
+                if match is None:  # columna añadida por un ALTER: la comprueba el test siguiente
+                    continue
+                self.assertIn('NOT NULL', match.group(0), '%s.%s' % (table, column))
+
+    def test_columns_added_by_alter_are_not_null_with_a_default(self):
+        added = re.findall(r'ALTER TABLE (?!booking\b)(\w+)\s+ADD COLUMN IF NOT EXISTS (\w+) ([^;]*);', self.sql)
+
+        self.assertEqual({(t, c) for t, c, _ in added}, {('local_reminder_settings', 'unsubscribe_link')})
+        for table, column, definition in added:
+            self.assertIn('NOT NULL DEFAULT', definition, '%s.%s' % (table, column))
 
     def test_ddl_is_additive_only(self):
         forbidden = re.compile(r'\b(DROP|TRUNCATE|UPDATE)\b|(?<!ON )\bDELETE\b', re.I)  # ON DELETE CASCADE vale
