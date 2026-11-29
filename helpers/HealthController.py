@@ -4,7 +4,7 @@ from flask import current_app
 from sqlalchemy import text
 
 from db import db
-from globals import HEALTH_CACHE_SECONDS, HEALTH_WORKER_TIMEOUT, is_redis_test_mode, log
+from globals import HEALTH_CACHE_SECONDS, HEALTH_WORKER_TIMEOUT, REMINDER_WORKER_NAME, is_redis_test_mode, log
 from helpers.Database import ping_redis
 
 # Status values returned by GET /health, ordered from healthy to worst. Add new ones here and in compute_status.
@@ -33,6 +33,15 @@ def check_redis() -> bool:
     return ping_redis()
 
 
+def _has_email_worker(replies) -> bool:
+    """True si entre las respuestas al ping hay un worker que NO es el de recordatorios (`reminders@host`).
+
+    `/health` habla del worker que envía los emails de las reservas. El worker de recordatorios (F1.12) está aislado a propósito: que
+    esté vivo no dice nada de los emails, y que esté caído tampoco debe degradar la API (las reservas y sus emails siguen).
+    """
+    return any(not str(node).startswith(f'{REMINDER_WORKER_NAME}@') for reply in (replies or []) for node in reply)
+
+
 def _ping_worker() -> bool:
     if is_redis_test_mode():
         return True
@@ -40,14 +49,21 @@ def _ping_worker() -> bool:
         celery = current_app.extensions.get('celery')
         if celery is None:
             return False
-        return bool(celery.control.ping(timeout=HEALTH_WORKER_TIMEOUT, limit=1))
+        replies = celery.control.ping(timeout=HEALTH_WORKER_TIMEOUT, limit=1)
+        if _has_email_worker(replies):
+            return True
+        if not replies:
+            return False
+        # Solo ha contestado (la primera) el worker de recordatorios: se pregunta una vez más esperando dos respuestas. Si el de emails
+        # está vivo contesta enseguida y la espera es corta; si no, se agota el timeout y el estado es "degraded".
+        return _has_email_worker(celery.control.ping(timeout=HEALTH_WORKER_TIMEOUT, limit=2))
     except Exception as e:
         log('Health check: worker ping failed', level='WARNING', error=e)
         return False
 
 
 def check_worker() -> bool:
-    """Any Celery worker answering a broadcast ping. Cached briefly: with no worker every call would block for the
+    """Any Celery worker of the email queues answering a broadcast ping (the reminders worker does not count). Cached briefly: with no worker every call would block for the
     ping timeout, which would make a public endpoint a cheap way to tie up the API."""
     now = time.monotonic()
     if _worker_cache['value'] is not None and now - _worker_cache['at'] < HEALTH_CACHE_SECONDS:

@@ -192,6 +192,7 @@ DEFAULT_REMINDER_RETRY_MINUTES = 15  # espera entre reintentos de un envío fall
 DEFAULT_REMINDER_MAX_ATTEMPTS = 5  # intentos antes de abandonar un recordatorio
 DEFAULT_REMINDER_CLAIM_TTL = 600  # segundos que dura el claim de un envío antes de considerarlo muerto
 DEFAULT_REMINDER_QUEUE = 'reminders'  # cola de Celery propia (worker y beat aparte)
+DEFAULT_REMINDER_WORKER_NAME = 'reminders'  # prefijo del nodo del worker de recordatorios (`reminders@host`); /health lo distingue del worker de emails
 DEFAULT_EMAIL_REMINDER_PAGE = 'email_reminder.html'
 
 REMINDER_SWEEP_MINUTES = int(os.getenv('REMINDER_SWEEP_MINUTES', DEFAULT_REMINDER_SWEEP_MINUTES))
@@ -204,6 +205,12 @@ REMINDER_RETRY_MINUTES = int(os.getenv('REMINDER_RETRY_MINUTES', DEFAULT_REMINDE
 REMINDER_MAX_ATTEMPTS = int(os.getenv('REMINDER_MAX_ATTEMPTS', DEFAULT_REMINDER_MAX_ATTEMPTS))
 REMINDER_CLAIM_TTL = int(os.getenv('REMINDER_CLAIM_TTL', DEFAULT_REMINDER_CLAIM_TTL))
 REMINDER_QUEUE = os.getenv('REMINDER_QUEUE', DEFAULT_REMINDER_QUEUE)
+REMINDER_WORKER_NAME = os.getenv('REMINDER_WORKER_NAME', DEFAULT_REMINDER_WORKER_NAME)
+
+# Pool de conexiones a la BD por proceso (opcional: sin valor se usan los de SQLAlchemy, 5 + 10). Los contenedores de recordatorios lo reducen
+# para no quitar conexiones a la MariaDB compartida, que atiende las reservas en tiempo real.
+DB_POOL_SIZE = int(os.environ['DB_POOL_SIZE']) if os.getenv('DB_POOL_SIZE', '').strip() else None
+DB_MAX_OVERFLOW = int(os.environ['DB_MAX_OVERFLOW']) if os.getenv('DB_MAX_OVERFLOW', '').strip() else None
 EMAIL_REMINDER_PAGE = os.getenv('EMAIL_REMINDER_PAGE', DEFAULT_EMAIL_REMINDER_PAGE)
 
 DEBUG = os.getenv('FLASK_DEBUG', 'False') == '1' or os.getenv('FLASK_DEBUG', 'False') == 1 or os.getenv('FLASK_DEBUG', 'False') == 'True'
