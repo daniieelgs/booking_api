@@ -31,9 +31,6 @@ ROLLOUT_PERCENT = 'percent'
 ROLLOUT_ALL = 'all'
 ROLLOUT_MODES = (ROLLOUT_ALLOWLIST, ROLLOUT_PERCENT, ROLLOUT_ALL)
 
-BUTTON_CANCEL = 'cancel'
-BUTTON_UPDATE = 'update'
-
 # Motivos de `skipped` al revalidar justo antes de enviar.
 SKIP_TOO_LATE = 'too_late'
 SKIP_CANCELLED = 'cancelled'
@@ -57,8 +54,12 @@ NOT_ELIGIBLE_NO_DESTINATION = 'no_destination'
 
 DEFAULT_HOURS_BEFORE = 24
 DEFAULT_MIN_MINUTES = 60
-DEFAULT_QUIET_START = datetime.time(21, 0)
-DEFAULT_QUIET_END = datetime.time(8, 0)
+# Texto de la casilla de consentimiento si el local no configura otro (`local_reminder_settings.consent_text`).
+DEFAULT_CONSENT_TEXT = 'Quiero recibir recordatorios de mi cita.'
+CONSENT_TEXT_MAX_LENGTH = 255
+# Franja de silencio que se recomienda al activar un local (el runbook la inserta en `local_reminder_quiet_hours`).
+SUGGESTED_QUIET_START = datetime.time(21, 0)
+SUGGESTED_QUIET_END = datetime.time(8, 0)
 
 
 @dataclass(frozen=True)
@@ -66,15 +67,15 @@ class ReminderSettings:
     """Ajustes de recordatorio de un local ya validados."""
     location: str
     enabled: bool = False
-    activated_at: Optional[datetime.datetime] = None  # ingenuo, hora local; lo gestiona el sistema
+    activated_at: Optional[datetime.datetime] = None  # ingenuo y en UTC (instante absoluto); lo gestiona el sistema
     channel: str = CHANNEL_EMAIL
     rollout_mode: str = ROLLOUT_ALLOWLIST
     rollout_percent: int = 0
     hours_before: int = DEFAULT_HOURS_BEFORE
-    quiet_start: Optional[datetime.time] = DEFAULT_QUIET_START
-    quiet_end: Optional[datetime.time] = DEFAULT_QUIET_END
+    quiet_start: Optional[datetime.time] = None  # sin fila de franja en la BD = sin franja
+    quiet_end: Optional[datetime.time] = None
     min_minutes: int = DEFAULT_MIN_MINUTES
-    buttons: Tuple[str, ...] = (BUTTON_CANCEL,)
+    consent_text: str = DEFAULT_CONSENT_TEXT  # texto de la casilla; se envía al frontend y se copia en cada consentimiento
 
 
 @dataclass(frozen=True)
@@ -96,7 +97,7 @@ class ClientInfo:
     destinos bloqueados del local (el llamador los consulta por lotes). No son una propiedad del cliente.
     """
     opt_in: Optional[bool] = None
-    opt_in_text_version: Optional[str] = None
+    opt_in_text: Optional[str] = None  # texto de la casilla que vio al decidir (`reminder_consent.consent_text`)
     email_blocked: bool = False
     phone_blocked: bool = False
 
@@ -113,7 +114,9 @@ def validate_settings(raw: Mapping) -> Tuple[Optional[ReminderSettings], Sequenc
     """Valida los ajustes de un local tal como salen de la BD.
 
     Devuelve `(ajustes, [])` si son válidos o `(None, errores)` si no: el llamador debe tratar el local como apagado y
-    registrar los errores. Las claves ausentes toman su valor por defecto; `location` es obligatoria.
+    registrar los errores. Las claves ausentes toman su valor por defecto (sin franja de silencio, sin marca de
+    activación, texto de consentimiento por defecto); `location` es obligatoria. Quien llama monta `raw` con las tablas
+    `local_reminder_settings`, `local_reminder_quiet_hours` y `local_reminder_activation`.
     """
     errors = []
     location = raw.get('location')
@@ -144,8 +147,8 @@ def validate_settings(raw: Mapping) -> Tuple[Optional[ReminderSettings], Sequenc
     if not _is_int(minutes) or minutes < 0:
         errors.append('min_minutes: no puede ser negativo (%r)' % (minutes,))
 
-    start = raw.get('quiet_start', DEFAULT_QUIET_START)
-    end = raw.get('quiet_end', DEFAULT_QUIET_END)
+    start = raw.get('quiet_start')
+    end = raw.get('quiet_end')
     if (start is None) != (end is None):
         errors.append('quiet_start/quiet_end: o los dos o ninguno')
     elif start is not None:
@@ -154,10 +157,9 @@ def validate_settings(raw: Mapping) -> Tuple[Optional[ReminderSettings], Sequenc
         elif start == end:
             errors.append('quiet_start/quiet_end: la franja no puede tener duración cero')
 
-    buttons_raw = raw.get('buttons', BUTTON_CANCEL)
-    buttons = tuple(b.strip() for b in buttons_raw.split(',')) if isinstance(buttons_raw, str) else ()
-    if not buttons or BUTTON_CANCEL not in buttons or any(b not in (BUTTON_CANCEL, BUTTON_UPDATE) for b in buttons):
-        errors.append('buttons: debe ser "cancel" o "cancel,update" (%r)' % (buttons_raw,))
+    consent_text = raw.get('consent_text', DEFAULT_CONSENT_TEXT)
+    if not isinstance(consent_text, str) or not consent_text.strip() or len(consent_text) > CONSENT_TEXT_MAX_LENGTH:
+        errors.append('consent_text: texto no vacío de hasta %d caracteres' % CONSENT_TEXT_MAX_LENGTH)
 
     activated_at = raw.get('activated_at')
     if activated_at is not None and not isinstance(activated_at, datetime.datetime):
@@ -168,7 +170,7 @@ def validate_settings(raw: Mapping) -> Tuple[Optional[ReminderSettings], Sequenc
     return ReminderSettings(
         location=location, enabled=bool(enabled), activated_at=activated_at, channel=channel, rollout_mode=mode,
         rollout_percent=percent, hours_before=hours, quiet_start=start, quiet_end=end, min_minutes=minutes,
-        buttons=buttons), []
+        consent_text=consent_text), []
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -299,12 +301,12 @@ def resolve_channel(settings: ReminderSettings, booking: BookingInfo, client: Cl
     """Canal efectivo de un cliente, o `None` si no hay forma de avisarle.
 
     WhatsApp solo si el local está en `whatsapp`, el cliente está inscrito en WhatsApp, aceptó de forma explícita (con
-    la versión del texto mostrado) y hay un teléfono válido y no bloqueado. Si no, email si está inscrito en email y
+    el texto mostrado) y hay un teléfono válido y no bloqueado. Si no, email si está inscrito en email y
     tiene un email no bloqueado. Un bloqueo en un canal no impide el otro.
     """
     if (settings.channel == CHANNEL_WHATSAPP
             and is_enrolled(settings, CHANNEL_WHATSAPP, enrolled_channels)
-            and client.opt_in is True and client.opt_in_text_version
+            and client.opt_in is True and client.opt_in_text
             and _usable(CHANNEL_WHATSAPP, booking, client)):
         return CHANNEL_WHATSAPP
     if is_enrolled(settings, CHANNEL_EMAIL, enrolled_channels) and _usable(CHANNEL_EMAIL, booking, client):
@@ -333,7 +335,7 @@ def eligibility_reason(booking: BookingInfo, client: ClientInfo, settings: Remin
     if settings.activated_at is None:
         return NOT_ELIGIBLE_NOT_ACTIVATED
     if compute_due_at(booking.datetime_init, booking.datetime_created, settings) \
-            < naiveToAware(settings.activated_at, settings.location):
+            < pytz.utc.localize(settings.activated_at):
         return NOT_ELIGIBLE_BEFORE_ACTIVATION
     if not any(is_enrolled(settings, c, enrolled_channels) for c in CHANNELS):
         return NOT_ELIGIBLE_NOT_ENROLLED
@@ -370,7 +372,3 @@ def should_skip(booking: BookingInfo, client: ClientInfo, appointment_start: dat
         return SKIP_TOO_LATE
     return None
 
-
-def visible_buttons(settings: ReminderSettings) -> Tuple[str, ...]:
-    """Botones que lleva el mensaje según `reminder_buttons` (siempre empieza por cancelar)."""
-    return settings.buttons
