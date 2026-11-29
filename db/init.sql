@@ -282,6 +282,34 @@ CREATE TABLE booking (
     FOREIGN KEY (client_id) REFERENCES client(id) ON DELETE SET NULL
 );
 
+-- Catálogos de dominios cerrados (como `status` y `weekday`): añadir un valor es un INSERT, no un ALTER. La clave es
+-- el código, así que las consultas no necesitan JOIN.
+CREATE TABLE reminder_channel (
+    code VARCHAR(10) NOT NULL,
+    description VARCHAR(60) NOT NULL,
+    PRIMARY KEY (code)
+);
+INSERT INTO reminder_channel (code, description) VALUES
+    ('email', 'Correo electrónico'),
+    ('whatsapp', 'WhatsApp');
+
+CREATE TABLE reminder_status (
+    code VARCHAR(10) NOT NULL,
+    description VARCHAR(60) NOT NULL,
+    PRIMARY KEY (code)
+);
+INSERT INTO reminder_status (code, description) VALUES
+    ('pending', 'Espera su hora de envío o un reintento'),
+    ('sending', 'Un worker lo ha reclamado y lo está enviando'),
+    ('sent', 'Enviado'),
+    ('cancelled', 'No enviado: la reserva ya no está confirmada'),
+    ('moved', 'No enviado: la cita cambió de hora'),
+    ('opted_out', 'No enviado: el cliente rechazó los recordatorios'),
+    ('blocked', 'No enviado: el destino del canal está bloqueado'),
+    ('no_contact', 'No enviado: sin destino válido para el canal'),
+    ('too_late', 'No enviado: faltaba menos del mínimo para la cita'),
+    ('abandoned', 'No enviado: agotados los intentos');
+
 -- Recordatorios: ajustes por local (ver docs/migrations/reminders-M1-local-reminder-settings.sql)
 CREATE TABLE local_reminder_settings (
     id INT NOT NULL AUTO_INCREMENT,
@@ -292,17 +320,17 @@ CREATE TABLE local_reminder_settings (
     rollout_percent INT NOT NULL DEFAULT 0,
     hours_before INT NOT NULL DEFAULT 24,
     min_minutes INT NOT NULL DEFAULT 60,
-    show_update_button BOOLEAN NOT NULL DEFAULT 0,
+    consent_text VARCHAR(255) NOT NULL DEFAULT 'Quiero recibir recordatorios de mi cita.',
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL,
     PRIMARY KEY (id),
     CONSTRAINT uq_local_reminder_settings_local UNIQUE (local_id),
-    CONSTRAINT ck_local_reminder_channel CHECK (channel IN ('email', 'whatsapp')),
     CONSTRAINT ck_local_reminder_rollout_mode CHECK (rollout_mode IN ('allowlist', 'percent', 'all')),
     CONSTRAINT ck_local_reminder_rollout_percent CHECK (rollout_percent BETWEEN 0 AND 100),
     CONSTRAINT ck_local_reminder_hours_before CHECK (hours_before > 0),
     CONSTRAINT ck_local_reminder_min_minutes CHECK (min_minutes >= 0),
-    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
+    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE,
+    FOREIGN KEY (channel) REFERENCES reminder_channel (code)
 );
 
 CREATE TABLE local_reminder_quiet_hours (
@@ -332,7 +360,7 @@ CREATE TABLE reminder_consent (
     id INT NOT NULL AUTO_INCREMENT,
     booking_id INT NOT NULL,
     accepted BOOLEAN NOT NULL,
-    text_version VARCHAR(20) NOT NULL,
+    consent_text VARCHAR(255) NOT NULL,
     datetime_created DATETIME NOT NULL,
     PRIMARY KEY (id),
     CONSTRAINT uq_reminder_consent_booking UNIQUE (booking_id),
@@ -352,10 +380,10 @@ CREATE TABLE reminder (
     PRIMARY KEY (id),
     CONSTRAINT uq_reminder_booking_start UNIQUE (booking_id, appointment_start),
     KEY ix_reminder_status_next_attempt (status, next_attempt_at),
-    CONSTRAINT ck_reminder_status CHECK (status IN ('pending', 'sending', 'sent', 'cancelled', 'moved', 'opted_out', 'blocked', 'no_contact', 'too_late', 'abandoned')),
-    CONSTRAINT ck_reminder_channel CHECK (channel IN ('email', 'whatsapp')),
     CONSTRAINT ck_reminder_attempts CHECK (attempts >= 0),
-    FOREIGN KEY (booking_id) REFERENCES booking (id) ON DELETE CASCADE
+    FOREIGN KEY (booking_id) REFERENCES booking (id) ON DELETE CASCADE,
+    FOREIGN KEY (channel) REFERENCES reminder_channel (code),
+    FOREIGN KEY (status) REFERENCES reminder_status (code)
 );
 
 CREATE TABLE reminder_enrollment (
@@ -366,9 +394,9 @@ CREATE TABLE reminder_enrollment (
     datetime_created DATETIME NOT NULL,
     PRIMARY KEY (id),
     CONSTRAINT uq_enrollment_client_channel UNIQUE (client_id, channel),
-    CONSTRAINT ck_enrollment_channel CHECK (channel IN ('email', 'whatsapp')),
     CONSTRAINT ck_enrollment_source CHECK (source IN ('allowlist', 'percent-25', 'percent-50', 'percent-100')),
-    FOREIGN KEY (client_id) REFERENCES client (id) ON DELETE CASCADE
+    FOREIGN KEY (client_id) REFERENCES client (id) ON DELETE CASCADE,
+    FOREIGN KEY (channel) REFERENCES reminder_channel (code)
 );
 
 CREATE TABLE blocked_email (

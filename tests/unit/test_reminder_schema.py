@@ -17,8 +17,10 @@ from models.client import ClientModel
 from models.local import LocalModel
 from models.local_reminder_settings import (LocalReminderActivationModel, LocalReminderQuietHoursModel,
                                             LocalReminderSettingsModel)
+from models.local_reminder_settings import DEFAULT_CONSENT_TEXT
 from models.reminder import (REMINDER_PENDING, REMINDER_SENT, REMINDER_STATUSES, REMINDER_TERMINAL_SKIPPED,
                              ReminderModel)
+from models.reminder_catalog import REMINDER_CHANNELS, ReminderChannelModel, ReminderStatusModel
 from models.reminder_consent import ReminderConsentModel
 from models.reminder_enrollment import ReminderEnrollmentModel
 from tests.unit.db_support import DbTestCase
@@ -26,7 +28,7 @@ from tests.unit.db_support import DbTestCase
 MIGRATIONS = Path(__file__).resolve().parents[2] / 'docs' / 'migrations'
 NOW = datetime.datetime(2030, 6, 1, 10, 0)
 LATER = datetime.datetime(2030, 6, 10, 12, 0)
-NEW_TABLES = ('client', 'reminder_consent', 'reminder', 'reminder_enrollment', 'blocked_email', 'blocked_phone',
+NEW_TABLES = ('reminder_channel', 'reminder_status', 'client', 'reminder_consent', 'reminder', 'reminder_enrollment', 'blocked_email', 'blocked_phone',
               'local_reminder_settings', 'local_reminder_quiet_hours', 'local_reminder_activation')
 # Única columna que puede ser NULL en todo lo nuevo: una reserva sin teléfono utilizable no tiene cliente.
 ALLOWED_NULLABLE = {('booking', 'client_id')}
@@ -44,6 +46,7 @@ class ReminderSchemaTestCase(DbTestCase):
             db.session.add(LocalModel(id=letter * 32, name='L', tlf='600000000', email=email,
                                       location='Europe/Madrid', password='x'))
         db.session.commit()
+        db.session.execute(text('PRAGMA foreign_keys = ON'))  # SQLite no las aplica por defecto; MariaDB sí
         self.local_id = 'a' * 32
 
     def booking(self, **overrides):
@@ -129,8 +132,9 @@ class TestDesignPrinciples(ReminderSchemaTestCase):
     def test_settings_have_no_multivalued_column(self):
         columns = {c['name'] for c in inspect(db.engine).get_columns('local_reminder_settings')}
 
-        self.assertIn('show_update_button', columns)
         self.assertNotIn('buttons', columns)
+        self.assertNotIn('show_update_button', columns)  # qué botones lleva es de la plantilla, no un ajuste
+        self.assertIn('consent_text', columns)
 
     def test_skip_reasons_of_the_pure_logic_are_valid_reminder_statuses(self):
         pure = {rc.SKIP_TOO_LATE, rc.SKIP_CANCELLED, rc.SKIP_MOVED, rc.SKIP_NO_CONTACT, rc.SKIP_OPTED_OUT,
@@ -167,7 +171,8 @@ class TestDefaults(ReminderSchemaTestCase):
 
         self.assertIs(s.enabled, False)
         self.assertEqual((s.channel, s.rollout_mode, s.rollout_percent), ('email', 'allowlist', 0))
-        self.assertEqual((s.hours_before, s.min_minutes, s.show_update_button), (24, 60, False))
+        self.assertEqual((s.hours_before, s.min_minutes), (24, 60))
+        self.assertEqual(s.consent_text, DEFAULT_CONSENT_TEXT)
 
     def test_settings_inserted_with_plain_sql_get_database_defaults(self):
         db.session.execute(text(
@@ -175,9 +180,10 @@ class TestDefaults(ReminderSchemaTestCase):
             "VALUES (:l, '2030-06-01 10:00:00', '2030-06-01 10:00:00')"), {'l': self.local_id})
         db.session.commit()
 
-        row = db.session.execute(text('SELECT enabled, channel, hours_before FROM local_reminder_settings')).one()
+        row = db.session.execute(text(
+            'SELECT enabled, channel, hours_before, consent_text FROM local_reminder_settings')).one()
 
-        self.assertEqual(tuple(row), (0, 'email', 24))
+        self.assertEqual(tuple(row), (0, 'email', 24, DEFAULT_CONSENT_TEXT))
 
     def test_reminder_row_defaults(self):
         booking = self.booking()
@@ -220,7 +226,7 @@ class TestUniqueConstraints(ReminderSchemaTestCase):
 
     def test_one_consent_decision_per_booking(self):
         booking = self.booking()
-        make = lambda accepted: ReminderConsentModel(booking_id=booking.id, accepted=accepted, text_version='v1',
+        make = lambda accepted: ReminderConsentModel(booking_id=booking.id, accepted=accepted, consent_text='Texto',
                                                      datetime_created=NOW)
         self.add_commit(make(True))
 
@@ -258,26 +264,79 @@ class TestUniqueConstraints(ReminderSchemaTestCase):
         self.assert_rejected(LocalReminderActivationModel(local_id=self.local_id, datetime_created=NOW))
 
 
-class TestCheckConstraints(ReminderSchemaTestCase):
+class TestCatalogs(ReminderSchemaTestCase):
+    """Canal y estado son catálogos con FK (como `status` de la reserva): la BD rechaza valores que no existan."""
 
-    def test_reminder_status_must_be_known(self):
+    def test_catalogs_hold_exactly_the_values_of_the_code(self):
+        self.assertEqual({c.code for c in ReminderChannelModel.query}, set(REMINDER_CHANNELS))
+        self.assertEqual({s.code for s in ReminderStatusModel.query}, set(REMINDER_STATUSES))
+
+    def test_the_pure_logic_uses_the_same_channels_as_the_catalog(self):
+        self.assertEqual(set(rc.CHANNELS), set(REMINDER_CHANNELS))
+
+    def test_reminder_status_must_exist_in_the_catalog(self):
         booking = self.booking()
 
         self.assert_rejected(self.reminder(booking, status='failed'))  # `failed` ya no existe: es `pending` + intentos
         self.add_commit(self.reminder(booking, status=REMINDER_SENT))
 
-    def test_reminder_channel_and_attempts(self):
-        booking = self.booking()
+    def test_reminder_channel_must_exist_in_the_catalog(self):
+        self.assert_rejected(self.reminder(self.booking(), channel='sms'))
 
-        self.assert_rejected(self.reminder(booking, channel='sms'))
-        self.assert_rejected(self.reminder(booking, attempts=-1))
-
-    def test_enrollment_channel_and_source(self):
+    def test_enrollment_and_settings_channel_must_exist_in_the_catalog(self):
         client = ClientModel(local_id=self.local_id, phone_norm='34600000000', datetime_created=NOW)
         self.add_commit(client)
 
         self.assert_rejected(ReminderEnrollmentModel(client_id=client.id, channel='sms', source='allowlist',
                                                      datetime_created=NOW))
+        self.assert_rejected(LocalReminderSettingsModel(local_id=self.local_id, **stamps(channel='sms')))
+
+    def test_a_new_channel_is_just_a_row(self):
+        self.add_commit(ReminderChannelModel(code='sms', description='SMS'))
+
+        self.add_commit(self.reminder(self.booking(), channel='sms'))
+
+    def test_a_catalog_value_in_use_cannot_be_deleted(self):
+        self.add_commit(self.reminder(self.booking()))
+
+        with self.assertRaises(IntegrityError):
+            db.session.execute(text("DELETE FROM reminder_status WHERE code = 'pending'"))
+            db.session.commit()
+        db.session.rollback()
+
+
+class TestConsentText(ReminderSchemaTestCase):
+
+    def test_the_consent_keeps_the_text_the_client_saw_even_if_the_setting_changes_later(self):
+        settings = LocalReminderSettingsModel(local_id=self.local_id, consent_text='Texto antiguo', **stamps())
+        booking = self.booking()
+        self.add_commit(settings)
+        self.add_commit(ReminderConsentModel(booking_id=booking.id, accepted=True,
+                                             consent_text=settings.consent_text, datetime_created=NOW))
+
+        settings.consent_text = 'Texto nuevo'
+        db.session.commit()
+
+        self.assertEqual(ReminderConsentModel.query.one().consent_text, 'Texto antiguo')
+
+    def test_the_consent_text_is_mandatory(self):
+        booking = self.booking()
+
+        self.assert_rejected(ReminderConsentModel(booking_id=booking.id, accepted=True, datetime_created=NOW))
+
+    def test_the_default_text_is_the_one_of_the_pure_logic(self):
+        self.assertEqual(DEFAULT_CONSENT_TEXT, rc.DEFAULT_CONSENT_TEXT)
+
+
+class TestCheckConstraints(ReminderSchemaTestCase):
+
+    def test_reminder_attempts_cannot_be_negative(self):
+        self.assert_rejected(self.reminder(self.booking(), attempts=-1))
+
+    def test_enrollment_source(self):
+        client = ClientModel(local_id=self.local_id, phone_norm='34600000000', datetime_created=NOW)
+        self.add_commit(client)
+
         self.assert_rejected(ReminderEnrollmentModel(client_id=client.id, channel='email', source='random',
                                                      datetime_created=NOW))
 
@@ -288,7 +347,7 @@ class TestCheckConstraints(ReminderSchemaTestCase):
                                                source='unsubscribe', datetime_created=NOW))
 
     def test_settings_values_are_validated_by_the_database(self):
-        for bad in ({'channel': 'sms'}, {'rollout_mode': 'random'}, {'rollout_percent': 101},
+        for bad in ({'rollout_mode': 'random'}, {'rollout_percent': 101},
                     {'rollout_percent': -1}, {'hours_before': 0}, {'min_minutes': -1}):
             self.assert_rejected(LocalReminderSettingsModel(local_id=self.local_id, **stamps(**bad)))
 
@@ -352,6 +411,25 @@ class TestVersionedDdlMatchesModels(ReminderSchemaTestCase):
             self.assertEqual(created[table][2],
                              {i['name'] for i in inspector.get_indexes(table) if not i['unique']}, table)
             self.assertEqual(created[table][3], {c['name'] for c in inspector.get_check_constraints(table)}, table)
+
+    def test_catalog_seeds_in_the_ddl_match_the_code(self):
+        seeds = {}
+        for table, body in re.findall(r'INSERT IGNORE INTO (\w+) \(code, description\) VALUES(.*?);', self.sql, re.S):
+            seeds[table] = set(re.findall(r"\('(\w+)',", body))
+
+        self.assertEqual(seeds, {'reminder_channel': set(REMINDER_CHANNELS),
+                                 'reminder_status': set(REMINDER_STATUSES)})
+
+    def test_channel_and_status_columns_reference_their_catalogs(self):
+        for table, column, catalog in (('reminder', 'channel', 'reminder_channel'),
+                                       ('reminder', 'status', 'reminder_status'),
+                                       ('reminder_enrollment', 'channel', 'reminder_channel'),
+                                       ('local_reminder_settings', 'channel', 'reminder_channel')):
+            body = re.search(r'CREATE TABLE IF NOT EXISTS %s \((.*?)\n\);' % table, self.sql, re.S).group(1)
+            self.assertIn('FOREIGN KEY (%s) REFERENCES %s (code)' % (column, catalog), body, '%s.%s' % (table, column))
+            self.assertEqual(
+                {fk['referred_table'] for fk in inspect(db.engine).get_foreign_keys(table)
+                 if fk['constrained_columns'] == [column]}, {catalog})
 
     def test_booking_alter_adds_exactly_the_client_column_and_the_indexes(self):
         added = set()

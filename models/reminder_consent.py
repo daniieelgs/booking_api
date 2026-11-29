@@ -17,5 +17,7 @@ class ReminderConsentModel(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     booking_id = db.Column(db.Integer, db.ForeignKey('booking.id', ondelete='CASCADE'), nullable=False)
     accepted = db.Column(db.Boolean, nullable=False)  # estado final de la casilla
-    text_version = db.Column(db.String(20), nullable=False)  # versión del texto que vio el cliente
+    # Copia del texto de la casilla (`local_reminder_settings.consent_text`) en el momento de crear la reserva: es la
+    # prueba de lo que aceptó el cliente aunque el local cambie el texto después, por eso no es un dato repetido.
+    consent_text = db.Column(db.String(255), nullable=False)
     datetime_created = db.Column(db.DateTime, nullable=False)

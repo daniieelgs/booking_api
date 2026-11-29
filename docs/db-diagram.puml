@@ -190,6 +190,20 @@ entity "api_settings" as api_settings {
 
 ' ───────────────────────── Recordatorios (nuevo) ─────────────────────────
 
+entity "reminder_channel" as reminder_channel <<catalogo>> {
+    * code : VARCHAR(10) <<PK>>  <color:#777777>// email, whatsapp</color>
+    --
+    * description : VARCHAR(60)
+}
+
+entity "reminder_status" as reminder_status <<catalogo>> {
+    * code : VARCHAR(10) <<PK>>  <color:#777777>// pending, sending, sent, ...</color>
+    --
+    * description : VARCHAR(60)
+    Terminales: cancelled, moved, opted_out, blocked,
+    no_contact, too_late, abandoned
+}
+
 entity "client" as client <<recordatorios>> {
     * id : INT <<PK>>
     --
@@ -205,7 +219,7 @@ entity "reminder_consent" as reminder_consent <<recordatorios>> {
     --
     * booking_id : INT <<FK>> <<UNIQUE>>
     * accepted : BOOL  <color:#777777>// estado final de la casilla</color>
-    * text_version : VARCHAR(20)
+    * consent_text : VARCHAR(255)  <color:#777777>// copia del texto que vio el cliente</color>
     * datetime_created : DATETIME
     --
     Sin fila = no acepta
@@ -216,23 +230,21 @@ entity "reminder" as reminder <<recordatorios>> {
     --
     * booking_id : INT <<FK>>
     * appointment_start : DATETIME
-    * channel : VARCHAR(10)  <color:#777777>// email | whatsapp</color>
-    * status : VARCHAR(10)  <color:#777777>// pending, sending, sent o motivo terminal</color>
+    * channel : VARCHAR(10) <<FK>>  <color:#777777>// reminder_channel</color>
+    * status : VARCHAR(10) <<FK>>  <color:#777777>// reminder_status</color>
     * attempts : INT
     * next_attempt_at : DATETIME  <color:#777777>// UTC; reintento o caducidad del claim</color>
     * datetime_created, datetime_updated
     --
     UNIQUE (booking_id, appointment_start)
     INDEX (status, next_attempt_at)
-    CHECK status IN (pending, sending, sent, cancelled, moved,
-    opted_out, blocked, no_contact, too_late, abandoned)
 }
 
 entity "reminder_enrollment" as reminder_enrollment <<recordatorios>> {
     * id : INT <<PK>>
     --
     * client_id : INT <<FK>>
-    * channel : VARCHAR(10)
+    * channel : VARCHAR(10) <<FK>>  <color:#777777>// reminder_channel</color>
     * source : VARCHAR(12)  <color:#777777>// allowlist | percent-25/50/100</color>
     * datetime_created : DATETIME
     --
@@ -266,12 +278,12 @@ entity "local_reminder_settings" as local_reminder_settings <<recordatorios>> {
     --
     * local_id : CHAR(32) <<FK>> <<UNIQUE>>
     * enabled : BOOL  <color:#777777>// 0</color>
-    * channel : VARCHAR(10)  <color:#777777>// email</color>
+    * channel : VARCHAR(10) <<FK>>  <color:#777777>// reminder_channel; defecto email</color>
     * rollout_mode : VARCHAR(10)  <color:#777777>// allowlist</color>
     * rollout_percent : INT  <color:#777777>// 0..100, solo en modo percent</color>
     * hours_before : INT  <color:#777777>// 24</color>
     * min_minutes : INT  <color:#777777>// 60</color>
-    * show_update_button : BOOL  <color:#777777>// cancelar siempre visible</color>
+    * consent_text : VARCHAR(255)  <color:#777777>// texto de la casilla; se envía al frontend</color>
     * datetime_created, datetime_updated
     --
     Sin fila = recordatorios apagados
@@ -326,11 +338,15 @@ client |o--o{ booking : "client_id\n(SET NULL)"
 client ||--o{ reminder_enrollment
 booking ||--o| reminder_consent
 booking ||--o{ reminder : "una por reserva\ny hora de cita"
+reminder_channel ||--o{ reminder
+reminder_channel ||--o{ reminder_enrollment
+reminder_channel ||--o{ local_reminder_settings
+reminder_status ||--o{ reminder
 
 legend right
     |= Color |= Significado |
     |<#E8F1FB>| Nuevo: recordatorios de reserva (#133) |
-    |<#FFF8E1>| Tabla de catálogo |
+    |<#FFF8E1>| Tabla de catálogo (los de recordatorios se enlazan por código) |
     |<#F6F6F6>| Tabla existente |
     ""*"" columna NOT NULL. Las tablas nuevas no tienen NULL salvo ""booking.client_id"".
     ""local_id"" no está en ""booking"" ni en ""reminder"": el local sale de worker → work_group.

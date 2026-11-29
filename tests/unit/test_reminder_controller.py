@@ -203,7 +203,7 @@ class TestConsent(unittest.TestCase):
 
 
 class TestResolveChannel(unittest.TestCase):
-    EXPLICIT = ClientInfo(opt_in=True, opt_in_text_version='v1')
+    EXPLICIT = ClientInfo(opt_in=True, opt_in_text='Quiero recordatorios')
 
     def test_email_local_uses_email(self):
         result = rc.resolve_channel(settings(channel='email'), booking(), self.EXPLICIT, {'email', 'whatsapp'})
@@ -222,7 +222,7 @@ class TestResolveChannel(unittest.TestCase):
 
         self.assertEqual(result, rc.CHANNEL_EMAIL)
 
-    def test_whatsapp_without_explicit_consent_text_version_falls_back_to_email(self):
+    def test_whatsapp_without_explicit_consent_text_falls_back_to_email(self):
         result = rc.resolve_channel(settings(channel='whatsapp'), booking(), ClientInfo(opt_in=True), set())
 
         self.assertEqual(result, rc.CHANNEL_EMAIL)
@@ -243,14 +243,14 @@ class TestResolveChannel(unittest.TestCase):
         self.assertIsNone(result)
 
     def test_blocked_email_does_not_stop_whatsapp(self):
-        client = ClientInfo(opt_in=True, opt_in_text_version='v1', email_blocked=True)
+        client = ClientInfo(opt_in=True, opt_in_text='Quiero recordatorios', email_blocked=True)
 
         result = rc.resolve_channel(settings(channel='whatsapp'), booking(), client, set())
 
         self.assertEqual(result, rc.CHANNEL_WHATSAPP)
 
     def test_blocked_phone_does_not_stop_email(self):
-        client = ClientInfo(opt_in=True, opt_in_text_version='v1', phone_blocked=True)
+        client = ClientInfo(opt_in=True, opt_in_text='Quiero recordatorios', phone_blocked=True)
 
         result = rc.resolve_channel(settings(channel='whatsapp'), booking(), client, set())
 
@@ -261,7 +261,7 @@ class TestResolveChannel(unittest.TestCase):
 
     def test_email_block_does_not_affect_a_different_phone_owner(self):
         # el email del formulario es de otra persona: su baja no bloquea el teléfono de la reserva
-        client = ClientInfo(opt_in=True, opt_in_text_version='v1', email_blocked=True)
+        client = ClientInfo(opt_in=True, opt_in_text='Quiero recordatorios', email_blocked=True)
 
         self.assertFalse(rc.is_blocked('whatsapp', client))
 
@@ -313,7 +313,7 @@ class TestEligibility(unittest.TestCase):
 
     def test_whatsapp_local_with_blocked_phone_still_reaches_email(self):
         s = settings(channel='whatsapp')
-        client = ClientInfo(opt_in=True, opt_in_text_version='v1', phone_blocked=True)
+        client = ClientInfo(opt_in=True, opt_in_text='Quiero recordatorios', phone_blocked=True)
 
         self.assertIsNone(self.reason(s=s, client=client))
 
@@ -432,17 +432,15 @@ class TestValidateSettings(unittest.TestCase):
                          ('email', 'allowlist', 24, 60))
         self.assertEqual((result.quiet_start, result.quiet_end), (None, None))  # sin fila de franja = sin franja
         self.assertIsNone(result.activated_at)
-        self.assertFalse(result.show_update_button)
+        self.assertEqual(result.consent_text, rc.DEFAULT_CONSENT_TEXT)
 
     def test_a_local_is_off_by_default(self):
         result, _ = rc.validate_settings({'location': LOCATION})
 
         self.assertFalse(result.enabled)
 
-    def test_update_button_flag(self):
-        self.assertTrue(self.valid(show_update_button=True)[0].show_update_button)
-        self.assertEqual(rc.visible_buttons(self.valid(show_update_button=True)[0]), ('cancel', 'update'))
-        self.assertEqual(rc.visible_buttons(self.valid()[0]), ('cancel',))
+    def test_consent_text_is_configurable(self):
+        self.assertEqual(self.valid(consent_text='Avisadme de mi cita')[0].consent_text, 'Avisadme de mi cita')
 
     def assert_invalid(self, **overrides):
         result, errors = self.valid(**overrides)
@@ -480,9 +478,10 @@ class TestValidateSettings(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIsNone(result.quiet_start)
 
-    def test_update_button_must_be_boolean(self):
-        self.assert_invalid(show_update_button='cancel,update')
-        self.assert_invalid(show_update_button=2)
+    def test_consent_text_must_be_a_non_empty_text_of_bounded_length(self):
+        for bad in ('', '   ', None, 5, 'x' * (rc.CONSENT_TEXT_MAX_LENGTH + 1)):
+            self.assert_invalid(consent_text=bad)
+        self.assertEqual(self.valid(consent_text='x' * rc.CONSENT_TEXT_MAX_LENGTH)[1], [])
 
     def test_unknown_location(self):
         self.assert_invalid(location='Mars/Base')

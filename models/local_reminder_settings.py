@@ -1,5 +1,7 @@
 from db import db
 
+DEFAULT_CONSENT_TEXT = 'Quiero recibir recordatorios de mi cita.'
+
 
 class LocalReminderSettingsModel(db.Model):
     """Ajustes de recordatorio de un local, que el dueño edita a mano en la BD. Sin fila = recordatorios apagados.
@@ -12,7 +14,6 @@ class LocalReminderSettingsModel(db.Model):
     __tablename__ = 'local_reminder_settings'
     __table_args__ = (
         db.UniqueConstraint('local_id', name='uq_local_reminder_settings_local'),
-        db.CheckConstraint("channel IN ('email', 'whatsapp')", name='ck_local_reminder_channel'),
         db.CheckConstraint("rollout_mode IN ('allowlist', 'percent', 'all')", name='ck_local_reminder_rollout_mode'),
         db.CheckConstraint('rollout_percent BETWEEN 0 AND 100', name='ck_local_reminder_rollout_percent'),
         db.CheckConstraint('hours_before > 0', name='ck_local_reminder_hours_before'),
@@ -22,12 +23,15 @@ class LocalReminderSettingsModel(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     local_id = db.Column(db.String(32), db.ForeignKey('local.id', ondelete='CASCADE'), nullable=False)
     enabled = db.Column(db.Boolean, nullable=False, default=False, server_default='0')
-    channel = db.Column(db.String(10), nullable=False, default='email', server_default='email')
+    channel = db.Column(db.String(10), db.ForeignKey('reminder_channel.code'), nullable=False, default='email',
+                        server_default='email')
     rollout_mode = db.Column(db.String(10), nullable=False, default='allowlist', server_default='allowlist')
     rollout_percent = db.Column(db.Integer, nullable=False, default=0, server_default='0')  # solo en modo `percent`
     hours_before = db.Column(db.Integer, nullable=False, default=24, server_default='24')
     min_minutes = db.Column(db.Integer, nullable=False, default=60, server_default='60')
-    show_update_button = db.Column(db.Boolean, nullable=False, default=False, server_default='0')  # cancelar siempre
+    # Texto de la casilla de consentimiento: se envía al frontend y se copia en `reminder_consent` al crear la reserva.
+    consent_text = db.Column(db.String(255), nullable=False, default=DEFAULT_CONSENT_TEXT,
+                             server_default=DEFAULT_CONSENT_TEXT)
     datetime_created = db.Column(db.DateTime, nullable=False)
     datetime_updated = db.Column(db.DateTime, nullable=False)
 
