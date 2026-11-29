@@ -34,6 +34,7 @@ Para que un cliente reciba un recordatorio tienen que estar **todos** encendidos
 - [ ] **Plantilla** `email_reminder.html` subida al local **en cada servidor** como página (como las demás plantillas; su `<title>` es el asunto del correo; ejemplo neutro y cómo subirla en [`email-system.md`](email-system.md#plantillas-subir-y-bloques-opcionales)). El bloque `UNSUBSCRIBE` se elimina solo si el local no tiene enlace de baja y el bloque `UPDATE` (botón de cambiar), si no tiene `local_settings.update_link`. Comprueba además que `local_settings.cancel_link` está configurado (con `{booking_token}`): el botón de cancelar del recordatorio lo usa y, si falta, el log avisa pero el correo sale con el botón sin destino.
 - [ ] **`backfill_clients.py`** ejecutado (primero con `--dry-run`): las reservas nuevas ya se enlazan solas, el relleno cubre el histórico. El despliegue por porcentaje puntúa a los clientes con ese vínculo.
 - [ ] Proveedor SMTP y cuota del local comprobados ([`email-system.md`](email-system.md)): los recordatorios usan la misma rotación y las mismas cuotas que el resto de correos.
+- [ ] `DATABASE_TIMEZONE` igual que el `TZ` del contenedor de la base de datos (`Europe/Madrid`, el defecto): los triggers de `booking` escriben `datetime_created` con la hora del servidor de BD, no en UTC, y de ahí sale cuándo vence el recordatorio de una reserva tardía.
 - [ ] `REMINDER_ENABLED=true` en el primario y servicios reiniciados. Con él encendido pero sin ninguna fila de ajustes **no se envía nada**.
 
 ## 4. Activar un local

@@ -1,6 +1,7 @@
 """Reglas puras del recordatorio de reserva (helpers/ReminderController.py). Sin BD, Redis ni Celery."""
 import datetime
 import unittest
+from unittest import mock
 
 import pytz
 
@@ -529,3 +530,34 @@ class TestPurity(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestBookingCreatedLocal(unittest.TestCase):
+    """`booking.datetime_created` lo escribe un trigger con `NOW()` del servidor de BD (no es UTC): se pasa a la hora del local."""
+
+    def convert(self, created, location='Europe/Madrid', **kwargs):
+        return rc.booking_created_local(created, datetime.datetime(2030, 7, 1, 9, 0), location, **kwargs)
+
+    def test_a_value_in_the_database_zone_is_the_same_wall_clock_in_a_local_of_that_zone(self):
+        for created in (datetime.datetime(2030, 6, 1, 10, 30), datetime.datetime(2030, 1, 15, 10, 30)):  # verano e invierno
+            self.assertEqual(self.convert(created, database_timezone='Europe/Madrid'), created)
+
+    def test_it_is_converted_when_the_local_is_in_another_zone(self):
+        self.assertEqual(self.convert(datetime.datetime(2030, 6, 1, 10, 30), 'Europe/London', database_timezone='Europe/Madrid'),
+                         datetime.datetime(2030, 6, 1, 9, 30))
+
+    def test_the_database_zone_is_configurable_and_utc_gets_the_local_offset(self):
+        self.assertEqual(self.convert(datetime.datetime(2030, 6, 1, 8, 30), database_timezone='UTC'), datetime.datetime(2030, 6, 1, 10, 30))
+        self.assertEqual(self.convert(datetime.datetime(2030, 1, 15, 8, 30), database_timezone='UTC'), datetime.datetime(2030, 1, 15, 9, 30))
+
+    def test_the_default_zone_comes_from_the_configuration(self):
+        with mock.patch('globals.DATABASE_TIMEZONE', 'UTC'):
+            self.assertEqual(self.convert(datetime.datetime(2030, 6, 1, 8, 30)), datetime.datetime(2030, 6, 1, 10, 30))
+
+    def test_without_a_creation_date_the_fallback_is_used_unconverted(self):
+        self.assertEqual(rc.booking_created_local(None, datetime.datetime(2030, 7, 1, 9, 0), 'Europe/Madrid'),
+                         datetime.datetime(2030, 7, 1, 9, 0))
+
+    def test_the_ambiguous_hour_at_the_end_of_summer_time_does_not_raise(self):
+        self.assertIsInstance(self.convert(datetime.datetime(2030, 10, 27, 2, 30), database_timezone='Europe/Madrid'), datetime.datetime)
+

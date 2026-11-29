@@ -23,7 +23,7 @@ Todo es aditivo: el código antiguo del otro servidor ignora lo nuevo. Orden: M1
 - **Dominios que pueden crecer, en catálogos con FK** (`reminder_channel`, `reminder_status`), como `status` y `weekday`: añadir un canal o estado es un `INSERT`, no un `ALTER` sobre una BD compartida por dos servidores. La clave es el código, así que no hace falta `JOIN`. Los dominios pequeños y fijos (origen de un bloqueo o de una inscripción, modo de despliegue) y los rangos siguen con `CHECK`.
 - **Texto del consentimiento.** `local_reminder_settings.consent_text` es el texto de la casilla que recibe el frontend; `reminder_consent.consent_text` guarda una copia del texto vigente al crear la reserva (prueba de lo que aceptó el cliente aunque el local lo cambie después).
 - **Botones del mensaje** (cancelar, cambiar) los decide la plantilla del email o de WhatsApp, no un ajuste.
-- **Instantes.** Los de reservas son hora local del local, como siempre. `reminder.next_attempt_at` y las marcas `datetime_created` son instantes en UTC.
+- **Instantes.** Los de reservas son hora local del local, como siempre. `reminder.next_attempt_at` y las marcas `datetime_created` de las tablas nuevas son instantes en UTC. **Excepción: `booking.datetime_created`/`datetime_updated`**, que no son UTC: los triggers `before_insert_booking` y `before_update_booking` los fijan con `NOW()`, la hora de reloj del **servidor de BD** (Madrid en producción; se configura con `DATABASE_TIMEZONE`, que debe coincidir con el `TZ` del contenedor de la base de datos). Los recordatorios los convierten con `ReminderController.booking_created_local` (#162).
 
 ### Relleno de clientes (después de aplicar M1–M5)
 

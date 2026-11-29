@@ -236,6 +236,9 @@ CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', DEFAULT_CELERY_BROKER_URL)
 CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', DEFAULT_CELERY_RESULT_BACKEND)
 
 TIMEZONE = os.getenv('TIMEZONE', DEFAULT_LOCATION_TIME)
+# Zona horaria del servidor MariaDB. Los triggers de `booking` fijan `datetime_created`/`datetime_updated` con `NOW()` (hora del servidor de BD, no UTC):
+# los recordatorios lo necesitan para saber cuándo se creó una reserva. Debe coincidir con el `TZ` del contenedor de la base de datos.
+DATABASE_TIMEZONE = os.getenv('DATABASE_TIMEZONE', DEFAULT_LOCATION_TIME)
 
 DAILY_HOUR = int(os.getenv('DAILY_HOUR', DEFAULT_DAILY_HOUR))
 DAILY_MINUTE = int(os.getenv('DAILY_MINUTE', DEFAULT_DAILY_MINUTE))
