@@ -17,6 +17,7 @@ from models.local import LocalModel
 from models.session_token import SessionTokenModel
 from helpers.BookingController import calculateExpireBookingToken, cancelBooking
 from helpers.ReminderSender import send_reminder
+from helpers.ReminderSweep import sweep
 from helpers.Database import delete_key_value_cache, get_key_value_cache, register_key_value_cache, set_key_if_absent
      
 @shared_task(queue='default')   
@@ -216,6 +217,14 @@ def send_mail_task_body(self, local_id, booking_id, email_type: int, _uuid = Non
 @shared_task(queue=REMINDER_QUEUE, max_retries=0)
 def send_reminder_task(reminder_id, _uuid=None):
     return send_reminder(reminder_id, _uuid=_uuid or generateUUID())
+
+# Barrido (F1.8): crea las filas `reminder` que tocan y encola su envío. Beat lo programa solo con `REMINDER_ENABLED`; con el
+# interruptor apagado (p. ej. si se programó antes de apagarlo) termina sin tocar la BD. Ver `helpers/ReminderSweep.py`.
+@shared_task(queue=REMINDER_QUEUE, max_retries=0)
+def reminder_sweep():
+    uuid = generateUUID()
+    stats = sweep(lambda reminder_id: send_reminder_task.apply_async(args=[reminder_id], queue=REMINDER_QUEUE), _uuid=uuid)
+    return stats.summary()
 
 #execue at especific time
 @shared_task(queue='default')
