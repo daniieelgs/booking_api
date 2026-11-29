@@ -20,6 +20,7 @@ Backend de reservas multi-tenant ("locals" = negocios). Hoy hay un único client
 | Trabajo pendiente (bugs, features, tareas, roadmap) | Issues + Project de GitHub de `daniieelgs/booking_api` (skill `backlog`) |
 | Infraestructura, servidores, despliegue | `docs/infrastructure.md` |
 | Garantías de entrega de email, plantillas, proveedores SMTP | `docs/email-system.md` |
+| Recordatorios de reserva: activar, vigilar, rollout, apagar | `docs/reminders.md` |
 | Estructura de tests, comandos, CI, entorno Python | `docs/testing.md` |
 | Backups de la base de datos y restauración | `docs/db-backups.md` |
 | Incidentes pasados | `docs/lessons-learned.md` |
