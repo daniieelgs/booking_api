@@ -11,8 +11,8 @@ import pytest
 
 from tests.config_test import getUrl
 from tests.configure_local_base import configure
-from tests.integration.services.config_integration import (build_app, db_query, delete_test_locals, mint_admin_token,
-                                                           remove_public_folders)
+from tests.integration.services.config_integration import (build_app, db_execute, db_query, delete_test_locals,
+                                                           mint_admin_token, remove_public_folders)
 
 pytestmark = pytest.mark.services
 
@@ -29,6 +29,7 @@ def app():
 @pytest.fixture
 def booking_id(app):
     delete_test_locals()
+    db_execute('DELETE FROM reminder')  # BD desechable; `recover_expired_claims` es global y no debe ver filas de otros tests
     client = app.test_client()
     seeded = configure(client, mint_admin_token(), lambda a, b, *args: _assert_equal(a, b), booking_timeout=-1,
                        set_smtp_settings=False, set_local_settings=False)
