@@ -284,7 +284,7 @@ entity "local_reminder_settings" as local_reminder_settings <<recordatorios>> {
     * hours_before : INT  <color:#777777>// 24</color>
     * min_minutes : INT  <color:#777777>// 60</color>
     * consent_text : VARCHAR(255)  <color:#777777>// texto de la casilla; se envía al frontend</color>
-    * unsubscribe_link : VARCHAR(255)  <color:#777777>// enlace de baja del email con {booking_token}; '' = sin enlace</color>
+    unsubscribe_link : VARCHAR(255)  <color:#777777>// enlace de baja del email con {booking_token}; NULL = sin enlace</color>
     * datetime_created, datetime_updated
     --
     Sin fila = recordatorios apagados

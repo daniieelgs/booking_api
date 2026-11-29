@@ -33,7 +33,7 @@ class LocalReminderSettingsModel(db.Model):
     consent_text = db.Column(db.String(255), nullable=False, default=DEFAULT_CONSENT_TEXT,
                              server_default=DEFAULT_CONSENT_TEXT)
     # Enlace de baja del email (con `{booking_token}`); vacío = el correo sale sin enlace de baja. El dueño lo edita a mano.
-    unsubscribe_link = db.Column(db.String(255), nullable=False, default='', server_default='')
+    unsubscribe_link = db.Column(db.String(255), nullable=True)  # NULL = el correo sale sin enlace de baja (como cancel_link)
     datetime_created = db.Column(db.DateTime, nullable=False)
     datetime_updated = db.Column(db.DateTime, nullable=False)
 

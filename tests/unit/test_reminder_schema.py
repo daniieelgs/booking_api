@@ -108,7 +108,9 @@ class TestDesignPrinciples(ReminderSchemaTestCase):
         nullable = {(t, c['name']) for t in NEW_TABLES for c in inspector.get_columns(t)
                     if c['nullable'] and not c['primary_key']}
 
-        self.assertEqual(nullable, set(), 'las tablas nuevas no deben tener columnas NULL')
+        # única excepción (decisión del dueño): NULL = "sin enlace de baja", como cancel_link/update_link de local_settings
+        self.assertEqual(nullable, {('local_reminder_settings', 'unsubscribe_link')},
+                         'las tablas nuevas no deben tener columnas NULL salvo el enlace opcional')
 
     def test_the_only_nullable_column_added_to_booking_is_the_client_reference(self):
         nullable = {('booking', c['name']) for c in inspect(db.engine).get_columns('booking')
@@ -173,7 +175,7 @@ class TestDefaults(ReminderSchemaTestCase):
         self.assertEqual((s.channel, s.rollout_mode, s.rollout_percent), ('email', 'allowlist', 0))
         self.assertEqual((s.hours_before, s.min_minutes), (24, 60))
         self.assertEqual(s.consent_text, DEFAULT_CONSENT_TEXT)
-        self.assertEqual(s.unsubscribe_link, '')  # sin enlace de baja hasta que el dueño lo configure
+        self.assertIsNone(s.unsubscribe_link)  # sin enlace de baja hasta que el dueño lo configure
 
     def test_settings_inserted_with_plain_sql_get_database_defaults(self):
         db.session.execute(text(
@@ -458,12 +460,13 @@ class TestVersionedDdlMatchesModels(ReminderSchemaTestCase):
                     continue
                 self.assertIn('NOT NULL', match.group(0), '%s.%s' % (table, column))
 
-    def test_columns_added_by_alter_are_not_null_with_a_default(self):
+    def test_the_column_added_by_alter_is_the_optional_unsubscribe_link(self):
         added = re.findall(r'ALTER TABLE (?!booking\b)(\w+)\s+ADD COLUMN IF NOT EXISTS (\w+) ([^;]*);', self.sql)
 
         self.assertEqual({(t, c) for t, c, _ in added}, {('local_reminder_settings', 'unsubscribe_link')})
         for table, column, definition in added:
-            self.assertIn('NOT NULL DEFAULT', definition, '%s.%s' % (table, column))
+            self.assertIn('NULL DEFAULT NULL', definition, '%s.%s' % (table, column))
+            self.assertNotIn('NOT NULL', definition, '%s.%s' % (table, column))
 
     def test_ddl_is_additive_only(self):
         forbidden = re.compile(r'\b(DROP|TRUNCATE|UPDATE)\b|(?<!ON )\bDELETE\b', re.I)  # ON DELETE CASCADE vale

@@ -483,16 +483,16 @@ class TestValidateSettings(unittest.TestCase):
             self.assert_invalid(consent_text=bad)
         self.assertEqual(self.valid(consent_text='x' * rc.CONSENT_TEXT_MAX_LENGTH)[1], [])
 
-    def test_unsubscribe_link_is_optional_and_empty_by_default(self):
-        self.assertEqual(self.valid()[0].unsubscribe_link, '')
-        self.assertEqual(self.valid(unsubscribe_link='')[1], [])
+    def test_unsubscribe_link_is_optional_and_null_by_default(self):
+        self.assertIsNone(self.valid()[0].unsubscribe_link)
+        self.assertEqual(self.valid(unsubscribe_link=None)[1], [])
 
     def test_unsubscribe_link_must_be_an_http_url_with_the_token_placeholder(self):
         good = 'https://example.com/recordatorios/baja/abc/{booking_token}'
         self.assertEqual(self.valid(unsubscribe_link=good)[0].unsubscribe_link, good)
         self.assertEqual(self.valid(unsubscribe_link='http://example.com/baja?t={booking_token}')[1], [])
         for bad in ('https://example.com/baja', 'javascript:alert({booking_token})', 'ftp://example.com/{booking_token}',
-                    '/baja/{booking_token}', 5, None, 'https://example.com/{booking_token}/' + 'x' * 300):
+                    '/baja/{booking_token}', 5, '', 'https://example.com/{booking_token}/' + 'x' * 300):
             self.assert_invalid(unsubscribe_link=bad)
 
     def test_unknown_location(self):

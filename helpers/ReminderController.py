@@ -78,7 +78,7 @@ class ReminderSettings:
     quiet_end: Optional[datetime.time] = None
     min_minutes: int = DEFAULT_MIN_MINUTES
     consent_text: str = DEFAULT_CONSENT_TEXT  # texto de la casilla; se envía al frontend y se copia en cada consentimiento
-    unsubscribe_link: str = ''  # enlace de baja del email con `{booking_token}`; vacío = el correo sale sin enlace de baja
+    unsubscribe_link: Optional[str] = None  # enlace de baja del email con `{booking_token}`; NULL = el correo sale sin enlace de baja
 
 
 @dataclass(frozen=True)
@@ -164,12 +164,13 @@ def validate_settings(raw: Mapping) -> Tuple[Optional[ReminderSettings], Sequenc
     if not isinstance(consent_text, str) or not consent_text.strip() or len(consent_text) > CONSENT_TEXT_MAX_LENGTH:
         errors.append('consent_text: texto no vacío de hasta %d caracteres' % CONSENT_TEXT_MAX_LENGTH)
 
-    unsubscribe_link = raw.get('unsubscribe_link', '')
-    if not isinstance(unsubscribe_link, str) or len(unsubscribe_link) > UNSUBSCRIBE_LINK_MAX_LENGTH:
-        errors.append('unsubscribe_link: texto de hasta %d caracteres' % UNSUBSCRIBE_LINK_MAX_LENGTH)
-    elif unsubscribe_link and not (unsubscribe_link.startswith(('http://', 'https://'))
-                                   and BOOKING_TOKEN_PLACEHOLDER in unsubscribe_link):
-        errors.append('unsubscribe_link: debe ser una URL http(s) que contenga %s (o estar vacío)' % BOOKING_TOKEN_PLACEHOLDER)
+    unsubscribe_link = raw.get('unsubscribe_link')
+    if unsubscribe_link is not None and (not isinstance(unsubscribe_link, str)
+                                         or len(unsubscribe_link) > UNSUBSCRIBE_LINK_MAX_LENGTH):
+        errors.append('unsubscribe_link: texto de hasta %d caracteres o NULL' % UNSUBSCRIBE_LINK_MAX_LENGTH)
+    elif unsubscribe_link is not None and not (unsubscribe_link.startswith(('http://', 'https://'))
+                                               and BOOKING_TOKEN_PLACEHOLDER in unsubscribe_link):
+        errors.append('unsubscribe_link: debe ser una URL http(s) que contenga %s (o NULL)' % BOOKING_TOKEN_PLACEHOLDER)
 
     activated_at = raw.get('activated_at')
     if activated_at is not None and not isinstance(activated_at, datetime.datetime):
