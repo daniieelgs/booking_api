@@ -16,7 +16,9 @@ import models.client  # noqa: F401
 import models.closed  # noqa: F401
 import models.file  # noqa: F401
 import models.local  # noqa: F401
+import models.local_reminder_settings  # noqa: F401
 import models.local_settings  # noqa: F401
+import models.reminder_consent  # noqa: F401
 import models.reminder  # noqa: F401
 import models.reminder_enrollment  # noqa: F401
 import models.service  # noqa: F401

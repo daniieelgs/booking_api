@@ -17,8 +17,14 @@ def aware(*args):
     return MADRID.localize(D(*args))
 
 
+def utc_naive(moment):
+    """Instante consciente de zona -> datetime ingenuo en UTC, como se guarda `activated_at`."""
+    return moment.astimezone(pytz.utc).replace(tzinfo=None)
+
+
 def settings(**overrides):
-    base = dict(location=LOCATION, enabled=True, activated_at=D(2030, 1, 1), rollout_mode=rc.ROLLOUT_ALL)
+    base = dict(location=LOCATION, enabled=True, activated_at=D(2030, 1, 1), rollout_mode=rc.ROLLOUT_ALL,
+                quiet_start=T(21, 0), quiet_end=T(8, 0))
     base.update(overrides)
     return ReminderSettings(**base)
 
@@ -319,17 +325,23 @@ class TestEligibility(unittest.TestCase):
 
     def test_reminder_due_before_activation_is_not_sent(self):
         # vence 10-jun 12:00; el local se activó el 10-jun 13:00 -> no hay ráfaga retroactiva
-        s = settings(activated_at=D(2030, 6, 10, 13, 0))
+        s = settings(activated_at=utc_naive(aware(2030, 6, 10, 13, 0)))
 
         self.assertEqual(self.reason(s=s, now=aware(2030, 6, 10, 14, 0)), rc.NOT_ELIGIBLE_BEFORE_ACTIVATION)
 
     def test_reminder_due_exactly_at_activation_is_sent(self):
-        s = settings(activated_at=D(2030, 6, 10, 12, 0))
+        s = settings(activated_at=utc_naive(aware(2030, 6, 10, 12, 0)))
 
         self.assertIsNone(self.reason(s=s))
 
+    def test_activation_is_an_absolute_utc_instant_not_local_wall_clock(self):
+        # 10:00 UTC son las 12:00 en Madrid (verano): el recordatorio vence a las 12:00 locales, justo en el límite
+        self.assertIsNone(self.reason(s=settings(activated_at=D(2030, 6, 10, 10, 0))))
+        self.assertEqual(self.reason(s=settings(activated_at=D(2030, 6, 10, 10, 1)), now=aware(2030, 6, 10, 13, 0)),
+                         rc.NOT_ELIGIBLE_BEFORE_ACTIVATION)
+
     def test_booking_created_after_activation_is_sent_even_if_send_at_was_before(self):
-        s = settings(activated_at=D(2030, 6, 10, 13, 0))
+        s = settings(activated_at=utc_naive(aware(2030, 6, 10, 13, 0)))
         late = booking(datetime_created=D(2030, 6, 10, 15, 0))
 
         self.assertIsNone(self.reason(b=late, s=s, now=aware(2030, 6, 10, 15, 30)))
@@ -340,7 +352,7 @@ class TestEligibility(unittest.TestCase):
         self.assertIsNone(self.reason(b=late, now=aware(2030, 6, 10, 20, 5)))
 
     def test_turning_the_local_off_and_on_resets_the_activation_mark(self):
-        s_on_again = settings(activated_at=D(2030, 6, 10, 18, 0))  # nueva marca tras reactivar
+        s_on_again = settings(activated_at=utc_naive(aware(2030, 6, 10, 18, 0)))  # nueva marca tras reactivar
 
         self.assertEqual(self.reason(s=s_on_again, now=aware(2030, 6, 10, 19, 0)), rc.NOT_ELIGIBLE_BEFORE_ACTIVATION)
 
@@ -418,16 +430,19 @@ class TestValidateSettings(unittest.TestCase):
         self.assertTrue(result.enabled)
         self.assertEqual((result.channel, result.rollout_mode, result.hours_before, result.min_minutes),
                          ('email', 'allowlist', 24, 60))
-        self.assertEqual((result.quiet_start, result.quiet_end), (T(21, 0), T(8, 0)))
-        self.assertEqual(result.buttons, ('cancel',))
+        self.assertEqual((result.quiet_start, result.quiet_end), (None, None))  # sin fila de franja = sin franja
+        self.assertIsNone(result.activated_at)
+        self.assertFalse(result.show_update_button)
 
     def test_a_local_is_off_by_default(self):
         result, _ = rc.validate_settings({'location': LOCATION})
 
         self.assertFalse(result.enabled)
 
-    def test_buttons_string_is_parsed(self):
-        self.assertEqual(self.valid(buttons='cancel,update')[0].buttons, ('cancel', 'update'))
+    def test_update_button_flag(self):
+        self.assertTrue(self.valid(show_update_button=True)[0].show_update_button)
+        self.assertEqual(rc.visible_buttons(self.valid(show_update_button=True)[0]), ('cancel', 'update'))
+        self.assertEqual(rc.visible_buttons(self.valid()[0]), ('cancel',))
 
     def assert_invalid(self, **overrides):
         result, errors = self.valid(**overrides)
@@ -465,10 +480,9 @@ class TestValidateSettings(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIsNone(result.quiet_start)
 
-    def test_unknown_or_empty_buttons(self):
-        self.assert_invalid(buttons='update')
-        self.assert_invalid(buttons='cancel,delete')
-        self.assert_invalid(buttons='')
+    def test_update_button_must_be_boolean(self):
+        self.assert_invalid(show_update_button='cancel,update')
+        self.assert_invalid(show_update_button=2)
 
     def test_unknown_location(self):
         self.assert_invalid(location='Mars/Base')

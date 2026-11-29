@@ -1,19 +1,28 @@
 # Migraciones SQL versionadas
 
-`migrations/` (Flask-Migrate) está en `.gitignore`, así que el DDL que se aplica en producción vive aquí, un fichero por revisión. Se aplica **el mismo fichero** en cada entorno para que no diverjan las revisiones autogeneradas.
+`migrations/` (Flask-Migrate) está en `.gitignore`, así que el DDL que se aplica en producción vive aquí, un fichero por revisión. Se aplica **el mismo fichero** en cada entorno para que no diverjan las revisiones autogeneradas. El diagrama completo de la base de datos está en [`../db-diagram.puml`](../db-diagram.puml).
 
 ## Recordatorios de reserva (#133)
 
 | Fichero | Contenido | Depende de |
 |---|---|---|
-| `reminders-M1-local-settings.sql` | Columnas `reminder_*` de `local_settings` | — |
-| `reminders-M2-client.sql` | Tabla `client` | — |
-| `reminders-M3-booking.sql` | Columnas e índices de `booking`, FK a `client` | M2 |
-| `reminders-M4-reminder-tables.sql` | `reminder`, `reminder_enrollment`, `blocked_email`, `blocked_phone` | M2 |
+| `reminders-M1-local-reminder-settings.sql` | `local_reminder_settings`, `local_reminder_quiet_hours`, `local_reminder_activation` | — |
+| `reminders-M2-client.sql` | `client` | — |
+| `reminders-M3-booking.sql` | `booking.client_id`, índices e FK | M2 |
+| `reminders-M4-reminder-tables.sql` | `reminder_consent`, `reminder`, `reminder_enrollment`, `blocked_email`, `blocked_phone` | M2 |
 
-Todo es aditivo: el código antiguo del otro servidor ignora lo nuevo. Orden: M1, M2, M3, M4.
+Todo es aditivo: el código antiguo del otro servidor ignora lo nuevo. Orden: M1, M2, M3, M4. **No se modifica ninguna tabla existente salvo `booking`**, que gana una sola columna `client_id` (NULL) y dos índices.
 
-Antes de aplicar en producción (la BD la comparten los dos servidores):
+### Principios del diseño
+
+- **Sin datos repetidos.** Lo que se puede derivar no se guarda: el local y el cliente de un recordatorio salen de su reserva; el momento de un envío, de bloqueo o de inscripción es `datetime_created`/`datetime_updated` de la fila; la preferencia vigente de un cliente es su última decisión en `reminder_consent`; la frecuencia de un cliente se calcula sobre `booking` cuando hace falta.
+- **Sin NULL.** Las tablas nuevas no tienen columnas NULL. Lo opcional vive en tablas propias (la franja de silencio, la marca de activación, el consentimiento): la ausencia de fila significa "no", "sin franja" o "no acepta". La única excepción es `booking.client_id`, que es NULL si la reserva no tiene un teléfono utilizable.
+- **Sin valores multivaluados.** El botón de cambiar es un booleano, no una cadena `cancel,update`.
+- **Ajustes aparte.** La configuración de recordatorios no engorda `local_settings`: tiene tablas propias, separando lo que edita el dueño de lo que escribe el sistema.
+- **Dominios cerrados con `CHECK`** (canal, estado, origen, rangos). MariaDB 10.5 los aplica.
+- **Instantes.** Los de reservas son hora local del local, como siempre. `reminder.next_attempt_at` y las marcas `datetime_created` son instantes en UTC.
+
+### Antes de aplicar en producción (la BD la comparten los dos servidores)
 
 1. Backup reciente (`docs/db-backups.md`) y horas de baja carga, fuera del horario de apertura.
 2. Aplicar con una cuenta de BD con permiso `ALTER`/`CREATE`.
@@ -22,15 +31,9 @@ Antes de aplicar en producción (la BD la comparten los dos servidores):
 
 Los ficheros usan `IF NOT EXISTS`, así que se pueden reaplicar. La única sentencia que no lo admite es la FK de `booking` (M3): si ya existe, MariaDB devuelve `ERROR 1005 ... errno: 121 "Duplicate key on write or update"`, que se puede ignorar.
 
-## Cómo se han verificado
+## Cómo se verifican
 
-Escritos contra el esquema de producción (`local.id` es `CHAR(32)`) y probados en una **MariaDB 10.5.19 real** (la misma versión que producción):
+Escritos contra el esquema de producción (`local.id` es `CHAR(32)`).
 
-- Se cargó el `db/init.sql` anterior, se sembraron reservas y ajustes, y M1–M4 se aplicaron sin errores sobre esos datos: las reservas existentes quedan con `reminder_opt_in = 0` y el local queda apagado con los valores por defecto.
-- Reaplicarlos es inocuo salvo el error conocido de la FK.
-- El esquema resultante coincide con el de un `db/init.sql` nuevo (columnas, tipos, nulabilidad, defectos, índices y claves foráneas con su regla de borrado).
-- Un `INSERT` sin las columnas nuevas (el código antiguo del otro servidor) funciona y cae en los valores por defecto.
-- Las UNIQUE rechazan duplicados (`reminder` por reserva y hora, aunque cambie el canal; `client`; `blocked_email`) y borrar un cliente deja `client_id` en NULL en reservas y recordatorios, mientras que borrar la reserva borra sus recordatorios.
-- `EXPLAIN` de la consulta de candidatas del barrido con 100.000 reservas sintéticas: usa `ix_booking_status_datetime_init` (≈150 filas examinadas frente a ≈99.500 de un escaneo completo sin el índice).
-
-`tests/unit/test_reminder_schema.py` comprueba además, en cada ejecución de la suite, que los ficheros coinciden con los modelos (tablas, columnas, índices y UNIQUE).
+- **En cada ejecución de la suite**, `tests/unit/test_reminder_schema.py` comprueba sobre SQLite que los ficheros coinciden con los modelos (tablas, columnas, UNIQUE, índices y CHECK), que las tablas nuevas no tienen NULL, que las UNIQUE y los CHECK rechazan lo que deben y que el DDL es solo aditivo.
+- **En una MariaDB 10.5.19 real** (la misma versión que producción), a mano antes de desplegar: cargar el `db/init.sql` anterior, sembrar datos, aplicar M1–M4, reaplicarlos, comparar el esquema con el de un `db/init.sql` nuevo (columnas, tipos, defectos, índices, FK) y probar un `INSERT` sin las columnas nuevas, las UNIQUE, los CHECK y el `EXPLAIN` de la consulta del barrido con volumen. Estado de esta comprobación: ver la descripción de la PR de F1.2.

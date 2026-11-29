@@ -32,12 +32,9 @@ class BookingModel(db.Model):
     email_updated = db.Column(db.Boolean, nullable=False, default=False)
     uuid_log = db.Column(db.String(36), nullable=True)
     server_name = db.Column(db.String(100), nullable=True)
+    # Cliente (por teléfono normalizado) al que pertenece la reserva; NULL solo si no tiene un teléfono utilizable
     client_id = db.Column(db.Integer, db.ForeignKey('client.id', ondelete='SET NULL'), nullable=True, index=True)
-    # Consentimiento al recordatorio: por defecto NO acepta (frontend antiguo o reserva anterior a la feature)
-    reminder_opt_in = db.Column(db.Boolean, nullable=False, default=False, server_default='0')
-    reminder_opt_in_at = db.Column(db.DateTime, nullable=True)
-    reminder_opt_in_text_version = db.Column(db.String(20), nullable=True)
-
+    
     status = db.relationship('StatusModel', back_populates='bookings')
     services = db.relationship(
         'ServiceModel',

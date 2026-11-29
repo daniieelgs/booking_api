@@ -1,0 +1,339 @@
+@startuml booking_api_database
+' Diagrama UML de la base de datos de la Booking API (MariaDB).
+' Tablas de siempre en gris; las de los recordatorios (#133, fase 1) en azul, con la etiqueta <<recordatorios>>.
+' Fuente de verdad del esquema: db/init.sql, models/ y docs/migrations/. Renderizar: plantuml docs/db-diagram.puml
+'   (o pegarlo en https://www.plantuml.com/plantuml). Mantener al día al cambiar el esquema (agente docs-keeper).
+
+hide circle
+skinparam linetype ortho
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam entity {
+    BackgroundColor #F6F6F6
+    BorderColor #777777
+    ArrowColor #555555
+}
+skinparam entity<<recordatorios>> {
+    BackgroundColor #E8F1FB
+    BorderColor #2F6DB5
+}
+skinparam entity<<catalogo>> {
+    BackgroundColor #FFF8E1
+    BorderColor #B58A2F
+}
+skinparam legend {
+    BackgroundColor #FFFFFF
+    BorderColor #AAAAAA
+}
+
+title Booking API · Base de datos (MariaDB)
+
+' ───────────────────────── Núcleo existente ─────────────────────────
+
+entity "local" as local {
+    * id : CHAR(32) <<PK>>
+    --
+    * name : VARCHAR(45)
+    * tlf : VARCHAR(13)
+    * email : VARCHAR(70) <<UNIQUE>>
+    * location : VARCHAR(30)  <color:#777777>// zona horaria del local</color>
+    * password : VARCHAR(200)
+    description, address, postal_code, village, province : opcionales
+    * uuid_log, datetime_created, datetime_updated
+}
+
+entity "local_settings" as local_settings {
+    * id : INT <<PK>>
+    --
+    * local_id : CHAR(32) <<FK>>
+    domain, website, redes sociales, maps : opcionales
+    email_contact, phone_contact, email_support : opcionales
+    confirmation_link, cancel_link, update_link : opcionales
+    booking_timeout : INT  <color:#777777>// minutos; NULL/-1 desactiva</color>
+    * datetime_created, datetime_updated
+}
+
+entity "smtp_settings" as smtp_settings {
+    * id : INT <<PK>>
+    --
+    * local_settings_id : INT <<FK>>
+    * name, host, port, user, mail, password
+    * priority : INT  <color:#777777>// orden de uso</color>
+    * send_per_day, send_per_month : INT
+    max_send_per_day, max_send_per_month : INT
+    reset_send_per_day, reset_send_per_month : DATETIME
+    UNIQUE (local_settings_id, name)
+    UNIQUE (local_settings_id, priority)
+}
+
+entity "user_session" as user_session <<catalogo>> {
+    * id : INT <<PK>>
+    --
+    * user : CHAR(1) <<UNIQUE>>  <color:#777777>// A admin, L local, U usuario</color>
+    * name : VARCHAR(45)
+}
+
+entity "session_token" as session_token {
+    * id : CHAR(32) <<PK>>
+    --
+    * jti : CHAR(36)
+    local_id : CHAR(32) <<FK>>
+    * user_session_id : INT <<FK>>
+    name, user_id
+    * datetime_created
+}
+
+entity "file" as file {
+    * id : INT <<PK>>
+    --
+    * local_id : CHAR(32) <<FK>>
+    * name, path, mimetype
+    UNIQUE (name, path, local_id)
+}
+
+entity "weekday" as weekday <<catalogo>> {
+    * id : INT <<PK>>
+    --
+    * weekday : CHAR(2) <<UNIQUE>>
+    * name : VARCHAR(45)
+}
+
+entity "timetable" as timetable {
+    * id : INT <<PK>>
+    --
+    * local_id : CHAR(32) <<FK>>
+    * weekday_id : INT <<FK>>
+    * opening_time, closing_time : TIME
+    description : opcional
+}
+
+entity "closed" as closed {
+    * id : INT <<PK>>
+    --
+    * local_id : CHAR(32) <<FK>>
+    * datetime_init, datetime_end : DATETIME
+    description : opcional
+}
+
+entity "work_group" as work_group {
+    * id : INT <<PK>>
+    --
+    * local_id : CHAR(32) <<FK>>
+    * name : VARCHAR(45)
+    description : opcional
+    * datetime_created, datetime_updated
+    UNIQUE (name, local_id)
+}
+
+entity "worker" as worker {
+    * id : INT <<PK>>
+    --
+    * name : VARCHAR(35)
+    last_name, email, tlf, image, password : opcionales
+    * datetime_created, datetime_updated
+}
+
+entity "work_group_worker" as work_group_worker {
+    * id : INT <<PK>>
+    --
+    * work_group_id : INT <<FK>>
+    * worker_id : INT <<FK>>
+}
+
+entity "service" as service {
+    * id : INT <<PK>>
+    --
+    * work_group_id : INT <<FK>>
+    * name : VARCHAR(45)
+    * duration : INT  <color:#777777>// minutos</color>
+    * price : DOUBLE
+    description : opcional
+    UNIQUE (name, work_group_id)
+}
+
+entity "status" as status <<catalogo>> {
+    * id : INT <<PK>>
+    --
+    * status : CHAR(1) <<UNIQUE>>  <color:#777777>// P pendiente, C confirmada, D hecha, X cancelada</color>
+    name : VARCHAR(45)
+}
+
+entity "booking" as booking {
+    * id : INT <<PK>>
+    --
+    * datetime_init, datetime_end : DATETIME  <color:#777777>// hora local del local</color>
+    * status_id : INT <<FK>>
+    worker_id : INT <<FK>>
+    client_name, client_tlf, client_email, comment : opcionales
+    * email_confirm, email_confirmed, email_cancelled, email_updated : BOOL
+    * uuid_log, datetime_created, datetime_updated
+    <back:#E8F1FB>client_id : INT <<FK>> NULL</back>  <color:#777777>// NUEVO: NULL solo sin teléfono utilizable</color>
+    --
+    INDEX (status_id, datetime_init)  <color:#777777>// NUEVO</color>
+    INDEX (client_id)  <color:#777777>// NUEVO</color>
+}
+
+entity "service_booking" as service_booking {
+    * id : INT <<PK>>
+    --
+    * service_id : INT <<FK>>
+    * booking_id : INT <<FK>>
+    * datetime_created, datetime_updated
+}
+
+entity "api_settings" as api_settings {
+    * id : INT <<PK>>
+    --
+    mail_contact, smtp_* : opcionales
+}
+
+' ───────────────────────── Recordatorios (nuevo) ─────────────────────────
+
+entity "client" as client <<recordatorios>> {
+    * id : INT <<PK>>
+    --
+    * local_id : CHAR(32) <<FK>>
+    * phone_norm : VARCHAR(20)  <color:#777777>// E.164 sin '+'</color>
+    * datetime_created : DATETIME
+    --
+    UNIQUE (local_id, phone_norm)
+}
+
+entity "reminder_consent" as reminder_consent <<recordatorios>> {
+    * id : INT <<PK>>
+    --
+    * booking_id : INT <<FK>> <<UNIQUE>>
+    * accepted : BOOL  <color:#777777>// estado final de la casilla</color>
+    * text_version : VARCHAR(20)
+    * datetime_created : DATETIME
+    --
+    Sin fila = no acepta
+}
+
+entity "reminder" as reminder <<recordatorios>> {
+    * id : INT <<PK>>
+    --
+    * booking_id : INT <<FK>>
+    * appointment_start : DATETIME
+    * channel : VARCHAR(10)  <color:#777777>// email | whatsapp</color>
+    * status : VARCHAR(10)  <color:#777777>// pending, sending, sent o motivo terminal</color>
+    * attempts : INT
+    * next_attempt_at : DATETIME  <color:#777777>// UTC; reintento o caducidad del claim</color>
+    * datetime_created, datetime_updated
+    --
+    UNIQUE (booking_id, appointment_start)
+    INDEX (status, next_attempt_at)
+    CHECK status IN (pending, sending, sent, cancelled, moved,
+    opted_out, blocked, no_contact, too_late, abandoned)
+}
+
+entity "reminder_enrollment" as reminder_enrollment <<recordatorios>> {
+    * id : INT <<PK>>
+    --
+    * client_id : INT <<FK>>
+    * channel : VARCHAR(10)
+    * source : VARCHAR(12)  <color:#777777>// allowlist | percent-25/50/100</color>
+    * datetime_created : DATETIME
+    --
+    UNIQUE (client_id, channel)
+}
+
+entity "blocked_email" as blocked_email <<recordatorios>> {
+    * id : INT <<PK>>
+    --
+    * local_id : CHAR(32) <<FK>>
+    * email_norm : VARCHAR(100)
+    * source : VARCHAR(12)  <color:#777777>// unsubscribe | staff</color>
+    * datetime_created : DATETIME
+    --
+    UNIQUE (local_id, email_norm)
+}
+
+entity "blocked_phone" as blocked_phone <<recordatorios>> {
+    * id : INT <<PK>>
+    --
+    * local_id : CHAR(32) <<FK>>
+    * phone_norm : VARCHAR(20)
+    * source : VARCHAR(12)  <color:#777777>// stop | staff</color>
+    * datetime_created : DATETIME
+    --
+    UNIQUE (local_id, phone_norm)
+}
+
+entity "local_reminder_settings" as local_reminder_settings <<recordatorios>> {
+    * id : INT <<PK>>
+    --
+    * local_id : CHAR(32) <<FK>> <<UNIQUE>>
+    * enabled : BOOL  <color:#777777>// 0</color>
+    * channel : VARCHAR(10)  <color:#777777>// email</color>
+    * rollout_mode : VARCHAR(10)  <color:#777777>// allowlist</color>
+    * rollout_percent : INT  <color:#777777>// 0..100, solo en modo percent</color>
+    * hours_before : INT  <color:#777777>// 24</color>
+    * min_minutes : INT  <color:#777777>// 60</color>
+    * show_update_button : BOOL  <color:#777777>// cancelar siempre visible</color>
+    * datetime_created, datetime_updated
+    --
+    Sin fila = recordatorios apagados
+}
+
+entity "local_reminder_quiet_hours" as local_reminder_quiet_hours <<recordatorios>> {
+    * id : INT <<PK>>
+    --
+    * local_id : CHAR(32) <<FK>> <<UNIQUE>>
+    * quiet_start : TIME  <color:#777777>// inclusivo</color>
+    * quiet_end : TIME  <color:#777777>// exclusivo; puede cruzar medianoche</color>
+    * datetime_created, datetime_updated
+    --
+    Sin fila = sin franja de silencio
+}
+
+entity "local_reminder_activation" as local_reminder_activation <<recordatorios>> {
+    * id : INT <<PK>>
+    --
+    * local_id : CHAR(32) <<FK>> <<UNIQUE>>
+    * datetime_created : DATETIME  <color:#777777>// = instante de activación (UTC)</color>
+    --
+    Lo gestiona el sistema, no el dueño
+}
+
+' ───────────────────────── Relaciones ─────────────────────────
+
+local ||--o{ local_settings
+local_settings ||--o{ smtp_settings
+local ||--o{ session_token
+user_session ||--o{ session_token
+local ||--o{ file
+local ||--o{ timetable
+weekday ||--o{ timetable
+local ||--o{ closed
+local ||--o{ work_group
+work_group ||--o{ service
+work_group ||--o{ work_group_worker
+worker ||--o{ work_group_worker
+worker |o--o{ booking
+status ||--o{ booking
+booking ||--o{ service_booking
+service ||--o{ service_booking
+
+local ||--o{ client
+local ||--o{ blocked_email
+local ||--o{ blocked_phone
+local ||--o| local_reminder_settings
+local ||--o| local_reminder_quiet_hours
+local ||--o| local_reminder_activation
+client |o--o{ booking : "client_id\n(SET NULL)"
+client ||--o{ reminder_enrollment
+booking ||--o| reminder_consent
+booking ||--o{ reminder : "una por reserva\ny hora de cita"
+
+legend right
+    |= Color |= Significado |
+    |<#E8F1FB>| Nuevo: recordatorios de reserva (#133) |
+    |<#FFF8E1>| Tabla de catálogo |
+    |<#F6F6F6>| Tabla existente |
+    ""*"" columna NOT NULL. Las tablas nuevas no tienen NULL salvo ""booking.client_id"".
+    ""local_id"" no está en ""booking"" ni en ""reminder"": el local sale de worker → work_group.
+endlegend
+
+@enduml

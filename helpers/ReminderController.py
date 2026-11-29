@@ -57,8 +57,9 @@ NOT_ELIGIBLE_NO_DESTINATION = 'no_destination'
 
 DEFAULT_HOURS_BEFORE = 24
 DEFAULT_MIN_MINUTES = 60
-DEFAULT_QUIET_START = datetime.time(21, 0)
-DEFAULT_QUIET_END = datetime.time(8, 0)
+# Franja de silencio que se recomienda al activar un local (el runbook la inserta en `local_reminder_quiet_hours`).
+SUGGESTED_QUIET_START = datetime.time(21, 0)
+SUGGESTED_QUIET_END = datetime.time(8, 0)
 
 
 @dataclass(frozen=True)
@@ -66,15 +67,15 @@ class ReminderSettings:
     """Ajustes de recordatorio de un local ya validados."""
     location: str
     enabled: bool = False
-    activated_at: Optional[datetime.datetime] = None  # ingenuo, hora local; lo gestiona el sistema
+    activated_at: Optional[datetime.datetime] = None  # ingenuo y en UTC (instante absoluto); lo gestiona el sistema
     channel: str = CHANNEL_EMAIL
     rollout_mode: str = ROLLOUT_ALLOWLIST
     rollout_percent: int = 0
     hours_before: int = DEFAULT_HOURS_BEFORE
-    quiet_start: Optional[datetime.time] = DEFAULT_QUIET_START
-    quiet_end: Optional[datetime.time] = DEFAULT_QUIET_END
+    quiet_start: Optional[datetime.time] = None  # sin fila de franja en la BD = sin franja
+    quiet_end: Optional[datetime.time] = None
     min_minutes: int = DEFAULT_MIN_MINUTES
-    buttons: Tuple[str, ...] = (BUTTON_CANCEL,)
+    show_update_button: bool = False  # el botón de cancelar siempre está
 
 
 @dataclass(frozen=True)
@@ -113,7 +114,9 @@ def validate_settings(raw: Mapping) -> Tuple[Optional[ReminderSettings], Sequenc
     """Valida los ajustes de un local tal como salen de la BD.
 
     Devuelve `(ajustes, [])` si son válidos o `(None, errores)` si no: el llamador debe tratar el local como apagado y
-    registrar los errores. Las claves ausentes toman su valor por defecto; `location` es obligatoria.
+    registrar los errores. Las claves ausentes toman su valor por defecto (sin franja de silencio, sin marca de
+    activación, botón de cambiar oculto); `location` es obligatoria. Quien llama monta `raw` con las tablas
+    `local_reminder_settings`, `local_reminder_quiet_hours` y `local_reminder_activation`.
     """
     errors = []
     location = raw.get('location')
@@ -144,8 +147,8 @@ def validate_settings(raw: Mapping) -> Tuple[Optional[ReminderSettings], Sequenc
     if not _is_int(minutes) or minutes < 0:
         errors.append('min_minutes: no puede ser negativo (%r)' % (minutes,))
 
-    start = raw.get('quiet_start', DEFAULT_QUIET_START)
-    end = raw.get('quiet_end', DEFAULT_QUIET_END)
+    start = raw.get('quiet_start')
+    end = raw.get('quiet_end')
     if (start is None) != (end is None):
         errors.append('quiet_start/quiet_end: o los dos o ninguno')
     elif start is not None:
@@ -154,10 +157,9 @@ def validate_settings(raw: Mapping) -> Tuple[Optional[ReminderSettings], Sequenc
         elif start == end:
             errors.append('quiet_start/quiet_end: la franja no puede tener duración cero')
 
-    buttons_raw = raw.get('buttons', BUTTON_CANCEL)
-    buttons = tuple(b.strip() for b in buttons_raw.split(',')) if isinstance(buttons_raw, str) else ()
-    if not buttons or BUTTON_CANCEL not in buttons or any(b not in (BUTTON_CANCEL, BUTTON_UPDATE) for b in buttons):
-        errors.append('buttons: debe ser "cancel" o "cancel,update" (%r)' % (buttons_raw,))
+    update_button = raw.get('show_update_button', False)
+    if not isinstance(update_button, (bool, int)) or update_button not in (0, 1):
+        errors.append('show_update_button: debe ser booleano (%r)' % (update_button,))
 
     activated_at = raw.get('activated_at')
     if activated_at is not None and not isinstance(activated_at, datetime.datetime):
@@ -168,7 +170,7 @@ def validate_settings(raw: Mapping) -> Tuple[Optional[ReminderSettings], Sequenc
     return ReminderSettings(
         location=location, enabled=bool(enabled), activated_at=activated_at, channel=channel, rollout_mode=mode,
         rollout_percent=percent, hours_before=hours, quiet_start=start, quiet_end=end, min_minutes=minutes,
-        buttons=buttons), []
+        show_update_button=bool(update_button)), []
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -333,7 +335,7 @@ def eligibility_reason(booking: BookingInfo, client: ClientInfo, settings: Remin
     if settings.activated_at is None:
         return NOT_ELIGIBLE_NOT_ACTIVATED
     if compute_due_at(booking.datetime_init, booking.datetime_created, settings) \
-            < naiveToAware(settings.activated_at, settings.location):
+            < pytz.utc.localize(settings.activated_at):
         return NOT_ELIGIBLE_BEFORE_ACTIVATION
     if not any(is_enrolled(settings, c, enrolled_channels) for c in CHANNELS):
         return NOT_ELIGIBLE_NOT_ENROLLED
@@ -372,5 +374,5 @@ def should_skip(booking: BookingInfo, client: ClientInfo, appointment_start: dat
 
 
 def visible_buttons(settings: ReminderSettings) -> Tuple[str, ...]:
-    """Botones que lleva el mensaje según `reminder_buttons` (siempre empieza por cancelar)."""
-    return settings.buttons
+    """Botones que lleva el mensaje: cancelar siempre y cambiar solo si el local lo activa."""
+    return (BUTTON_CANCEL, BUTTON_UPDATE) if settings.show_update_button else (BUTTON_CANCEL,)
