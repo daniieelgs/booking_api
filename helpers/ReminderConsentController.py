@@ -16,7 +16,8 @@ from typing import Optional
 from sqlalchemy.exc import IntegrityError
 
 from db import addAndCommit, db, rollback
-from globals import REMINDER_ENABLED, log
+from globals import log
+from helpers.ReminderConfig import system_enabled
 from helpers.PhoneHelper import normalize_phone
 from models.blocked_email import BlockedEmailModel
 from models.client import ClientModel
@@ -48,7 +49,7 @@ def public_reminder_info(local_id) -> dict:
     settings = get_reminder_settings(local_id)
     if settings is None:
         return {'reminders_enabled': False, 'consent_text': DEFAULT_CONSENT_TEXT}
-    return {'reminders_enabled': bool(REMINDER_ENABLED and settings.enabled), 'consent_text': settings.consent_text}
+    return {'reminders_enabled': bool(system_enabled() and settings.enabled), 'consent_text': settings.consent_text}
 
 
 def resolve_client(local_id, phone_norm) -> ClientModel:
@@ -109,7 +110,7 @@ def register_booking_reminder_data(booking, local_id, opt_in: Optional[bool], _u
     decisión; sin el campo, o con el sistema apagado, no se guarda nada (= no acepta). Nunca lanza.
     """
     sync_booking_client(booking, local_id, _uuid)
-    if opt_in is None or not REMINDER_ENABLED:
+    if opt_in is None or not system_enabled():
         return
     try:
         record_consent(booking, local_id, opt_in)

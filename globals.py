@@ -180,6 +180,33 @@ DEFAULT_EXPORT_DATABASE_PERFORMANCE_FILENAME = 'data_test_performance.sql'
 DEFAULT_REMINDER_ENABLED = False
 REMINDER_ENABLED = os.getenv('REMINDER_ENABLED', str(DEFAULT_REMINDER_ENABLED)).strip().lower() in ('1', 'true', 'yes')
 
+# Parámetros del sistema de recordatorios (los ajustes por local viven en las tablas `local_reminder_*`).
+DEFAULT_REMINDER_SWEEP_MINUTES = 5  # cada cuántos minutos corre el barrido (beat)
+DEFAULT_REMINDER_SETTINGS_CACHE_SECONDS = 60  # TTL de la caché en memoria de los ajustes de local
+DEFAULT_REMINDER_SWEEP_BATCH = 200  # reservas por lote en el barrido
+DEFAULT_REMINDER_SWEEP_MAX_SECONDS = 120  # duración máxima de un barrido
+DEFAULT_REMINDER_SWEEP_PAUSE_MS = 100  # pausa entre lotes del barrido (la BD es compartida)
+DEFAULT_REMINDER_DB_STATEMENT_TIMEOUT_S = 10  # tope por consulta del barrido
+DEFAULT_REMINDER_RETRY_MINUTES = 15  # espera entre reintentos de un envío fallido
+DEFAULT_REMINDER_MAX_ATTEMPTS = 5  # intentos antes de abandonar un recordatorio
+DEFAULT_REMINDER_CLAIM_TTL = 600  # segundos que dura el claim de un envío antes de considerarlo muerto
+DEFAULT_REMINDER_EMAIL_DAILY_BUDGET_PCT = 50  # % máximo del cupo diario de email que pueden gastar los recordatorios
+DEFAULT_REMINDER_QUEUE = 'reminders'  # cola de Celery propia (worker y beat aparte)
+DEFAULT_EMAIL_REMINDER_PAGE = 'email_reminder.html'
+
+REMINDER_SWEEP_MINUTES = int(os.getenv('REMINDER_SWEEP_MINUTES', DEFAULT_REMINDER_SWEEP_MINUTES))
+REMINDER_SETTINGS_CACHE_SECONDS = int(os.getenv('REMINDER_SETTINGS_CACHE_SECONDS', DEFAULT_REMINDER_SETTINGS_CACHE_SECONDS))
+REMINDER_SWEEP_BATCH = int(os.getenv('REMINDER_SWEEP_BATCH', DEFAULT_REMINDER_SWEEP_BATCH))
+REMINDER_SWEEP_MAX_SECONDS = int(os.getenv('REMINDER_SWEEP_MAX_SECONDS', DEFAULT_REMINDER_SWEEP_MAX_SECONDS))
+REMINDER_SWEEP_PAUSE_MS = int(os.getenv('REMINDER_SWEEP_PAUSE_MS', DEFAULT_REMINDER_SWEEP_PAUSE_MS))
+REMINDER_DB_STATEMENT_TIMEOUT_S = int(os.getenv('REMINDER_DB_STATEMENT_TIMEOUT_S', DEFAULT_REMINDER_DB_STATEMENT_TIMEOUT_S))
+REMINDER_RETRY_MINUTES = int(os.getenv('REMINDER_RETRY_MINUTES', DEFAULT_REMINDER_RETRY_MINUTES))
+REMINDER_MAX_ATTEMPTS = int(os.getenv('REMINDER_MAX_ATTEMPTS', DEFAULT_REMINDER_MAX_ATTEMPTS))
+REMINDER_CLAIM_TTL = int(os.getenv('REMINDER_CLAIM_TTL', DEFAULT_REMINDER_CLAIM_TTL))
+REMINDER_EMAIL_DAILY_BUDGET_PCT = int(os.getenv('REMINDER_EMAIL_DAILY_BUDGET_PCT', DEFAULT_REMINDER_EMAIL_DAILY_BUDGET_PCT))
+REMINDER_QUEUE = os.getenv('REMINDER_QUEUE', DEFAULT_REMINDER_QUEUE)
+EMAIL_REMINDER_PAGE = os.getenv('EMAIL_REMINDER_PAGE', DEFAULT_EMAIL_REMINDER_PAGE)
+
 DEBUG = os.getenv('FLASK_DEBUG', 'False') == '1' or os.getenv('FLASK_DEBUG', 'False') == 1 or os.getenv('FLASK_DEBUG', 'False') == 'True'
 
 DATABASE_NAME = os.getenv('DATABASE_NAME')

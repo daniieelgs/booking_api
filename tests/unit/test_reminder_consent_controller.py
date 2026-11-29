@@ -23,7 +23,7 @@ class ConsentControllerTestCase(DbTestCase):
     system_enabled = True
 
     def setUp(self):
-        patcher = mock.patch.object(rcc, 'REMINDER_ENABLED', self.system_enabled)
+        patcher = mock.patch('globals.REMINDER_ENABLED', self.system_enabled)
         patcher.start()
         self.addCleanup(patcher.stop)
         super().setUp()
