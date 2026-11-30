@@ -7,10 +7,12 @@ import unittest
 from flask_testing import TestCase
 from app import create_app, db
 from globals import CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, PENDING_STATUS, WEEK_DAYS, DEBUG
+from helpers.DatetimeHelper import now
 from tests.config_test import config_test, getUrl, setParams
 from tests.configure_local_base import configure
 
 ENDPOINT = 'booking'
+LOCAL_TIMEZONE = 'Europe/Madrid'  # zona del local de pruebas (tests/configure_local_base.py): la app lee las horas sin zona como hora de reloj de esa zona
 
 class TestBooking(TestCase):
     def create_app(self):
@@ -288,7 +290,9 @@ class TestBooking(TestCase):
         
         time_wait = 2
         
-        datetime_init = (datetime.datetime.now() + datetime.timedelta(seconds=time_wait)).__str__().split('.')[0] #TODO
+        # Hora de reloj del local, no la del ordenador que ejecuta el test: en un runner en UTC `datetime.now()` va 1-2 h por detrás de Madrid y
+        # la reserva quedaría en el pasado (409).
+        datetime_init = (now(LOCAL_TIMEZONE).replace(tzinfo=None) + datetime.timedelta(seconds=time_wait)).__str__().split('.')[0]
         
         pre_datetime_init = booking['datetime_init']
         
