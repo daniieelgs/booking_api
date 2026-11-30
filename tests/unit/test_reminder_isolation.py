@@ -132,7 +132,8 @@ class TestCompose(unittest.TestCase):
 
         self.assertIn('restart: always', body)
         self.assertIn('autoheal=true', body)
-        self.assertIn('inspect ping -d reminders@$$HOSTNAME', body)  # su propio nodo: el ping del worker de emails no vale
+        self.assertIn('scripts/celery_ping.py reminders@$$HOSTNAME', body)  # su propio nodo: el ping del worker de emails no vale
+        self.assertNotIn('inspect ping', body)  # el ping que construye la app entera tardaba casi el timeout (#179)
         self.assertIn('user: "1000:1000"', body)
 
     def test_the_node_name_in_the_compose_matches_the_prefix_health_ignores(self):
