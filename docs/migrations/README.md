@@ -34,7 +34,7 @@ python scripts/backfill_clients.py --dry-run     # no escribe nada: muestra qué
 python scripts/backfill_clients.py               # lotes de 500 con 0,2 s de pausa
 ```
 
-Es idempotente (repetirlo no cambia nada), trabaja por lotes con una transacción corta cada uno y deja sin cliente las reservas sin teléfono o con un teléfono que no es un móvil utilizable (las cuenta en el resumen). Ejecutar primero con `--dry-run` y revisar el resumen. No toca el consentimiento: los clientes del relleno son solo identidad.
+Es idempotente (repetirlo no cambia nada), trabaja por lotes con una transacción corta cada uno y deja sin cliente las reservas sin teléfono o con un teléfono que no es un móvil utilizable (las cuenta en el resumen). Ejecutar primero con `--dry-run` y revisar el resumen. No toca el consentimiento: los clientes del relleno son solo identidad. **Tampoco cambia `booking.datetime_updated`**: el trigger `before_update_booking` lo reescribiría con `NOW()` en cada `UPDATE` (en las canceladas es la hora real de la cancelación), así que cada enlace se hace con `SET STATEMENT timestamp=<época del valor antiguo> FOR UPDATE ...`, que fija `NOW()` solo para esa sentencia, y antes de confirmar cada lote se releen las fechas y, si alguna hubiera cambiado, se revierte el lote y se aborta (#169). Si en algún momento hay que actualizar `booking` en masa, hay que tener en cuenta ese trigger.
 
 ### Antes de aplicar en producción (la BD la comparten los dos servidores)
 
