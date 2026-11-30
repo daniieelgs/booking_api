@@ -1,3 +1,4 @@
+import calendar
 from datetime import datetime, timedelta
 from globals import DATE_GET, DATETIME_END_GET, DATETIME_INIT_GET, DAYS_GET, FORMAT_GET
 from helpers.error.DataError.UnspecifedDateException import UnspecifedDateException
@@ -64,7 +65,8 @@ def getMonthDataRequest(request, field_date = DATE_GET, field_format = FORMAT_GE
         if date:
             date = datetime.strptime(date, format)
             first_day_of_month = date.replace(day=1)
-            last_day_of_month = (first_day_of_month.replace(month=first_day_of_month.month % 12 + 1) - timedelta(days=1)).replace(hour=23, minute=59, second=59)
+            last_day = calendar.monthrange(first_day_of_month.year, first_day_of_month.month)[1]
+            last_day_of_month = first_day_of_month.replace(day=last_day, hour=23, minute=59, second=59)
 
             datetime_init = first_day_of_month
             datetime_end = last_day_of_month
