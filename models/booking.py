@@ -10,7 +10,11 @@ from models.worker import WorkerModel
 
 class BookingModel(db.Model):
     __tablename__ = 'booking'
-    
+    __table_args__ = (
+        # el barrido de recordatorios filtra por estado y ventana de fecha de la cita
+        db.Index('ix_booking_status_datetime_init', 'status_id', 'datetime_init'),
+    )
+
     id = db.Column(db.Integer, primary_key=True)
     datetime_init = db.Column(db.DateTime, nullable=False)
     datetime_end = db.Column(db.DateTime, nullable=False)
@@ -28,6 +32,8 @@ class BookingModel(db.Model):
     email_updated = db.Column(db.Boolean, nullable=False, default=False)
     uuid_log = db.Column(db.String(36), nullable=True)
     server_name = db.Column(db.String(100), nullable=True)
+    # Cliente (por teléfono normalizado) al que pertenece la reserva; NULL solo si no tiene un teléfono utilizable
+    client_id = db.Column(db.Integer, db.ForeignKey('client.id', ondelete='SET NULL'), nullable=True, index=True)
     
     status = db.relationship('StatusModel', back_populates='bookings')
     services = db.relationship(

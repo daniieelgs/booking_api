@@ -15,7 +15,7 @@ from config import Config
 from db import db, deleteAndCommit
 from default_config import DefaultConfig
 
-from globals import API_PREFIX, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
+from globals import API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
 from helpers.ReportController import ensureReportsFolder
 from models.session_token import SessionTokenModel
 
@@ -31,6 +31,7 @@ from resources.public_files import blp as PublicFilesBlueprint
 from resources.admin import blp as AdminBlueprint
 from resources.close import blp as ClosedBlueprint
 from resources.report import blp as ReportBlueprint
+from resources.reminder import blp as ReminderBlueprint
 from resources.status import blp as StatusBlueprint
 
 from resources.test import blp as TestBlueprint
@@ -50,7 +51,6 @@ from logging.handlers import RotatingFileHandler, TimedRotatingFileHandler
 
 #TODO desarrollas sistema de LOGs
 
-#TODO cambiar datetime.now() por hora actual del location del local
 def create_app(config: Config = DefaultConfig()):
 
     # Logging Configuration
@@ -119,6 +119,15 @@ def create_app(config: Config = DefaultConfig()):
     app.config["SQLALCHEMY_DATABASE_URI"] = config.database_uri
     
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+    # Test each pooled connection before using it: after a MariaDB restart the pool holds dead connections and the
+    # first queries of the API and of the Celery worker would fail (OperationalError 2013) until a process restart.
+    engine_options = {"pool_pre_ping": True}
+    # Pool más pequeño para los procesos de recordatorios (BD compartida con las reservas); sin las variables, el de SQLAlchemy.
+    if DB_POOL_SIZE is not None:
+        engine_options["pool_size"] = DB_POOL_SIZE
+    if DB_MAX_OVERFLOW is not None:
+        engine_options["max_overflow"] = DB_MAX_OVERFLOW
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = engine_options
     
     app.config['JWT_SECRET_KEY'] = config.secret_jwt
     app.config['JWT_TOKEN_LOCATION'] = ['headers']
@@ -141,6 +150,8 @@ def create_app(config: Config = DefaultConfig()):
                     'schedule': crontab(hour=DAILY_HOUR, minute=DAILY_MINUTE),
                     "options": {"queue": "priority"}
                 },
+                # El barrido de recordatorios NO va aquí: lo programa su propio beat (make_celery_reminders.py), para que un segundo
+                # beat no duplique las tareas de este (p. ej. el backup diario) y los recordatorios estén aislados.
                 # 'execute-daily-at-specific-time': {
                 #     'task': 'celery_app.tasks.test_celery',
                 #     'schedule': crontab(hour=13, minute=46),  # Reemplaza H con la hora y M con los minutos
@@ -265,6 +276,7 @@ def create_app(config: Config = DefaultConfig()):
     api.register_blueprint(AdminBlueprint, url_prefix=getApiPrefix('admin'))
     api.register_blueprint(ClosedBlueprint, url_prefix=getApiPrefix('close'))
     api.register_blueprint(ReportBlueprint, url_prefix=getApiPrefix('report'))
+    api.register_blueprint(ReminderBlueprint, url_prefix=getApiPrefix('reminder'))
     api.register_blueprint(StatusBlueprint, url_prefix='/')
 
     if DEBUG: api.register_blueprint(TestBlueprint, url_prefix=getApiPrefix('test'))

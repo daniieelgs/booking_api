@@ -3,12 +3,13 @@ import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 import os
+import re
 import smtplib
 import socket
 import time
 import traceback
 from db import addAndCommit, rollback
-from globals import DEFAULT_LOCATION_TIME, EMAIL_CANCELLED_PAGE, EMAIL_CONFIRMATION_PAGE, EMAIL_CONFIRMED_PAGE, EMAIL_UPDATED_PAGE, KEYWORDS_PAGES, DEBUG, EmailType, get_fqdn_cache, log
+from globals import DEFAULT_LOCATION_TIME, EMAIL_CANCELLED_PAGE, EMAIL_CONFIRMATION_PAGE, EMAIL_CONFIRMED_PAGE, EMAIL_REMINDER_PAGE, EMAIL_UPDATED_PAGE, KEYWORDS_PAGES, DEBUG, EmailType, get_fqdn_cache, log
 from helpers.DatetimeHelper import naiveToAware, now
 from helpers.path import generatePagePath
 from helpers.security import decrypt_str
@@ -29,7 +30,7 @@ def generate_message_id(domain):
 def send_mail(smtp_mail, smtp_user, smtp_passwd, smtp_host, smtp_port, to, subject, domain, content, type, name = None, _uuid = None) -> bool:
 
     log(f"Sending mail to {to}...", uuid=_uuid)
-    log(f"Host: {smtp_host}:{smtp_port}. User: {smtp_user}. Pass: {smtp_passwd}. Subject: {subject}", uuid=_uuid)
+    log(f"Host: {smtp_host}:{smtp_port}. User: {smtp_user}. Subject: {subject}", uuid=_uuid)
 
     email = MIMEMultipart()
     email["From"] = f'{name} <{smtp_mail}>' if name else smtp_mail
@@ -62,6 +63,31 @@ def send_mail(smtp_mail, smtp_user, smtp_passwd, smtp_host, smtp_port, to, subje
         return False
 
 
+def next_quota_reset(reset, date_now, step):
+    """
+    Returns (new_reset, expired) for a send-quota reset date (naive, local time).
+
+    - reset is None: the quota had no reset date; start one `step` from now (expired=False, counter is kept).
+    - reset already passed: first reset after now, in steps counted from the ORIGINAL date so a monthly reset on
+      the 31st keeps day 31 in the months that have it (relativedelta clips to the last day otherwise).
+    - otherwise: unchanged.
+    `step` is a function k -> relativedelta/timedelta to add to `reset` for k steps.
+    """
+    now_naive = date_now.replace(tzinfo=None)
+
+    if reset is None:
+        return now_naive + step(1), False
+
+    if reset > now_naive:
+        return reset, False
+
+    k = 1
+    while reset + step(k) <= now_naive:
+        k += 1
+
+    return reset + step(k), True
+
+
 def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, type, name, location_local = DEFAULT_LOCATION_TIME, _uuid = None) -> bool:
     
     smtp_settings = local_settings.smtp_settings.order_by(SmtpSettingsModel.priority).all()
@@ -81,11 +107,10 @@ def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, 
         
         if max_day:
                         
-            date_reset = naiveToAware(smtp.reset_send_per_day, location_local)
+            smtp.reset_send_per_day, expired = next_quota_reset(smtp.reset_send_per_day, date_now, lambda k: datetime.timedelta(days=k))
             
-            if date_reset <= date_now:
+            if expired:
                 smtp.send_per_day = 0
-                smtp.reset_send_per_day = datetime.datetime.combine(date_now.date() + datetime.timedelta(days=1), date_reset.time())
                 
             if smtp.send_per_day >= max_day:
                 log(f"Error. Max send per day reached. Local: {local_settings.local.name}", uuid=_uuid, level="WARNING")
@@ -96,11 +121,10 @@ def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, 
                 
         if max_month:
                         
-            date_reset = naiveToAware(smtp.reset_send_per_month, location_local)
+            smtp.reset_send_per_month, expired = next_quota_reset(smtp.reset_send_per_month, date_now, lambda k: relativedelta(months=+k))
             
-            if date_reset <= date_now:
+            if expired:
                 smtp.send_per_month = 0
-                smtp.reset_send_per_month = datetime.datetime.combine(date_now.date() + relativedelta(months=+1), date_reset.time()).replace(day=date_reset.day)
             
             if smtp.send_per_month >= max_month:
                 if modify_day:
@@ -135,7 +159,30 @@ def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, 
                             
     return False
     
-def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:BookingModel, booking_token, page): #TODO mostrar estado de la reserva
+def optional_block(name: str):
+    """Bloque de plantilla entre `<!-- NAME:START -->` y `<!-- NAME:END -->`; se elimina entero si su enlace no está configurado."""
+    return re.compile(r'<!--\s*%s:START\s*-->.*?<!--\s*%s:END\s*-->' % (name, name), re.S)
+
+
+UNSUBSCRIBE_BLOCK = optional_block('UNSUBSCRIBE')
+UPDATE_BLOCK = optional_block('UPDATE')
+HTML_COMMENT = re.compile(r'<!--.*?-->', re.S)
+
+
+def warn_about_empty_links(local: LocalModel, page, template: str, uuid_log, links):
+    """Avisa (no aborta) si la plantilla lleva un enlace **visible** cuyo valor no está configurado: el botón saldría con `href=""`.
+
+    Se ignoran los marcadores dentro de comentarios HTML (los botones desactivados, p. ej. el de cambiar) y los de bloques opcionales
+    que ya se han quitado. Un aviso por correo y enlace, en el log, con el nombre del ajuste que falta.
+    """
+    visible = HTML_COMMENT.sub('', template)
+    for marker, setting, value in links:
+        if marker in visible and not value:
+            log(f"The page '{page}' shows {marker} but the setting '{setting}' is empty; the link will be blank. Local: {local.name}",
+                uuid=uuid_log, level='WARNING')
+
+
+def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:BookingModel, booking_token, page, unsubscribe_link = ''): #TODO mostrar estado de la reserva
     
     confirmation_link:str = local_settings.confirmation_link if local_settings.confirmation_link is not None else ""
     confirmation_link = confirmation_link.replace(KEYWORDS_PAGES['BOOKING_TOKEN'], booking_token)
@@ -144,7 +191,11 @@ def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:Book
     cancel_link = cancel_link.replace(KEYWORDS_PAGES['BOOKING_TOKEN'], booking_token)
     
     update_link:str = local_settings.update_link if local_settings.update_link is not None else ""
-    update_link = cancel_link.replace(KEYWORDS_PAGES['BOOKING_TOKEN'], booking_token)
+    update_link = update_link.replace(KEYWORDS_PAGES['BOOKING_TOKEN'], booking_token)
+    
+    # Enlace de baja (solo recordatorios): con el token de la reserva. Sin enlace configurado, la plantilla pierde su bloque
+    # (<!-- UNSUBSCRIBE:START --> ... <!-- UNSUBSCRIBE:END -->) para no dejar un botón sin destino.
+    unsubscribe_link = (unsubscribe_link or '').replace(KEYWORDS_PAGES['BOOKING_TOKEN'], booking_token)
     
     client_name = book.client_name
     local_name = local.name
@@ -154,24 +205,37 @@ def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:Book
     service = ", ".join([service.name for service in book.services])
     cost = str(book.total_price)
     worker = book.worker.name + ((" " + book.worker.last_name ) if book.worker.last_name is not None else "")
-    address_maps = local_settings.maps
-    address = local.address
-    phone_contact = local_settings.phone_contact
-    email_contact = local_settings.email_contact
+    address_maps = local_settings.maps or ''
+    address = local.address or ''
+    phone_contact = local_settings.phone_contact or ''
+    email_contact = local_settings.email_contact or ''
     timeout_confirm_booking = str(int(local_settings.booking_timeout / 60)) if local_settings.booking_timeout and local_settings.booking_timeout > 0 else 0
-    website = local_settings.website
-    whatsapp_link = local_settings.whatsapp
+    website = local_settings.website or ''
+    whatsapp_link = local_settings.whatsapp or ''
     
-    uuid_log = book.uuid_log
+    uuid_log = book.uuid_log or ''
     
     try:
         response = generateFileResponse(local.id, generatePagePath(page))
                 
+        template = response.get_data().decode('utf-8')
+        # Bloques opcionales: sin enlace configurado se quitan enteros, en vez de dejar un botón sin destino (`href=""`).
+        if not unsubscribe_link:
+            template = UNSUBSCRIBE_BLOCK.sub('', template)
+        if not update_link:
+            template = UPDATE_BLOCK.sub('', template)
+        warn_about_empty_links(local, page, template, book.uuid_log, (
+            (KEYWORDS_PAGES['CONFIRMATION_LINK'], 'confirmation_link', confirmation_link),
+            (KEYWORDS_PAGES['CANCEL_LINK'], 'cancel_link', cancel_link),
+            (KEYWORDS_PAGES['UPDATE_LINK'], 'update_link', update_link),
+            (KEYWORDS_PAGES.get('UNSUBSCRIBE_LINK', '{unsubscribe_link}'), 'unsubscribe_link', unsubscribe_link)))
+        
         mail_body = (
-                    response.get_data().decode('utf-8')
+                    template
                     .replace(KEYWORDS_PAGES['CONFIRMATION_LINK'], confirmation_link)
                     .replace(KEYWORDS_PAGES['CANCEL_LINK'], cancel_link)
                     .replace(KEYWORDS_PAGES['UPDATE_LINK'], update_link)
+                    .replace(KEYWORDS_PAGES.get('UNSUBSCRIBE_LINK', '{unsubscribe_link}'), unsubscribe_link)
                     .replace(KEYWORDS_PAGES['CLIENT_NAME'], client_name)
                     .replace(KEYWORDS_PAGES['LOCAL_NAME'], local_name)
                     .replace(KEYWORDS_PAGES['DATE'], date)
@@ -193,7 +257,8 @@ def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:Book
         
         return (mail_body, subject)
         
-    except:
+    except Exception as e:
+        log(f"Could not render the email page '{page}': {e}", level='ERROR', uuid=book.uuid_log, error=e)
         if DEBUG:
             load_dotenv()
             if os.getenv('EMAIL_TEST_MODE', 'False') == 'True':
@@ -201,7 +266,7 @@ def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:Book
         traceback.print_exc()
         return False
 
-def send_mail_booking(local: LocalModel, book:BookingModel, booking_token, page, email_type: EmailType, _uuid = None) -> bool:
+def send_mail_booking(local: LocalModel, book:BookingModel, booking_token, page, email_type: EmailType, _uuid = None, unsubscribe_link = '') -> bool:
     
     log(f"Sending mail. Email type: {email_type}. Local: {local.name}", uuid=_uuid)
     
@@ -217,7 +282,7 @@ def send_mail_booking(local: LocalModel, book:BookingModel, booking_token, page,
         return False
     
     log(f"Rendering page. Local: {local.name}", uuid=_uuid)
-    renderPage = render_page(local, local_settings, book, booking_token, page)
+    renderPage = render_page(local, local_settings, book, booking_token, page, **({'unsubscribe_link': unsubscribe_link} if unsubscribe_link else {}))
 
     if not renderPage:
         log(f"Error. Page not found. Local: {local.name}", uuid=_uuid, level="WARNING")
@@ -238,3 +303,6 @@ def send_cancelled_booking_mail(local: LocalModel, book: BookingModel, booking_t
 
 def send_updated_booking_mail(local: LocalModel, book: BookingModel, booking_token, _uuid = None) -> bool:
     return send_mail_booking(local, book, booking_token, EMAIL_UPDATED_PAGE, EmailType.UPDATED_EMAIL, _uuid=_uuid)
+
+def send_reminder_booking_mail(local: LocalModel, book: BookingModel, booking_token, unsubscribe_link = '', _uuid = None) -> bool:
+    return send_mail_booking(local, book, booking_token, EMAIL_REMINDER_PAGE, EmailType.REMINDER_EMAIL, _uuid = _uuid, unsubscribe_link = unsubscribe_link)

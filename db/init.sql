@@ -1,6 +1,14 @@
 -- Reseteo de la base de datos 'bbdd'
 
 -- Eliminar tablas si existen
+DROP TABLE IF EXISTS reminder;
+DROP TABLE IF EXISTS reminder_consent;
+DROP TABLE IF EXISTS reminder_enrollment;
+DROP TABLE IF EXISTS blocked_email;
+DROP TABLE IF EXISTS blocked_phone;
+DROP TABLE IF EXISTS local_reminder_activation;
+DROP TABLE IF EXISTS local_reminder_quiet_hours;
+DROP TABLE IF EXISTS local_reminder_settings;
 DROP TABLE IF EXISTS image;
 DROP TABLE IF EXISTS session_token;
 DROP TABLE IF EXISTS user_session;
@@ -10,6 +18,7 @@ DROP TABLE IF EXISTS service;
 DROP TABLE IF EXISTS work_group_worker;
 DROP TABLE IF EXISTS work_group;
 DROP TABLE IF EXISTS booking;
+DROP TABLE IF EXISTS client;
 DROP TABLE IF EXISTS worker;
 DROP TABLE IF EXISTS status;
 DROP TABLE IF EXISTS weekday;
@@ -75,7 +84,7 @@ CREATE TABLE local (
     province VARCHAR(45),
     location VARCHAR(30) NOT NULL,
     password VARCHAR(200) NOT NULL,
-    uuid_log CHAR(32) NOT NULL,
+    uuid_log CHAR(36) NOT NULL,
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL
 );
@@ -95,7 +104,7 @@ CREATE TABLE local_settings (
     maps VARCHAR(800),
     email_contact VARCHAR(70),
     phone_contact VARCHAR(13),
-    email_support VARCHAR(70),
+    email_support VARCHAR(100),
     confirmation_link VARCHAR(500),
     cancel_link VARCHAR(500),
     update_link VARCHAR(500),
@@ -109,12 +118,12 @@ CREATE TABLE local_settings (
 CREATE TABLE smtp_settings (
     id INT PRIMARY KEY AUTO_INCREMENT,
     local_settings_id INT NOT NULL,
-    name VARCHAR(45) NOT NULL,
+    name VARCHAR(100) NOT NULL,
     host VARCHAR(100) NOT NULL,
     port INT NOT NULL,
     user VARCHAR(100) NOT NULL,
     mail VARCHAR(100) NOT NULL,
-    password VARCHAR(100) NOT NULL,
+    password VARCHAR(500) NOT NULL,
     priority INT NOT NULL,
     send_per_day INT NOT NULL,
     send_per_month INT NOT NULL,
@@ -144,6 +153,7 @@ CREATE TABLE session_token (
     local_id CHAR(32),
     user_session_id INT NOT NULL,
     name VARCHAR(30),
+    user_id INT,
     datetime_created DATETIME NOT NULL,
     FOREIGN KEY (local_id) REFERENCES local(id) ON DELETE CASCADE,
     FOREIGN KEY (user_session_id) REFERENCES user_session(id)
@@ -199,6 +209,7 @@ CREATE TABLE worker (
     email VARCHAR(70),
     tlf VARCHAR(13),
     image VARCHAR(300),
+    password VARCHAR(200),
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL
 );
@@ -233,6 +244,17 @@ CREATE TABLE status(
     name VARCHAR(45)
 );
 
+-- Recordatorios: identidad del cliente de un local por su teléfono (ver docs/migrations/reminders-M2-client.sql)
+CREATE TABLE client (
+    id INT NOT NULL AUTO_INCREMENT,
+    local_id CHAR(32) NOT NULL,
+    phone_norm VARCHAR(20) NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_client_local_phone UNIQUE (local_id, phone_norm),
+    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
+);
+
 -- Creación de la tabla 'booking'
 CREATE TABLE booking (
     id INT PRIMARY KEY AUTO_INCREMENT,
@@ -248,11 +270,158 @@ CREATE TABLE booking (
     email_confirmed BOOLEAN NOT NULL DEFAULT 0,
     email_cancelled BOOLEAN NOT NULL DEFAULT 0,
     email_updated BOOLEAN NOT NULL DEFAULT 0,
-    uuid_log CHAR(32) NOT NULL,
+    uuid_log CHAR(36) NOT NULL,
+    server_name VARCHAR(100),
+    client_id INT NULL,
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL,
+    KEY ix_booking_status_datetime_init (status_id, datetime_init),
+    KEY ix_booking_client_id (client_id),
     FOREIGN KEY (status_id) REFERENCES status(id),
-    FOREIGN KEY (worker_id) REFERENCES worker(id) ON DELETE CASCADE
+    FOREIGN KEY (worker_id) REFERENCES worker(id) ON DELETE CASCADE,
+    FOREIGN KEY (client_id) REFERENCES client(id) ON DELETE SET NULL
+);
+
+-- Catálogos de dominios cerrados (como `status` y `weekday`): añadir un valor es un INSERT, no un ALTER. La clave es
+-- el código, así que las consultas no necesitan JOIN.
+CREATE TABLE reminder_channel (
+    code VARCHAR(10) NOT NULL,
+    description VARCHAR(60) NOT NULL,
+    PRIMARY KEY (code)
+);
+INSERT INTO reminder_channel (code, description) VALUES
+    ('email', 'Correo electrónico'),
+    ('whatsapp', 'WhatsApp');
+
+CREATE TABLE reminder_status (
+    code VARCHAR(10) NOT NULL,
+    description VARCHAR(60) NOT NULL,
+    PRIMARY KEY (code)
+);
+INSERT INTO reminder_status (code, description) VALUES
+    ('pending', 'Espera su hora de envío o un reintento'),
+    ('sending', 'Un worker lo ha reclamado y lo está enviando'),
+    ('sent', 'Enviado'),
+    ('cancelled', 'No enviado: la reserva ya no está confirmada'),
+    ('moved', 'No enviado: la cita cambió de hora'),
+    ('opted_out', 'No enviado: el cliente rechazó los recordatorios'),
+    ('blocked', 'No enviado: el destino del canal está bloqueado'),
+    ('no_contact', 'No enviado: sin destino válido para el canal'),
+    ('too_late', 'No enviado: faltaba menos del mínimo para la cita'),
+    ('abandoned', 'No enviado: agotados los intentos');
+
+-- Recordatorios: ajustes por local (ver docs/migrations/reminders-M1-local-reminder-settings.sql)
+CREATE TABLE local_reminder_settings (
+    id INT NOT NULL AUTO_INCREMENT,
+    local_id CHAR(32) NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT 0,
+    channel VARCHAR(10) NOT NULL DEFAULT 'email',
+    rollout_mode VARCHAR(10) NOT NULL DEFAULT 'allowlist',
+    rollout_percent INT NOT NULL DEFAULT 0,
+    hours_before INT NOT NULL DEFAULT 24,
+    min_minutes INT NOT NULL DEFAULT 60,
+    consent_text VARCHAR(255) NOT NULL DEFAULT 'Quiero recibir recordatorios de mi cita.',
+    unsubscribe_link VARCHAR(255) NULL DEFAULT NULL,
+    datetime_created DATETIME NOT NULL,
+    datetime_updated DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_local_reminder_settings_local UNIQUE (local_id),
+    CONSTRAINT ck_local_reminder_rollout_mode CHECK (rollout_mode IN ('allowlist', 'percent', 'all')),
+    CONSTRAINT ck_local_reminder_rollout_percent CHECK (rollout_percent BETWEEN 0 AND 100),
+    CONSTRAINT ck_local_reminder_hours_before CHECK (hours_before > 0),
+    CONSTRAINT ck_local_reminder_min_minutes CHECK (min_minutes >= 0),
+    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE,
+    FOREIGN KEY (channel) REFERENCES reminder_channel (code)
+);
+
+CREATE TABLE local_reminder_quiet_hours (
+    id INT NOT NULL AUTO_INCREMENT,
+    local_id CHAR(32) NOT NULL,
+    quiet_start TIME NOT NULL,
+    quiet_end TIME NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    datetime_updated DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_local_reminder_quiet_hours_local UNIQUE (local_id),
+    CONSTRAINT ck_local_reminder_quiet_hours CHECK (quiet_start <> quiet_end),
+    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
+);
+
+CREATE TABLE local_reminder_activation (
+    id INT NOT NULL AUTO_INCREMENT,
+    local_id CHAR(32) NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_local_reminder_activation_local UNIQUE (local_id),
+    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
+);
+
+-- Recordatorios (ver docs/migrations/reminders-M4-reminder-tables.sql)
+CREATE TABLE reminder_consent (
+    id INT NOT NULL AUTO_INCREMENT,
+    booking_id INT NOT NULL,
+    accepted BOOLEAN NOT NULL,
+    consent_text VARCHAR(255) NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_reminder_consent_booking UNIQUE (booking_id),
+    FOREIGN KEY (booking_id) REFERENCES booking (id) ON DELETE CASCADE
+);
+
+CREATE TABLE reminder (
+    id INT NOT NULL AUTO_INCREMENT,
+    booking_id INT NOT NULL,
+    appointment_start DATETIME NOT NULL,
+    channel VARCHAR(10) NOT NULL,
+    status VARCHAR(10) NOT NULL DEFAULT 'pending',
+    attempts INT NOT NULL DEFAULT 0,
+    next_attempt_at DATETIME NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    datetime_updated DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_reminder_booking_start UNIQUE (booking_id, appointment_start),
+    KEY ix_reminder_status_next_attempt (status, next_attempt_at),
+    CONSTRAINT ck_reminder_attempts CHECK (attempts >= 0),
+    FOREIGN KEY (booking_id) REFERENCES booking (id) ON DELETE CASCADE,
+    FOREIGN KEY (channel) REFERENCES reminder_channel (code),
+    FOREIGN KEY (status) REFERENCES reminder_status (code)
+);
+
+CREATE TABLE reminder_enrollment (
+    id INT NOT NULL AUTO_INCREMENT,
+    client_id INT NOT NULL,
+    channel VARCHAR(10) NOT NULL,
+    source VARCHAR(12) NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_enrollment_client_channel UNIQUE (client_id, channel),
+    CONSTRAINT ck_enrollment_source CHECK (source IN ('allowlist', 'percent-25', 'percent-50', 'percent-100')),
+    FOREIGN KEY (client_id) REFERENCES client (id) ON DELETE CASCADE,
+    FOREIGN KEY (channel) REFERENCES reminder_channel (code)
+);
+
+CREATE TABLE blocked_email (
+    id INT NOT NULL AUTO_INCREMENT,
+    local_id CHAR(32) NOT NULL,
+    email_norm VARCHAR(100) NOT NULL,
+    source VARCHAR(12) NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_blocked_email_local_email UNIQUE (local_id, email_norm),
+    CONSTRAINT ck_blocked_email_source CHECK (source IN ('unsubscribe', 'staff')),
+    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
+);
+
+CREATE TABLE blocked_phone (
+    id INT NOT NULL AUTO_INCREMENT,
+    local_id CHAR(32) NOT NULL,
+    phone_norm VARCHAR(20) NOT NULL,
+    source VARCHAR(12) NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_blocked_phone_local_phone UNIQUE (local_id, phone_norm),
+    CONSTRAINT ck_blocked_phone_source CHECK (source IN ('stop', 'staff')),
+    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
 );
 
 -- Creación de la tabla 'service_booking'
@@ -273,7 +442,7 @@ CREATE TABLE closed (
     description MEDIUMTEXT,
     local_id CHAR(32) NOT NULL,
     FOREIGN KEY (local_id) REFERENCES local(id) ON DELETE CASCADE
-)
+);
 
 -- Insertar datos en la tabla 'weekday'
 INSERT INTO weekday (id, weekday, name) VALUES (1, 'MO', 'Monday');
