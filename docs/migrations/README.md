@@ -1,6 +1,6 @@
 # Migraciones SQL versionadas
 
-`migrations/` (Flask-Migrate) está en `.gitignore`, así que el DDL que se aplica en producción vive aquí, un fichero por revisión. Se aplica **el mismo fichero** en cada entorno para que no diverjan las revisiones autogeneradas. El diagrama completo de la base de datos está en [`../db-diagram.puml`](../db-diagram.puml).
+`migrations/` (Flask-Migrate) está en `.gitignore`, así que el DDL que se aplica en producción vive aquí, un fichero por revisión. Se aplica **el mismo fichero** en cada entorno para que no diverjan las revisiones autogeneradas. El diagrama completo de la base de datos está en [`../db-diagram.puml`](../db-diagram.puml) y su imagen en [`../booking_api_database.png`](../booking_api_database.png). **La imagen se genera desde el `.puml` y se versiona:** al cambiar el esquema (`db/init.sql`, modelos, migraciones) actualiza el `.puml` y regenera la imagen con `plantuml -tpng docs/db-diagram.puml` (sale junto al `.puml` con el nombre del `@startuml`, `booking_api_database.png`), y súbelas en el mismo commit para que no diverjan.
 
 ## Recordatorios de reserva (#133)
 
