@@ -6,6 +6,7 @@ Ejecutar desde la raíz del repo y en el mismo entorno que la API (usa su config
     python scripts/backfill_clients.py                    # lotes de 500 con 0,2 s de pausa
     python scripts/backfill_clients.py --batch-size 200 --pause 1 --local <id_del_local>
 
+No modifica `booking.datetime_updated` (el trigger de `booking` lo reescribiría; se conserva con `SET STATEMENT timestamp`, ver `helpers/ClientBackfill.py`).
 Es idempotente: repetirlo no cambia nada. Antes de la primera ejecución real hay que haber aplicado las migraciones
 `docs/migrations/reminders-M1..M4`. La lógica está en `helpers/ClientBackfill.py`.
 """
@@ -35,6 +36,7 @@ def format_summary(summary):
              '  sin teléfono:              %d' % summary.no_phone,
              '  teléfono no utilizable:    %d' % summary.invalid_phone,
              '  sin local resoluble:       %d' % summary.no_local,
+             '  fechas de modificación sin conservar: %d' % summary.updated_not_preserved,
              '  lotes:                     %d' % summary.batches]
     return '\n'.join(lines)
 
