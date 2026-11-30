@@ -147,6 +147,8 @@ Cada envío deja su rastro en el log con el uuid de la tarea (`Reminder '<id>' s
 
 Solo cuentan los **locales activados**; el `overdue` ignora a los que están en su franja de silencio o acaban de salir de ella (lo que venció durante el silencio sale al terminar, no es un retraso). Cada línea de barrido (`Reminder sweep: ...`) lleva también los contadores `retrying`, `overdue`, `sending_expired`, `abandoned` y la lista `alerts`. Los umbrales se ajustan con `REMINDER_ALERT_RETRYING` y `REMINDER_ALERT_OVERDUE_MINUTES` (`.env.example`).
 
+**Vigila también los reinicios.** Tras desplegar y de vez en cuando: `docker logs --since 24h docker-autoheal-1` no debe mostrar reinicios del `reminder-worker`. Si los hay, el healthcheck (`scripts/celery_ping.py`, un ping ligero sin cargar la app) está fallando o el worker se cuelga de verdad: mira su log y la salida de `docker exec docker-reminder-worker-1 python scripts/celery_ping.py reminders@$(hostname)`.
+
 **Qué no cubre el log: el worker parado.** El barrido corre **dentro** del `reminder-worker`: si está parado o colgado no hay barrido ni aviso. Eso se vigila desde fuera:
 
 ```
