@@ -38,10 +38,12 @@ Es idempotente (repetirlo no cambia nada), trabaja por lotes con una transacció
 
 ### Antes de aplicar en producción (la BD la comparten los dos servidores)
 
+**Orden: primero las migraciones, después el código nuevo, en cualquier servidor (también en el secundario).** El modelo `booking` del código nuevo mapea `booking.client_id` (M3) y el ORM lo incluye en **cada** lectura de una reserva: un servidor con el código nuevo y sin esa columna falla en todos los endpoints de reservas, no solo en los de recordatorios. En cambio el código antiguo ignora lo añadido (todo es aditivo), así que aplicar las migraciones antes no afecta al servidor que aún no se ha actualizado.
+
 1. Backup reciente (`docs/db-backups.md`) y horas de baja carga, fuera del horario de apertura.
 2. Aplicar con una cuenta de BD con permiso `ALTER`/`CREATE`.
 3. Comprobar con `SHOW CREATE TABLE` y que `GET /health` sigue en `ok`.
-4. Desplegar el código primero en el secundario y verificar; después en el primario.
+4. Solo entonces, desplegar el código primero en el secundario y verificar; después en el primario.
 
 Los ficheros usan `IF NOT EXISTS`, así que se pueden reaplicar. La única sentencia que no lo admite es la FK de `booking` (M3): si ya existe, MariaDB devuelve `ERROR 1005 ... errno: 121 "Duplicate key on write or update"`, que se puede ignorar.
 
