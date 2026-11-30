@@ -1,6 +1,6 @@
 # Migraciones SQL versionadas
 
-`migrations/` (Flask-Migrate) está en `.gitignore`, así que el DDL que se aplica en producción vive aquí, un fichero por revisión. Se aplica **el mismo fichero** en cada entorno para que no diverjan las revisiones autogeneradas. El diagrama completo de la base de datos está en [`../db-diagram.puml`](../db-diagram.puml) y su imagen en [`../booking_api_database.png`](../booking_api_database.png). **La imagen se genera desde el `.puml` y se versiona:** al cambiar el esquema (`db/init.sql`, modelos, migraciones) actualiza el `.puml` y regenera la imagen con `plantuml -tpng docs/db-diagram.puml` (sale junto al `.puml` con el nombre del `@startuml`, `booking_api_database.png`), y súbelas en el mismo commit para que no diverjan.
+`migrations/` (Flask-Migrate) está en `.gitignore`, así que el DDL que se aplica en producción vive aquí, un fichero por revisión. Se aplica **el mismo fichero** en cada entorno para que no diverjan las revisiones autogeneradas. El diagrama completo de la base de datos está en [`../db-diagram.puml`](../db-diagram.puml) y su imagen en [`../booking_api_database.png`](../booking_api_database.png). **La imagen se genera desde el `.puml` y se versiona:** al cambiar el esquema (`db/init.sql`, modelos, migraciones) actualiza el `.puml` y regenera la imagen con `plantuml -tpng docs/db-diagram.puml` (sale junto al `.puml` con el nombre del `@startuml`, `booking_api_database.png`), y súbelas en el mismo commit para que no diverjan. La imagen versionada está dibujada con PlantUML 1.2026.10; otra versión (por ejemplo la de un plugin del editor, que puede regenerarla sola al cambiar de rama) dibuja **el mismo diagrama con bytes distintos**, así que ver la imagen como modificada en `git status` no significa que el esquema haya cambiado: compara el contenido antes de subirla.
 
 ## Recordatorios de reserva (#133)
 
@@ -38,10 +38,12 @@ Es idempotente (repetirlo no cambia nada), trabaja por lotes con una transacció
 
 ### Antes de aplicar en producción (la BD la comparten los dos servidores)
 
+**Orden: primero las migraciones, después el código nuevo, en cualquier servidor (también en el secundario).** El modelo `booking` del código nuevo mapea `booking.client_id` (M3) y el ORM lo incluye en **cada** lectura de una reserva: un servidor con el código nuevo y sin esa columna falla en todos los endpoints de reservas, no solo en los de recordatorios. En cambio el código antiguo ignora lo añadido (todo es aditivo), así que aplicar las migraciones antes no afecta al servidor que aún no se ha actualizado.
+
 1. Backup reciente (`docs/db-backups.md`) y horas de baja carga, fuera del horario de apertura.
 2. Aplicar con una cuenta de BD con permiso `ALTER`/`CREATE`.
 3. Comprobar con `SHOW CREATE TABLE` y que `GET /health` sigue en `ok`.
-4. Desplegar el código primero en el secundario y verificar; después en el primario.
+4. Solo entonces, desplegar el código primero en el secundario y verificar; después en el primario.
 
 Los ficheros usan `IF NOT EXISTS`, así que se pueden reaplicar. La única sentencia que no lo admite es la FK de `booking` (M3): si ya existe, MariaDB devuelve `ERROR 1005 ... errno: 121 "Duplicate key on write or update"`, que se puede ignorar.
 
