@@ -5,6 +5,7 @@ DROP TABLE IF EXISTS reminder;
 DROP TABLE IF EXISTS reminder_consent;
 DROP TABLE IF EXISTS reminder_enrollment;
 DROP TABLE IF EXISTS blocked_email;
+DROP TABLE IF EXISTS local_reminder_excluded_phone;
 DROP TABLE IF EXISTS blocked_phone;
 DROP TABLE IF EXISTS local_reminder_activation;
 DROP TABLE IF EXISTS local_reminder_quiet_hours;
@@ -421,6 +422,17 @@ CREATE TABLE blocked_phone (
     PRIMARY KEY (id),
     CONSTRAINT uq_blocked_phone_local_phone UNIQUE (local_id, phone_norm),
     CONSTRAINT ck_blocked_phone_source CHECK (source IN ('stop', 'staff')),
+    FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
+);
+
+CREATE TABLE local_reminder_excluded_phone (
+    id INT NOT NULL AUTO_INCREMENT,
+    local_id CHAR(32) NOT NULL,
+    phone_norm VARCHAR(20) NOT NULL,
+    reason VARCHAR(100) NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_excluded_phone_local_phone UNIQUE (local_id, phone_norm),
     FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
 );
 
