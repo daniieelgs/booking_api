@@ -34,6 +34,7 @@ def to_dict(review):
             'rollout_percent': review.rollout_percent,
             'enrollments': {'%s/%s' % key: n for key, n in sorted(review.enrollments.items())},
             'blocked_emails': review.blocked_emails, 'blocked_phones': review.blocked_phones,
+            'excluded_phones': review.excluded_phones,
             'reminders': {key: review.reminders.get(key, 0) for key in ORDER}, 'due_now': review.due_now}
 
 
@@ -44,6 +45,7 @@ def format_review(review, days):
     enrolled = ', '.join('%s %s: %d' % (channel, source, n) for (channel, source), n in sorted(review.enrollments.items()))
     lines.append('  inscritos:        %s' % (enrolled or 'ninguno'))
     lines.append('  bloqueados:       %d emails, %d teléfonos' % (review.blocked_emails, review.blocked_phones))
+    lines.append('  excluidos:        %d teléfonos (no cuentan como cliente)' % review.excluded_phones)
     lines.append('  recordatorios (terminales de los últimos %d días; pending y sending, todos):' % days)
     for key in ORDER:
         lines.append('    %-16s %d' % (key, review.reminders.get(key, 0)))

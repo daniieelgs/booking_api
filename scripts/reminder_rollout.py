@@ -81,6 +81,8 @@ def format_result(result):
                   '  ya estaban inscritos:      %d' % result.already]
     if result.action in ('remove', 'rollback'):
         lines.append('  inscripciones %s:   %d' % ('que se quitarían' if result.dry_run else 'quitadas', result.removed))
+    for phone in result.excluded:
+        lines.append('  teléfono excluido (no cuenta como cliente): %s' % mask(phone))
     for phone in result.not_found:
         lines.append('  sin cliente en este local: %s' % mask(phone))
     if result.rollout_mode is not None:

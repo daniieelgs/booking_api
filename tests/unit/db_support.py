@@ -14,6 +14,7 @@ import models.blocked_phone  # noqa: F401
 import models.booking  # noqa: F401
 import models.client  # noqa: F401
 import models.closed  # noqa: F401
+import models.excluded_phone  # noqa: F401
 import models.file  # noqa: F401
 import models.local  # noqa: F401
 import models.local_reminder_settings  # noqa: F401

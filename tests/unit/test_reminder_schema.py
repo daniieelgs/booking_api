@@ -29,7 +29,7 @@ MIGRATIONS = Path(__file__).resolve().parents[2] / 'docs' / 'migrations'
 NOW = datetime.datetime(2030, 6, 1, 10, 0)
 LATER = datetime.datetime(2030, 6, 10, 12, 0)
 NEW_TABLES = ('reminder_channel', 'reminder_status', 'client', 'reminder_consent', 'reminder', 'reminder_enrollment', 'blocked_email', 'blocked_phone',
-              'local_reminder_settings', 'local_reminder_quiet_hours', 'local_reminder_activation')
+              'local_reminder_excluded_phone', 'local_reminder_settings', 'local_reminder_quiet_hours', 'local_reminder_activation')
 # Única columna que puede ser NULL en todo lo nuevo: una reserva sin teléfono utilizable no tiene cliente.
 ALLOWED_NULLABLE = {('booking', 'client_id')}
 
@@ -397,11 +397,11 @@ class TestVersionedDdlMatchesModels(ReminderSchemaTestCase):
         super().setUp()
         self.sql = strip_comments('\n'.join(f.read_text(encoding='utf-8') for f in sql_files()))
 
-    def test_the_four_revisions_exist(self):
+    def test_the_six_revisions_exist(self):
         names = [f.name for f in sql_files()]
 
-        self.assertEqual(len(names), 5)
-        self.assertTrue(all(any(n.startswith('reminders-M%d-' % i) for n in names) for i in range(1, 6)))
+        self.assertEqual(len(names), 6)
+        self.assertTrue(all(any(n.startswith('reminders-M%d-' % i) for n in names) for i in range(1, 7)))
 
     def test_every_new_table_is_created_with_the_same_columns_as_its_model(self):
         created = created_tables(self.sql)
