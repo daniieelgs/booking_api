@@ -44,6 +44,7 @@ from helpers.Database import delete_key_value_cache, set_key_if_absent
 from helpers.PhoneHelper import normalize_phone
 from helpers.ReminderConsentController import normalize_email
 from models.blocked_email import BlockedEmailModel
+from helpers.ExcludedPhones import excluded_among
 from models.blocked_phone import BlockedPhoneModel
 from models.booking import BookingModel
 from models.client import ClientModel
@@ -222,12 +223,13 @@ def _lookups(session, local_id, settings, rows):
                       .filter(BlockedEmailModel.local_id == local_id, BlockedEmailModel.email_norm.in_(emails))} if emails else set()
     blocked_phones = {p for (p,) in session.query(BlockedPhoneModel.phone_norm)
                       .filter(BlockedPhoneModel.local_id == local_id, BlockedPhoneModel.phone_norm.in_(phones))} if phones else set()
-    return clients, prefs, enrolled, blocked_emails, blocked_phones
+    excluded = excluded_among(local_id, phones, session)  # teléfonos que no identifican a un cliente (#177)
+    return clients, prefs, enrolled, blocked_emails, blocked_phones, excluded
 
 
 def _decide(rows, lookups, settings, now_aware):
     """`[(booking_id, datetime_init, canal, vencimiento_utc)]` de las que merecen fila, y el motivo de las demás."""
-    clients, prefs, enrolled, blocked_emails, blocked_phones = lookups
+    clients, prefs, enrolled, blocked_emails, blocked_phones, excluded = lookups
     to_create, skipped = [], Counter()
     for r in rows:
         phone, email = normalize_phone(r.client_tlf) or None, normalize_email(r.client_email) or None
@@ -238,7 +240,7 @@ def _decide(rows, lookups, settings, now_aware):
                                  opt_in=True,
                                  email=email, phone=phone)
         client = rc.ClientInfo(opt_in=accepted, opt_in_text=text, email_blocked=email in blocked_emails,
-                               phone_blocked=phone in blocked_phones)
+                               phone_blocked=phone in blocked_phones, excluded=phone in excluded)
         channels = enrolled.get(client_id, ())
         reason = rc.eligibility_reason(booking, client, settings, now_aware, True, channels)
         if reason:

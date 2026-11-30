@@ -27,6 +27,7 @@ from db import db
 from helpers.ClientBackfill import _locals_by_worker
 from models.blocked_email import BlockedEmailModel
 from models.blocked_phone import BlockedPhoneModel
+from models.excluded_phone import ExcludedPhoneModel
 from models.booking import BookingModel
 from models.client import ClientModel
 from models.local_reminder_settings import LocalReminderSettingsModel
@@ -46,6 +47,7 @@ class LocalReview:
     enrollments: Counter = field(default_factory=Counter)  # {(canal, origen): n}
     blocked_emails: int = 0
     blocked_phones: int = 0
+    excluded_phones: int = 0  # teléfonos que no cuentan como cliente (#177)
     reminders: Counter = field(default_factory=Counter)
     due_now: int = 0
 
@@ -76,7 +78,8 @@ def review(local_id: Optional[str] = None, days: int = DEFAULT_DAYS, now: Option
         enrollments = enrollments.filter(ClientModel.local_id == local_id)
     for owner, channel, source, count in enrollments:
         _bump(reviews, owner).enrollments[(channel, source)] += count
-    for model, attribute in ((BlockedEmailModel, 'blocked_emails'), (BlockedPhoneModel, 'blocked_phones')):
+    for model, attribute in ((BlockedEmailModel, 'blocked_emails'), (BlockedPhoneModel, 'blocked_phones'),
+                             (ExcludedPhoneModel, 'excluded_phones')):
         query = db.session.query(model.local_id, func.count()).group_by(model.local_id)
         if local_id:
             query = query.filter(model.local_id == local_id)

@@ -11,6 +11,9 @@ Convenciones:
 - El bloqueo (baja) es **por destino y canal**, no por cliente: un email bloqueado solo corta el recordatorio por
   email y un teléfono bloqueado solo corta el de WhatsApp. Quien se da de baja por un canal no deja de recibir por el otro
   (el email del formulario puede ser de una persona y el teléfono de otra).
+- Un teléfono **excluido** (`ClientInfo.excluded`: de prueba, del salón o de relleno) no representa a un cliente: no se
+  inscribe en los modos por lista y por porcentaje, no recibe WhatsApp y su consentimiento se mira solo por reserva. El
+  email sigue igual cuando el local está en modo `all`. No es una baja: las bajas son decisiones del cliente.
 - Ninguna función escribe ni lee estado: el barrido (`reminder_sweep`) y la tarea de envío usan estas reglas.
 """
 import datetime
@@ -103,6 +106,7 @@ class ClientInfo:
     opt_in_text: Optional[str] = None  # texto de la casilla que vio al decidir (`reminder_consent.consent_text`)
     email_blocked: bool = False
     phone_blocked: bool = False
+    excluded: bool = False  # el teléfono de esta reserva está en la lista de excluidos del local (no es un cliente real)
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -294,7 +298,7 @@ def has_consent(booking: BookingInfo, client: ClientInfo) -> Optional[str]:
     """None si hay consentimiento; si no, el motivo (reserva sin aceptar o cliente que rechazó)."""
     if not booking.opt_in:
         return NOT_ELIGIBLE_BOOKING_OPT_OUT
-    if client.opt_in is False:
+    if client.opt_in is False and not client.excluded:  # en un teléfono excluido la "decisión del cliente" mezcla a personas distintas
         return NOT_ELIGIBLE_CLIENT_OPT_OUT
     return None
 
@@ -313,6 +317,11 @@ def is_enrolled(settings: ReminderSettings, channel: str, enrolled_channels) -> 
     return settings.rollout_mode == ROLLOUT_ALL or channel in enrolled_channels
 
 
+def effective_enrollment(client: ClientInfo, enrolled_channels):
+    """Las inscripciones que cuentan: un teléfono excluido no cuenta como cliente, así que no está inscrito en nada."""
+    return () if client.excluded else enrolled_channels
+
+
 def _has_destination(channel, booking: BookingInfo):
     return bool(booking.email) if channel == CHANNEL_EMAIL else bool(booking.phone)
 
@@ -328,9 +337,11 @@ def resolve_channel(settings: ReminderSettings, booking: BookingInfo, client: Cl
 
     WhatsApp solo si el local está en `whatsapp`, el cliente está inscrito en WhatsApp, aceptó de forma explícita (con
     el texto mostrado) y hay un teléfono válido y no bloqueado. Si no, email si está inscrito en email y
-    tiene un email no bloqueado. Un bloqueo en un canal no impide el otro.
+    tiene un email no bloqueado. Un bloqueo en un canal no impide el otro. Un teléfono excluido nunca recibe WhatsApp.
     """
+    enrolled_channels = effective_enrollment(client, enrolled_channels)
     if (settings.channel == CHANNEL_WHATSAPP
+            and not client.excluded
             and is_enrolled(settings, CHANNEL_WHATSAPP, enrolled_channels)
             and client.opt_in is True and client.opt_in_text
             and _usable(CHANNEL_WHATSAPP, booking, client)):
@@ -363,7 +374,7 @@ def eligibility_reason(booking: BookingInfo, client: ClientInfo, settings: Remin
     if compute_due_at(booking.datetime_init, booking.datetime_created, settings) \
             < pytz.utc.localize(settings.activated_at):
         return NOT_ELIGIBLE_BEFORE_ACTIVATION
-    if not any(is_enrolled(settings, c, enrolled_channels) for c in CHANNELS):
+    if not any(is_enrolled(settings, c, effective_enrollment(client, enrolled_channels)) for c in CHANNELS):
         return NOT_ELIGIBLE_NOT_ENROLLED
     if resolve_channel(settings, booking, client, enrolled_channels) is None:
         # sin canal usable: bloqueado si había destino pero está bloqueado, si no, sin destino
@@ -394,6 +405,8 @@ def should_skip(booking: BookingInfo, client: ClientInfo, appointment_start: dat
         return SKIP_OPTED_OUT
     if is_blocked(channel, client):
         return SKIP_BLOCKED
+    if client.excluded and (channel == CHANNEL_WHATSAPP or settings.rollout_mode != ROLLOUT_ALL):
+        return SKIP_BLOCKED  # excluido: sin WhatsApp y, fuera del modo `all`, sin inscripción (como si no fuera cliente)
     if is_too_late(booking.datetime_init, now, settings):
         return SKIP_TOO_LATE
     return None
