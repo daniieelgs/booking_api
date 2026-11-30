@@ -4,6 +4,8 @@
 .env.test
 public
 migrations
+# el DDL versionado de producción vive en docs/migrations (ver docs/migrations/README.md)
+!/docs/migrations/
 __pycache__
 .pytest_cache
 instance
@@ -37,5 +39,6 @@ docker/secrets/*
 !docker/secrets/.gitkeep
 
 # Celery worker log written by tests/integration/services
-tests/integration/services/celery-worker*.log
+tests/integration/services/celery-*.log
+tests/integration/services/celerybeat-test-*
 tests/integration/services/.exp/

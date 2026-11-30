@@ -261,6 +261,9 @@ class BookingSchema(PublicBookingSchema):
     services_ids = fields.List(fields.Int(), required=True, load_only=True)
     worker_id = fields.Int(required=False, load_only=True)
 
+class BookingCreateSchema(BookingSchema):
+    reminder_opt_in = fields.Bool(required=False, load_only=True, description='Estado de la casilla de recordatorios: `true` acepta, `false` rechaza de forma explícita. Si se omite, no se registra decisión y no se enviarán recordatorios. El texto de la casilla se obtiene en `GET /reminder/local/{local_id}/consent`.')
+
 class WorkerBookingSchema(PublicBookingSchema):
     client_name = fields.Str(required=True, validate=validate.Length(min=3, max=45))
     comment = fields.Str()
@@ -338,6 +341,10 @@ class BookingAdminWeekParams(BookingWeekParams):
     email = fields.Str(required=False, description='Espefica el email del cliente para filtrar las reservas.')
     tlf = fields.Str(required=False, description='Espefica el teléfono del cliente para filtrar las reservas.')
     
+class ReminderConsentInfoSchema(Schema):
+    reminders_enabled = fields.Bool(required=True, description='Si el local tiene los recordatorios activados; el frontend solo muestra la casilla si es `true`.')
+    consent_text = fields.Str(required=True, description='Texto de la casilla de consentimiento que debe mostrarse junto a ella.')
+
 class BookingSessionParams(Schema):
     session = fields.Str(required=True)
     

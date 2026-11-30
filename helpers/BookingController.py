@@ -11,6 +11,7 @@ from db import addAndCommit, addAndFlush, beginSession, deleteAndCommit, new_ses
 from globals import CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, MAX_TIMEOUT_WAIT_BOOKING, PENDING_STATUS, SERVER_NAME, USER_ROLE, WEEK_DAYS, is_redis_test_mode, log
 from helpers.Database import create_redis_connection, delete_key_value_cache, get_key_value_cache, register_key_value_cache
 from helpers.DatetimeHelper import DATETIME_NOW, naiveToAware, now
+from helpers.ReminderConsentController import sync_booking_client
 from helpers.TimetableController import getTimetable
 from helpers.closed import getClosedDays
 from helpers.error.ClosedDaysError.ClosedDayException import ClosedDayException
@@ -432,6 +433,7 @@ def createOrUpdateBooking(new_booking, local_id: int = None, bookingModel: Booki
         
         if commit:
             unregisterBooking(local_id, date, uuid=uuid)
+            sync_booking_client(booking, local_id, _uuid=_uuid)  # el teléfono pudo cambiar: el cliente sigue al día
         
         def once(func):
             func.__called__ = False

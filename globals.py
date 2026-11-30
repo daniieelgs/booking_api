@@ -14,7 +14,7 @@ from flask import Request, Response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -103,7 +103,8 @@ DEFAULT_KEYWORDS_PAGES = {
     "WHATSAPP_LINK": "{whatsapp_link}",
     "WEBSITE": "{website}",
     "COMMENT": "{comment}",
-    "UUID_LOG": "{uuid_log}"
+    "UUID_LOG": "{uuid_log}",
+    "UNSUBSCRIBE_LINK": "{unsubscribe_link}"
 }
 
 DEFAULT_TIMEOUT_CONFIRM_BOOKING = 60
@@ -173,6 +174,49 @@ DEFAULT_EXPORT_DATABASE_PERFORMANCE_FILENAME = 'data_test_performance.sql'
 
 #-------------------------------
 
+# Interruptor general de los recordatorios de reserva. Apagado = el sistema de recordatorios no hace nada: no se barre, no
+# se envía, no se registra el consentimiento y la API informa de que no hay recordatorios. El vínculo reserva-cliente se
+# mantiene siempre (sirve también para analizar la clientela). Se activa a mano, local a local, con
+# `local_reminder_settings`, solo cuando el servidor lo tiene encendido (el secundario lo deja apagado).
+DEFAULT_REMINDER_ENABLED = False
+REMINDER_ENABLED = os.getenv('REMINDER_ENABLED', str(DEFAULT_REMINDER_ENABLED)).strip().lower() in ('1', 'true', 'yes')
+
+# Parámetros del sistema de recordatorios (los ajustes por local viven en las tablas `local_reminder_*`).
+DEFAULT_REMINDER_SWEEP_MINUTES = 5  # cada cuántos minutos corre el barrido (beat)
+DEFAULT_REMINDER_SETTINGS_CACHE_SECONDS = 60  # TTL de la caché en memoria de los ajustes de local
+DEFAULT_REMINDER_SWEEP_BATCH = 200  # reservas por lote en el barrido
+DEFAULT_REMINDER_SWEEP_MAX_SECONDS = 120  # duración máxima de un barrido
+DEFAULT_REMINDER_SWEEP_PAUSE_MS = 100  # pausa entre lotes del barrido (la BD es compartida)
+DEFAULT_REMINDER_DB_STATEMENT_TIMEOUT_S = 10  # tope por consulta del barrido
+DEFAULT_REMINDER_RETRY_MINUTES = 15  # espera entre reintentos de un envío fallido
+DEFAULT_REMINDER_MAX_ATTEMPTS = 5  # intentos antes de abandonar un recordatorio
+DEFAULT_REMINDER_CLAIM_TTL = 600  # segundos que dura el claim de un envío antes de considerarlo muerto
+DEFAULT_REMINDER_ALERT_RETRYING = 20  # aviso (ERROR en el log) si hay más recordatorios con algún intento fallido que esto
+DEFAULT_REMINDER_ALERT_OVERDUE_MINUTES = 30  # aviso si un recordatorio que ya tocaba lleva más de esto sin enviarse (cola retrasada)
+DEFAULT_REMINDER_QUEUE = 'reminders'  # cola de Celery propia (worker y beat aparte)
+DEFAULT_REMINDER_WORKER_NAME = 'reminders'  # prefijo del nodo del worker de recordatorios (`reminders@host`); /health lo distingue del worker de emails
+DEFAULT_EMAIL_REMINDER_PAGE = 'email_reminder.html'
+
+REMINDER_SWEEP_MINUTES = int(os.getenv('REMINDER_SWEEP_MINUTES', DEFAULT_REMINDER_SWEEP_MINUTES))
+REMINDER_SETTINGS_CACHE_SECONDS = int(os.getenv('REMINDER_SETTINGS_CACHE_SECONDS', DEFAULT_REMINDER_SETTINGS_CACHE_SECONDS))
+REMINDER_SWEEP_BATCH = int(os.getenv('REMINDER_SWEEP_BATCH', DEFAULT_REMINDER_SWEEP_BATCH))
+REMINDER_SWEEP_MAX_SECONDS = int(os.getenv('REMINDER_SWEEP_MAX_SECONDS', DEFAULT_REMINDER_SWEEP_MAX_SECONDS))
+REMINDER_SWEEP_PAUSE_MS = int(os.getenv('REMINDER_SWEEP_PAUSE_MS', DEFAULT_REMINDER_SWEEP_PAUSE_MS))
+REMINDER_DB_STATEMENT_TIMEOUT_S = int(os.getenv('REMINDER_DB_STATEMENT_TIMEOUT_S', DEFAULT_REMINDER_DB_STATEMENT_TIMEOUT_S))
+REMINDER_RETRY_MINUTES = int(os.getenv('REMINDER_RETRY_MINUTES', DEFAULT_REMINDER_RETRY_MINUTES))
+REMINDER_MAX_ATTEMPTS = int(os.getenv('REMINDER_MAX_ATTEMPTS', DEFAULT_REMINDER_MAX_ATTEMPTS))
+REMINDER_CLAIM_TTL = int(os.getenv('REMINDER_CLAIM_TTL', DEFAULT_REMINDER_CLAIM_TTL))
+REMINDER_ALERT_RETRYING = int(os.getenv('REMINDER_ALERT_RETRYING', DEFAULT_REMINDER_ALERT_RETRYING))
+REMINDER_ALERT_OVERDUE_MINUTES = int(os.getenv('REMINDER_ALERT_OVERDUE_MINUTES', DEFAULT_REMINDER_ALERT_OVERDUE_MINUTES))
+REMINDER_QUEUE = os.getenv('REMINDER_QUEUE', DEFAULT_REMINDER_QUEUE)
+REMINDER_WORKER_NAME = os.getenv('REMINDER_WORKER_NAME', DEFAULT_REMINDER_WORKER_NAME)
+
+# Pool de conexiones a la BD por proceso (opcional: sin valor se usan los de SQLAlchemy, 5 + 10). Los contenedores de recordatorios lo reducen
+# para no quitar conexiones a la MariaDB compartida, que atiende las reservas en tiempo real.
+DB_POOL_SIZE = int(os.environ['DB_POOL_SIZE']) if os.getenv('DB_POOL_SIZE', '').strip() else None
+DB_MAX_OVERFLOW = int(os.environ['DB_MAX_OVERFLOW']) if os.getenv('DB_MAX_OVERFLOW', '').strip() else None
+EMAIL_REMINDER_PAGE = os.getenv('EMAIL_REMINDER_PAGE', DEFAULT_EMAIL_REMINDER_PAGE)
+
 DEBUG = os.getenv('FLASK_DEBUG', 'False') == '1' or os.getenv('FLASK_DEBUG', 'False') == 1 or os.getenv('FLASK_DEBUG', 'False') == 'True'
 
 DATABASE_NAME = os.getenv('DATABASE_NAME')
@@ -196,6 +240,9 @@ CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', DEFAULT_CELERY_BROKER_URL)
 CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', DEFAULT_CELERY_RESULT_BACKEND)
 
 TIMEZONE = os.getenv('TIMEZONE', DEFAULT_LOCATION_TIME)
+# Zona horaria del servidor MariaDB. Los triggers de `booking` fijan `datetime_created`/`datetime_updated` con `NOW()` (hora del servidor de BD, no UTC):
+# los recordatorios lo necesitan para saber cuándo se creó una reserva. Debe coincidir con el `TZ` del contenedor de la base de datos.
+DATABASE_TIMEZONE = os.getenv('DATABASE_TIMEZONE', DEFAULT_LOCATION_TIME)
 
 DAILY_HOUR = int(os.getenv('DAILY_HOUR', DEFAULT_DAILY_HOUR))
 DAILY_MINUTE = int(os.getenv('DAILY_MINUTE', DEFAULT_DAILY_MINUTE))
@@ -509,3 +556,4 @@ class EmailType():
     CONFIRMED_EMAIL = 1
     CANCELLED_EMAIL = 2
     UPDATED_EMAIL = 3
+    REMINDER_EMAIL = 4

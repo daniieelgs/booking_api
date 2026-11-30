@@ -63,6 +63,39 @@ class TestWorkerCheck(unittest.TestCase):
 
         self.assertEqual(self.celery.control.ping.call_args.kwargs['limit'], 1)
 
+    def test_a_reminders_worker_alone_does_not_make_the_email_worker_look_alive(self):
+        reminders = [{'reminders@h': {'ok': 'pong'}}]
+        self.celery.control.ping.side_effect = [reminders, reminders]
+
+        self.assertFalse(HealthController._ping_worker())
+
+    def test_the_second_ping_finds_the_email_worker_behind_the_reminders_one(self):
+        self.celery.control.ping.side_effect = [[{'reminders@h': {'ok': 'pong'}}],
+                                                [{'reminders@h': {'ok': 'pong'}}, {'celery@h': {'ok': 'pong'}}]]
+
+        self.assertTrue(HealthController._ping_worker())
+        self.assertEqual([c.kwargs['limit'] for c in self.celery.control.ping.call_args_list], [1, 2])
+
+    def test_an_email_worker_answering_first_needs_only_one_ping(self):
+        self.celery.control.ping.side_effect = [[{'celery@h': {'ok': 'pong'}}]]
+
+        self.assertTrue(HealthController._ping_worker())
+        self.assertEqual(self.celery.control.ping.call_count, 1)
+
+    def test_nobody_answering_is_false_after_a_single_ping(self):
+        self.celery.control.ping.side_effect = [[]]
+
+        self.assertFalse(HealthController._ping_worker())
+        self.assertEqual(self.celery.control.ping.call_count, 1)
+
+    def test_the_reminders_prefix_is_configurable_and_only_matches_the_start_of_the_node_name(self):
+        with mock.patch.object(HealthController, 'REMINDER_WORKER_NAME', 'recordatorios'):
+            self.assertFalse(HealthController._has_email_worker([{'recordatorios@h': {}}]))
+            self.assertTrue(HealthController._has_email_worker([{'reminders@h': {}}]))
+        self.assertTrue(HealthController._has_email_worker([{'celery@reminders-host': {}}]))
+        self.assertFalse(HealthController._has_email_worker([]))
+        self.assertFalse(HealthController._has_email_worker(None))
+
     def test_result_is_cached_for_a_short_time(self):
         self.celery.control.ping.return_value = []
         with mock.patch.object(HealthController, 'HEALTH_CACHE_SECONDS', 10):

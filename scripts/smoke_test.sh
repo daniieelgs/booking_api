@@ -3,13 +3,19 @@
 # is the Celery worker alive? Exit code 0 = healthy, 1 = something is wrong (usable by CI/CD for rollback).
 #
 #   scripts/smoke_test.sh [--url https://booking-api.es] [--expect-version 1.1.0] [--worker docker-worker-1] [--sudo]
+#                         [--reminder-worker docker-reminder-worker-1 --expect-reminders on|off]
 #
 # --worker runs `celery inspect ping` inside that container (needs docker access; add --sudo on the primary).
+# --expect-reminders checks the REMINDER_ENABLED switch of THIS server (read inside --reminder-worker's container, from the same .env the
+# processes use): `off` on the secondary and on the primary until a local is activated, `on` on the primary once reminders are live. With
+# `on` it also checks that the reminders worker (node reminders@host) answers ping. `/health` does not cover it on purpose.
 set -u
 
 URL="http://localhost:5000"
 EXPECT_VERSION=""
 WORKER=""
+REMINDER_WORKER=""
+EXPECT_REMINDERS=""
 SUDO=""
 
 while [ $# -gt 0 ]; do
@@ -17,8 +23,12 @@ while [ $# -gt 0 ]; do
     --url) URL="${2%/}"; shift 2 ;;
     --expect-version) EXPECT_VERSION="$2"; shift 2 ;;
     --worker) WORKER="$2"; shift 2 ;;
+    --reminder-worker) REMINDER_WORKER="$2"; shift 2 ;;
+    --expect-reminders)
+      case "$2" in on|off) EXPECT_REMINDERS="$2" ;; *) echo "--expect-reminders needs on or off" >&2; exit 2 ;; esac
+      shift 2 ;;
     --sudo) SUDO="sudo"; shift ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -55,6 +65,26 @@ if [ -n "$WORKER" ]; then
     ok "celery worker $WORKER answers ping"
   else
     fail "celery worker $WORKER did not answer ping"
+  fi
+fi
+
+if [ -n "$EXPECT_REMINDERS" ]; then
+  if [ -z "$REMINDER_WORKER" ]; then
+    fail "--expect-reminders needs --reminder-worker <container>"
+  else
+    ACTUAL="$($SUDO docker exec "$REMINDER_WORKER" python -c "import globals; print('REMINDERS=' + ('on' if globals.REMINDER_ENABLED else 'off'))" 2>/dev/null | grep -o 'REMINDERS=[a-z]*' | tail -n1 | cut -d= -f2)"
+    if [ "$ACTUAL" = "$EXPECT_REMINDERS" ]; then
+      ok "REMINDER_ENABLED is $ACTUAL on this server (as expected)"
+    else
+      fail "REMINDER_ENABLED is '${ACTUAL:-unknown}' on this server, expected $EXPECT_REMINDERS"
+    fi
+    if [ "$EXPECT_REMINDERS" = "on" ]; then
+      if $SUDO docker exec "$REMINDER_WORKER" celery -A make_celery.celery inspect ping --timeout 10 2>&1 | grep -q "reminders@"; then
+        ok "reminders worker (reminders@host) answers ping"
+      else
+        fail "no reminders worker answered ping (REMINDER_ENABLED is on)"
+      fi
+    fi
   fi
 fi
 

@@ -1,6 +1,31 @@
 
 # Endpoint changelog
 
+- **GET | /health** (recordatorios, #133) :
+    1. Sin cambios de contrato (`{"status": "ok|degraded|error|critical"}`, siempre HTTP 200). El estado del worker se calcula solo con los workers de la cola de emails (`priority,default`): el worker de recordatorios (`reminders@host`) no cuenta, ni para dar `ok` si el de emails está caído ni para degradar la API si es él quien cae. Los avisos de recordatorios van al log, no a `/health` (ver `docs/reminders.md`).
+
+- **POST | api/v1/booking/local/{local_id}** (recordatorios, #133) :
+    1. Nuevo campo opcional en el cuerpo: `reminder_opt_in` (bool). `true` = el cliente marcó la casilla de recordatorios; `false` = la rechazó de forma explícita; si se omite no se registra ninguna decisión y la reserva no recibirá recordatorios. La respuesta no cambia.
+    2. El servidor guarda una copia del texto de la casilla vigente en ese momento (el de `GET /reminder/local/{local_id}/consent`); el cliente no envía el texto.
+    3. Si el teléfono es un móvil utilizable, la reserva se enlaza a su cliente (por local y teléfono normalizado).
+    4. Con `REMINDER_ENABLED` apagado no se registra la decisión (el campo se acepta y se ignora), pero el vínculo con el cliente se mantiene siempre.
+
+- **PUT | PATCH | api/v1/booking** y **PUT | PATCH | api/v1/booking/{id}** (recordatorios, #133) :
+    1. Sin cambios en el contrato. Si cambia `client_tlf`, el backend actualiza el vínculo de la reserva con su cliente (el consentimiento de la reserva no cambia). El vínculo se mantiene siempre, esté o no activado el sistema de recordatorios.
+
+- **GET | api/v1/reminder/local/{local_id}/consent** (público) :
+    1. Response format
+        `
+        {
+            "reminders_enabled": "bool",
+            "consent_text": "str"
+        }
+        `
+        - El frontend solo debe mostrar la casilla si `reminders_enabled` es `true`, con `consent_text` como etiqueta. Sin ajustes de recordatorios en el local, `reminders_enabled` es `false`. También es `false` si el interruptor general del servidor (`REMINDER_ENABLED`) está apagado, aunque el local lo tenga activado.
+
+- **POST | api/v1/reminder/local/{local_id}/unsubscribe?session={token}** :
+    1. Da de baja de los recordatorios el email de la reserva identificada por el token de sesión del cliente (el mismo del enlace de cancelar). Solo bloquea ese email en ese local; no afecta al teléfono ni a otros emails. Es idempotente. Respuestas: `204`, `400` (sin token), `401` (token inválido), `403` (token caducado o de otro local), `404`. Es un `POST` a propósito: el enlace del email debe llevar a una página del frontend que lo invoque.
+
 - **PUT | api/v1/booking/local** : 
     1. Response format
         `
