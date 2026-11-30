@@ -21,5 +21,6 @@ from models.reminder import ReminderModel
 from models.reminder_enrollment import ReminderEnrollmentModel
 from models.blocked_email import BlockedEmailModel
 from models.blocked_phone import BlockedPhoneModel
+from models.excluded_phone import ExcludedPhoneModel
 from models.local_reminder_settings import (LocalReminderSettingsModel, LocalReminderQuietHoursModel,
                                             LocalReminderActivationModel)

@@ -35,6 +35,7 @@ from helpers.EmailController import send_reminder_booking_mail
 from helpers.PhoneHelper import normalize_phone
 from helpers.ReminderConsentController import is_email_blocked, normalize_email
 from helpers.security import generateTokens
+from helpers.ExcludedPhones import is_excluded
 from models.blocked_phone import BlockedPhoneModel
 from models.booking import BookingModel
 from models.client import ClientModel
@@ -92,7 +93,8 @@ def build_infos(booking: BookingModel, local_id: str, location: str):
     client_info = rc.ClientInfo(
         opt_in=accepted, opt_in_text=text,
         email_blocked=bool(email) and is_email_blocked(local_id, email),
-        phone_blocked=bool(phone) and BlockedPhoneModel.query.filter_by(local_id=local_id, phone_norm=phone).first() is not None)
+        phone_blocked=bool(phone) and BlockedPhoneModel.query.filter_by(local_id=local_id, phone_norm=phone).first() is not None,
+        excluded=bool(phone) and is_excluded(local_id, phone))
     return booking_info, client_info
 
 

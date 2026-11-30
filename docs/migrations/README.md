@@ -11,8 +11,9 @@
 | `reminders-M3-booking.sql` | `booking.client_id`, índices e FK | M2 |
 | `reminders-M4-reminder-tables.sql` | `reminder_consent`, `reminder`, `reminder_enrollment`, `blocked_email`, `blocked_phone` | M1, M2 |
 | `reminders-M5-unsubscribe-link.sql` | `local_reminder_settings.unsubscribe_link` (enlace de baja del email) | M1 |
+| `reminders-M6-excluded-phone.sql` | `local_reminder_excluded_phone` (teléfonos que no identifican a un cliente: pruebas, del salón, de relleno) | — |
 
-Todo es aditivo: el código antiguo del otro servidor ignora lo nuevo. Orden: M1, M2, M3, M4, M5. **No se modifica ninguna tabla existente salvo `booking`**, que gana una sola columna `client_id` (NULL) y dos índices.
+Todo es aditivo: el código antiguo del otro servidor ignora lo nuevo. Orden: M1, M2, M3, M4, M5, M6. **M6 va antes de desplegar el código que la lee, en el primario (el secundario comparte la BD).** **No se modifica ninguna tabla existente salvo `booking`**, que gana una sola columna `client_id` (NULL) y dos índices.
 
 ### Principios del diseño
 

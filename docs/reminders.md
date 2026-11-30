@@ -23,6 +23,7 @@ Para que un cliente reciba un recordatorio tienen que estar **todos** encendidos
 | Local | `local_reminder_settings.enabled` | Ese local no se barre ni se le envía nada. Sin fila de ajustes = apagado. |
 | Despliegue | `rollout_mode` (`allowlist`, `percent`, `all`) + `reminder_enrollment` | En `allowlist` y `percent` solo reciben los clientes inscritos; `all` no exige inscripción. |
 | Cliente | `reminder_consent` (casilla) y bloqueos | Sin consentimiento aceptado, o con el email bloqueado, no se envía. |
+| Teléfono | `local_reminder_excluded_phone` (§10) | Un teléfono excluido no cuenta como cliente: no se inscribe en `allowlist`/`percent`, no recibe WhatsApp y su consentimiento se mira solo por reserva. El email sigue igual en modo `all`. |
 
 `REMINDER_ENABLED` se fija al arrancar: **cambiarlo exige reiniciar** la web, el worker de `reminders` y el beat (el barrido solo se programa si estaba encendido al arrancar). Va en `true` solo en el **primario**; el secundario se queda en `false` (su beat no programa nada). Aunque ambos servidores barrieran, la `UNIQUE (booking_id, appointment_start)` y el claim de la fila impiden duplicados.
 
@@ -32,6 +33,7 @@ Para que un cliente reciba un recordatorio tienen que estar **todos** encendidos
 - [ ] Los contenedores **`reminder-worker`** (cola `reminders`) y **`reminder-beat`** desplegados y sanos (aislamiento propio: [`infrastructure.md`](infrastructure.md#recordatorios-de-reserva-contenedores-aislados)). Sin worker, las filas se crean pero nadie las envía; sin beat no hay barrido.
 - [ ] **Frontend desplegado con la casilla** de consentimiento y la página de baja. Sin casilla nadie acepta, así que no se enviaría ningún recordatorio. Contrato: `GET /api/v1/reminder/local/{local_id}/consent` y `reminder_opt_in` en el POST de la reserva.
 - [ ] **Plantilla** `email_reminder.html` subida al local **en cada servidor** como página (como las demás plantillas; su `<title>` es el asunto del correo; ejemplo neutro y cómo subirla en [`email-system.md`](email-system.md#plantillas-subir-y-bloques-opcionales)). El bloque `UNSUBSCRIBE` se elimina solo si el local no tiene enlace de baja y el bloque `UPDATE` (botón de cambiar), si no tiene `local_settings.update_link`. Comprueba además que `local_settings.cancel_link` está configurado (con `{booking_token}`): el botón de cancelar del recordatorio lo usa y, si falta, el log avisa pero el correo sale con el botón sin destino.
+- [ ] **Migración M6 aplicada y lista de teléfonos excluidos cargada** (§10): los números de prueba, del salón y de relleno no deben contar como clientes en el despliegue por porcentaje. Se hace **antes** de inscribir a nadie.
 - [ ] **`backfill_clients.py`** ejecutado (primero con `--dry-run`): las reservas nuevas ya se enlazan solas, el relleno cubre el histórico y **conserva `datetime_updated`** de cada reserva (el trigger de `booking` lo reescribiría: ver `docs/migrations/README.md`). El despliegue por porcentaje puntúa a los clientes con ese vínculo.
 - [ ] Proveedor SMTP y cuota del local comprobados ([`email-system.md`](email-system.md)): los recordatorios usan la misma rotación y las mismas cuotas que el resto de correos.
 - [ ] `DATABASE_TIMEZONE` igual que el `TZ` del contenedor de la base de datos (`Europe/Madrid`, el defecto): los triggers de `booking` escriben `datetime_created` con la hora del servidor de BD, no en UTC, y de ahí sale cuándo vence el recordatorio de una reserva tardía.
@@ -145,6 +147,8 @@ Cada envío deja su rastro en el log con el uuid de la tarea (`Reminder '<id>' s
 
 Solo cuentan los **locales activados**; el `overdue` ignora a los que están en su franja de silencio o acaban de salir de ella (lo que venció durante el silencio sale al terminar, no es un retraso). Cada línea de barrido (`Reminder sweep: ...`) lleva también los contadores `retrying`, `overdue`, `sending_expired`, `abandoned` y la lista `alerts`. Los umbrales se ajustan con `REMINDER_ALERT_RETRYING` y `REMINDER_ALERT_OVERDUE_MINUTES` (`.env.example`).
 
+**Vigila también los reinicios.** Tras desplegar y de vez en cuando: `docker logs --since 24h docker-autoheal-1` no debe mostrar reinicios del `reminder-worker`. Si los hay, el healthcheck (`scripts/celery_ping.py`, un ping ligero sin cargar la app) está fallando o el worker se cuelga de verdad: mira su log y la salida de `docker exec docker-reminder-worker-1 python scripts/celery_ping.py reminders@$(hostname)`.
+
 **Qué no cubre el log: el worker parado.** El barrido corre **dentro** del `reminder-worker`: si está parado o colgado no hay barrido ni aviso. Eso se vigila desde fuera:
 
 ```
@@ -228,7 +232,30 @@ SELECT ROW_COUNT() AS filas_borradas;  -- 1 si había franja
 COMMIT;
 ```
 
-## 10. Si algo no sale
+## 10. Teléfonos excluidos (que no identifican a un cliente)
+
+Hay teléfonos que no son de un cliente real: de prueba, los que usa el salón al apuntar la cita de un cliente y los de relleno de quien no quiere dar el suyo (`666666666`...). Acumulan cientos de reservas con decenas de nombres. La lista `local_reminder_excluded_phone` (por local, con un motivo en texto libre; migración M6) hace que **un número de la lista equivalga a que no existiera como cliente**:
+
+| Qué | Efecto |
+|---|---|
+| Despliegue gradual | No cuenta en el universo del porcentaje, no entra en el ranking de frecuencia y no se inscribe (`allow` lo rechaza e informa). En `allowlist` y `percent` no recibe nada, aunque estuviera inscrito. |
+| WhatsApp (fase 2) | Nunca recibe WhatsApp. |
+| Email en modo `all` | Sigue igual: cada reserva con email y casilla aceptada recibe su recordatorio, como recibe el correo de confirmación. |
+| Consentimiento | Se mira **solo por reserva**: no vale la «última decisión del cliente» porque mezclaría a personas distintas. Una reserva que no acepta, no recibe; no es lo mismo que una baja. |
+| Bajas | Independientes: la lista no sustituye a `blocked_email`/`blocked_phone` (una baja del email no afecta al teléfono y al revés) y una baja sigue funcionando en estos números. |
+| Enlace reserva-cliente | Se mantiene (la reserva sigue enlazada a su `client`, que simplemente no cuenta): quitar el número de la lista lo revierte todo. |
+| Al enviar | Se revalida: si añades un número cuando ya había recordatorios pendientes, se omiten (`blocked`) salvo el email en modo `all`. |
+
+```
+python scripts/excluded_phones.py add    --local ID_DEL_LOCAL --reason salon --phone "600 00 00 00" --dry-run
+python scripts/excluded_phones.py add    --local ID_DEL_LOCAL --reason relleno --file telefonos.txt --yes
+python scripts/excluded_phones.py remove --local ID_DEL_LOCAL --phone 666666666 --yes
+python scripts/excluded_phones.py list   --local ID_DEL_LOCAL [--show-phones]
+```
+
+Los números se guardan normalizados (E.164 sin `+`); uno que no es un móvil utilizable (`000000000`) se guarda con sus dígitos y no cambia nada de por sí. `scripts/reminder_review.py` muestra cuántos hay por local. Cargar los de partida antes de la primera inscripción.
+
+## 11. Si algo no sale
 
 | Síntoma | Qué mirar |
 |---|---|

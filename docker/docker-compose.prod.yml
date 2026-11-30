@@ -105,9 +105,11 @@ services:
     labels:
       - autoheal=true
     healthcheck:
-      test: ["CMD-SHELL", "celery -A make_celery.celery inspect ping -d reminders@$$HOSTNAME -t 15"]
+      # Ping ligero (scripts/celery_ping.py): NO construye la app Flask (lo que hacía el ping de `celery -A make_celery.celery`), que con 0,5 CPU
+      # tardaba 19-31 s (cerca del timeout) y hacía que autoheal reiniciara este contenedor sano varias veces al día (#179).
+      test: ["CMD-SHELL", "python scripts/celery_ping.py reminders@$$HOSTNAME --timeout 15"]
       interval: 300s
-      timeout: 30s
+      timeout: 60s
       retries: 3
       start_period: 60s
 

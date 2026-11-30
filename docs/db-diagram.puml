@@ -327,11 +327,23 @@ worker ||--o{ work_group_worker
 worker |o--o{ booking
 status ||--o{ booking
 booking ||--o{ service_booking
+entity "local_reminder_excluded_phone" as local_reminder_excluded_phone <<recordatorios>> {
+    * id : INT <<PK>>
+    --
+    * local_id : CHAR(32) <<FK>>
+    * phone_norm : VARCHAR(20)
+    * reason : VARCHAR(100)  <color:#777777>// texto libre: test, salon, relleno...</color>
+    * datetime_created : DATETIME
+    --
+    UNIQUE (local_id, phone_norm)
+}
+
 service ||--o{ service_booking
 
 local ||--o{ client
 local ||--o{ blocked_email
 local ||--o{ blocked_phone
+local ||--o{ local_reminder_excluded_phone
 local ||--o| local_reminder_settings
 local ||--o| local_reminder_quiet_hours
 local ||--o| local_reminder_activation

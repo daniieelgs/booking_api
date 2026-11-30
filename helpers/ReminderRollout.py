@@ -30,6 +30,7 @@ from typing import Dict, Iterable, List, Optional, Sequence
 import pytz
 
 from db import db
+from helpers.ExcludedPhones import excluded_among
 from helpers.PhoneHelper import normalize_phone
 from globals import CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS
 from helpers import ReminderController as rc
@@ -72,6 +73,7 @@ class RolloutResult:
     already: int = 0  # ya inscritos
     removed: int = 0
     not_found: List[str] = field(default_factory=list)  # teléfonos sin cliente (o no válidos)
+    excluded: List[str] = field(default_factory=list)  # teléfonos de la lista de excluidos: no cuentan como cliente (#177)
     rollout_mode: Optional[str] = None  # ajustes tras la operación
     rollout_percent: Optional[int] = None
 
@@ -136,7 +138,10 @@ def rank_key(score: ClientScore):
 
 
 def frequency_ranking(local_id: str, now: Optional[datetime.datetime] = None) -> List[ClientScore]:
-    """Todos los clientes del local, del más al menos frecuente. Determinista: el mismo estado da siempre el mismo orden."""
+    """Todos los clientes del local, del más al menos frecuente. Determinista: el mismo estado da siempre el mismo orden.
+
+    Los teléfonos excluidos (pruebas, del salón, de relleno) no cuentan como clientes: ni están en el universo del porcentaje ni en el ranking.
+    """
     now = _now(now)
     location = _local(local_id).location
     now_local = pytz.utc.localize(now).astimezone(pytz.timezone(location)).replace(tzinfo=None)
@@ -144,13 +149,17 @@ def frequency_ranking(local_id: str, now: Optional[datetime.datetime] = None) ->
     counted = [i for (i,) in db.session.query(StatusModel.id).filter(StatusModel.status.in_(COUNTED_STATUSES))]
 
     clients = db.session.query(ClientModel.id, ClientModel.phone_norm).filter(ClientModel.local_id == local_id).all()
+    skipped = excluded_among(local_id, [phone for _id, phone in clients])
+    clients = [(client_id, phone) for client_id, phone in clients if phone not in skipped]
+    valid_ids = {client_id for client_id, _phone in clients}
     visits: Dict[int, List[datetime.datetime]] = defaultdict(list)
     if clients and counted:
         for client_id, start in (db.session.query(BookingModel.client_id, BookingModel.datetime_init)
                                  .join(ClientModel, ClientModel.id == BookingModel.client_id)
                                  .filter(ClientModel.local_id == local_id, BookingModel.status_id.in_(counted),
                                          BookingModel.datetime_init >= since, BookingModel.datetime_init <= now_local)):
-            visits[client_id].append(start)
+            if client_id in valid_ids:
+                visits[client_id].append(start)
 
     scores = []
     for client_id, phone in clients:
@@ -199,13 +208,18 @@ def _clients_by_phone(local_id: str, phones: Iterable[str]):
 
 def allow(local_id: str, phones: Iterable[str], channel: str = rc.CHANNEL_EMAIL, dry_run: bool = False,
           now: Optional[datetime.datetime] = None) -> RolloutResult:
-    """Inscribe a mano a los clientes con esos teléfonos (`source` = `allowlist`). Idempotente."""
+    """Inscribe a mano a los clientes con esos teléfonos (`source` = `allowlist`). Idempotente.
+
+    Un teléfono de la lista de excluidos no cuenta como cliente: no se inscribe y se informa en `excluded`.
+    """
     _check_channel(channel)
     _local(local_id)
     now = _now(now)
     result = RolloutResult('allow', local_id, channel, dry_run)
     found, result.not_found = _clients_by_phone(local_id, phones)
-    ids = [c.id for c in found.values()]
+    skipped = excluded_among(local_id, found)
+    result.excluded = sorted(skipped)
+    ids = [c.id for phone, c in found.items() if phone not in skipped]
     result.added = _enroll(ids, channel, SOURCE_ALLOWLIST, now)
     result.already = len(ids) - result.added
     _commit(dry_run)
