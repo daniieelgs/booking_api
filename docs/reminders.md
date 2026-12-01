@@ -19,13 +19,13 @@ Para que un cliente reciba un recordatorio tienen que estar **todos** encendidos
 
 | Nivel | Dónde | Efecto si está apagado |
 |---|---|---|
-| Sistema | `REMINDER_ENABLED` (entorno del servidor) | **Todo el sistema inactivo**: no se programa el barrido, no se envía nada, no se registra el consentimiento y `GET .../consent` devuelve `reminders_enabled=false`. El vínculo reserva-cliente se mantiene igualmente. |
-| Local | `local_reminder_settings.enabled` | Ese local no se barre ni se le envía nada. Sin fila de ajustes = apagado. |
+| Sistema | `REMINDER_ENABLED` (entorno del servidor) | **Ese servidor no envía**: no se programa el barrido ni se envía nada. No afecta a la casilla ni al consentimiento, que dependen solo del local (BD compartida), así que ambos servidores responden igual (#187). |
+| Local | `local_reminder_settings.enabled` | Ese local no se barre ni se le envía nada, y `GET .../consent` devuelve `reminders_enabled=false` (la web no pinta la casilla). Sin fila de ajustes = apagado. |
 | Despliegue | `rollout_mode` (`allowlist`, `percent`, `all`) + `reminder_enrollment` | En `allowlist` y `percent` solo reciben los clientes inscritos; `all` no exige inscripción. |
 | Cliente | `reminder_consent` (casilla) y bloqueos | Sin consentimiento aceptado, o con el email bloqueado, no se envía. |
 | Teléfono | `local_reminder_excluded_phone` (§10) | Un teléfono excluido no cuenta como cliente: no se inscribe en `allowlist`/`percent`, no recibe WhatsApp y su consentimiento se mira solo por reserva. El email sigue igual en modo `all`. |
 
-`REMINDER_ENABLED` se fija al arrancar: **cambiarlo exige reiniciar** la web, el worker de `reminders` y el beat (el barrido solo se programa si estaba encendido al arrancar). Va en `true` solo en el **primario**; el secundario se queda en `false` (su beat no programa nada). Aunque ambos servidores barrieran, la `UNIQUE (booking_id, appointment_start)` y el claim de la fila impiden duplicados.
+`REMINDER_ENABLED` se fija al arrancar: **cambiarlo exige reiniciar** la web, el worker de `reminders` y el beat (el barrido solo se programa si estaba encendido al arrancar). Va en `true` solo en el **primario**; el secundario se queda en `false` (su beat no programa nada, pero sí capta la casilla y guarda el consentimiento como el primario, porque comparten BD). Aunque ambos servidores barrieran, la `UNIQUE (booking_id, appointment_start)` y el claim de la fila impiden duplicados.
 
 ## 3. Antes de activar el primer local (lista de comprobación)
 
@@ -218,7 +218,7 @@ SELECT ROW_COUNT() AS filas_descartadas;
 COMMIT;
 ```
 
-**Todo el sistema:** `REMINDER_ENABLED=false` en el primario y reiniciar la web, el worker de `reminders` y el beat. Sin el interruptor no se barre, no se envía y no se registra consentimiento (las filas `pending` se quedan como están). Es el freno de emergencia.
+**Todo el sistema:** `REMINDER_ENABLED=false` en el primario y reiniciar la web, el worker de `reminders` y el beat. Sin el interruptor no se barre ni se envía (las filas `pending` se quedan como están). Es el freno de emergencia. No oculta la casilla ni deja de guardar consentimientos; para eso, `enabled = 0` en el local.
 
 ## 9. Otros ajustes
 
