@@ -304,21 +304,31 @@ class TestUnsubscribe(ReminderConsentTestCase):
 
 
 class TestSystemSwitchOff(ReminderConsentTestCase):
-    """Con `REMINDER_ENABLED` apagado el sistema está inactivo: ni siquiera la API lo anuncia ni se registra nada."""
+    """Con `REMINDER_ENABLED` apagado (el secundario) la casilla y el consentimiento funcionan igual que en el primario:
+    ese interruptor gobierna el envío, y el ajuste del local vive en la BD compartida (#187)."""
     system_enabled = False
 
-    def test_the_info_endpoint_says_off_even_if_the_local_has_it_enabled(self):
+    def test_the_info_endpoint_follows_the_local_setting(self):
         self.set_settings(enabled=True, consent_text='Mi texto')
+
+        r = self.client.get(getUrl('reminder', 'local', self.local_id, 'consent'), content_type='application/json')
+
+        self.assertEqual(r.json, {'reminders_enabled': True, 'consent_text': 'Mi texto'})
+
+    def test_the_info_endpoint_says_off_when_the_local_has_it_disabled(self):
+        self.set_settings(enabled=False, consent_text='Mi texto')
 
         r = self.client.get(getUrl('reminder', 'local', self.local_id, 'consent'), content_type='application/json')
 
         self.assertEqual(r.json, {'reminders_enabled': False, 'consent_text': 'Mi texto'})
 
-    def test_a_booking_with_the_checkbox_records_no_consent_but_is_linked_to_its_client(self):
+    def test_a_booking_with_the_checkbox_records_the_consent_and_is_linked_to_its_client(self):
+        self.set_settings(enabled=True, consent_text='Mi texto')
         booking_id, _ = self.create_booking(reminder_opt_in=True)
 
         db.session.expire_all()
-        self.assertIsNone(self.consent_of(booking_id))
+        consent = self.consent_of(booking_id)
+        self.assertEqual((consent.accepted, consent.consent_text), (True, 'Mi texto'))
         self.assertEqual(db.session.get(BookingModel, booking_id).client_id, ClientModel.query.one().id)
 
 

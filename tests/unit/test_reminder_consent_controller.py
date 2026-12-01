@@ -208,22 +208,33 @@ class TestBlockEmail(ConsentControllerTestCase):
 
 
 class TestSystemSwitchOff(ConsentControllerTestCase):
-    """Con `REMINDER_ENABLED` apagado el sistema está inactivo por completo."""
+    """Con `REMINDER_ENABLED` apagado (el secundario) el consentimiento se capta igual: ese interruptor gobierna el envío."""
     system_enabled = False
 
-    def test_public_info_says_off_even_if_the_local_is_enabled(self):
+    def test_public_info_follows_the_local_setting_not_the_server_switch(self):
         self.settings(A, enabled=True, consent_text='Texto A')
+        self.settings(B, enabled=False, consent_text='Texto B')
 
-        self.assertEqual(rcc.public_reminder_info(A), {'reminders_enabled': False, 'consent_text': 'Texto A'})
+        self.assertEqual(rcc.public_reminder_info(A), {'reminders_enabled': True, 'consent_text': 'Texto A'})
+        self.assertEqual(rcc.public_reminder_info(B), {'reminders_enabled': False, 'consent_text': 'Texto B'})
 
-    def test_the_consent_is_not_recorded_but_the_client_is_still_linked(self):
+    def test_the_consent_is_recorded_and_the_client_is_linked(self):
+        self.settings(A, enabled=True, consent_text='Texto A')
         booking = self.booking()
 
         rcc.register_booking_reminder_data(booking, A, True)
 
-        self.assertEqual((ClientModel.query.count(), ReminderConsentModel.query.count()), (1, 0))
+        consent = ReminderConsentModel.query.one()
+        self.assertEqual((ClientModel.query.count(), consent.accepted, consent.consent_text), (1, True, 'Texto A'))
         db.session.expire_all()
         self.assertEqual(db.session.get(BookingModel, booking.id).client_id, ClientModel.query.one().id)
+
+    def test_without_the_field_nothing_is_recorded_but_the_client_is_linked(self):
+        booking = self.booking()
+
+        rcc.register_booking_reminder_data(booking, A, None)
+
+        self.assertEqual((ClientModel.query.count(), ReminderConsentModel.query.count()), (1, 0))
 
     def test_the_client_link_is_always_kept_up_to_date(self):
         booking = self.booking('600000000')

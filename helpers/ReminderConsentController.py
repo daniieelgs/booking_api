@@ -6,8 +6,9 @@ Lo que escribe el `POST` público de la reserva y la baja del email, sobre las t
 - `blocked_email`: baja por destino. Gana sobre cualquier casilla posterior y solo la levanta el salón a mano.
 
 El vínculo reserva-cliente se mantiene SIEMPRE, con o sin recordatorios: `client` ya no es solo del sistema de recordatorios,
-también identifica a los clientes frecuentes para análisis y estudios de clientela. Con el interruptor general
-`REMINDER_ENABLED` apagado no se registra el consentimiento y la API anuncia que no hay recordatorios.
+también identifica a los clientes frecuentes para análisis y estudios de clientela. El consentimiento y el anuncio de la
+casilla dependen solo del ajuste del local (BD compartida), no de `REMINDER_ENABLED`, que es el interruptor del envío de
+cada servidor: así el secundario, que no envía, acepta y guarda igual que el primario.
 Nada de esto puede romper una reserva: los fallos se registran en el log y se sigue. Quien llama ya ha confirmado la
 reserva en la BD.
 """
@@ -17,7 +18,6 @@ from sqlalchemy.exc import IntegrityError
 
 from db import addAndCommit, db, rollback
 from globals import log
-from helpers.ReminderConfig import system_enabled
 from helpers.PhoneHelper import normalize_phone
 from models.blocked_email import BlockedEmailModel
 from models.client import ClientModel
@@ -44,12 +44,14 @@ def get_reminder_settings(local_id):
 def public_reminder_info(local_id) -> dict:
     """Lo que necesita el frontend para pintar la casilla: si hay recordatorios y el texto.
 
-    Sin ajustes del local o con el interruptor general apagado, `reminders_enabled` es `False`.
+    Depende solo del ajuste del local, que vive en la BD compartida: así el primario y el secundario responden lo mismo.
+    `REMINDER_ENABLED` (entorno de cada servidor) gobierna el envío, no la captación del consentimiento. Sin ajustes del
+    local, `reminders_enabled` es `False`.
     """
     settings = get_reminder_settings(local_id)
     if settings is None:
         return {'reminders_enabled': False, 'consent_text': DEFAULT_CONSENT_TEXT}
-    return {'reminders_enabled': bool(system_enabled() and settings.enabled), 'consent_text': settings.consent_text}
+    return {'reminders_enabled': bool(settings.enabled), 'consent_text': settings.consent_text}
 
 
 def resolve_client(local_id, phone_norm) -> ClientModel:
@@ -106,11 +108,12 @@ def sync_booking_client(booking, local_id, _uuid=None) -> None:
 def register_booking_reminder_data(booking, local_id, opt_in: Optional[bool], _uuid=None) -> None:
     """Enlaza la reserva con su cliente y guarda su consentimiento. `opt_in` es `None` si el POST no traía el campo.
 
-    El enlace con el cliente se hace siempre. Con `opt_in` explícito (`True` o `False`) y el sistema encendido se guarda la
-    decisión; sin el campo, o con el sistema apagado, no se guarda nada (= no acepta). Nunca lanza.
+    El enlace con el cliente se hace siempre. Con `opt_in` explícito (`True` o `False`) se guarda la decisión, en cualquier
+    servidor (también en el secundario, que no envía pero comparte la BD); sin el campo no se guarda nada (= no acepta).
+    Nunca lanza.
     """
     sync_booking_client(booking, local_id, _uuid)
-    if opt_in is None or not system_enabled():
+    if opt_in is None:
         return
     try:
         record_consent(booking, local_id, opt_in)
