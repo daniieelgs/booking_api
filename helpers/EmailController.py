@@ -88,7 +88,8 @@ def next_quota_reset(reset, date_now, step):
     return reset + step(k), True
 
 
-def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, type, name, location_local = DEFAULT_LOCATION_TIME, _uuid = None) -> bool:
+def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, type, name, location_local = DEFAULT_LOCATION_TIME, _uuid = None, on_provider = None) -> bool:
+    """Envía por el primer SMTP del local con cuota libre. `on_provider(smtp)` (opcional) se llama con el proveedor que lo envió."""
     
     smtp_settings = local_settings.smtp_settings.order_by(SmtpSettingsModel.priority).all()
     if not smtp_settings:
@@ -144,6 +145,8 @@ def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, 
             return False
         
         if send_mail(smtp.mail, smtp.user, decrypt_str(smtp.password), smtp.host, smtp.port, to, subject, local_settings.domain, content, type, name, _uuid=_uuid):
+            if on_provider:
+                on_provider(smtp)
             return True
         else:
             log(f"Error. Mail not sent. Local: {local_settings.local.name}", uuid=_uuid, level="WARNING")
@@ -182,7 +185,8 @@ def warn_about_empty_links(local: LocalModel, page, template: str, uuid_log, lin
                 uuid=uuid_log, level='WARNING')
 
 
-def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:BookingModel, booking_token, page, unsubscribe_link = ''): #TODO mostrar estado de la reserva
+def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:BookingModel, booking_token, page, unsubscribe_link = '', template_text = None): #TODO mostrar estado de la reserva
+    """Cuerpo y asunto del correo. `template_text` (opcional) es la plantilla ya leída; sin él se lee la página del local en disco."""
     
     confirmation_link:str = local_settings.confirmation_link if local_settings.confirmation_link is not None else ""
     confirmation_link = confirmation_link.replace(KEYWORDS_PAGES['BOOKING_TOKEN'], booking_token)
@@ -216,9 +220,11 @@ def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:Book
     uuid_log = book.uuid_log or ''
     
     try:
-        response = generateFileResponse(local.id, generatePagePath(page))
-                
-        template = response.get_data().decode('utf-8')
+        if template_text is None:
+            response = generateFileResponse(local.id, generatePagePath(page))
+            template = response.get_data().decode('utf-8')
+        else:
+            template = template_text
         # Bloques opcionales: sin enlace configurado se quitan enteros, en vez de dejar un botón sin destino (`href=""`).
         if not unsubscribe_link:
             template = UNSUBSCRIBE_BLOCK.sub('', template)

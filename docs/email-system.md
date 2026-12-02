@@ -27,6 +27,17 @@ curl -X POST "https://<api>/api/v1/files/pages" -H "Authorization: Bearer <token
 
 **Bloques opcionales.** Lo que va entre `<!-- UPDATE:START -->` y `<!-- UPDATE:END -->` se elimina entero del correo si el local no tiene `update_link`, y lo que va entre `<!-- UNSUBSCRIBE:START -->` y `<!-- UNSUBSCRIBE:END -->`, si no tiene enlace de baja: así nunca sale un botón con `href=""`. Cada marca debe aparecer **una sola vez** y no se puede escribir su texto literal dentro de un comentario (el primer `-->` lo cierra). **Qué botones lleva un correo lo decide la plantilla**, no un ajuste: quita el bloque `UPDATE` si no quieres el botón de cambiar (hoy, desactivado para Sublime).
 
+**Vista previa (enviarte una prueba).** `scripts/send_reminder_preview.py` renderiza una plantilla con los datos de una reserva existente y la envía **solo** a la dirección que le pases (nunca al cliente de la reserva), por el SMTP del local. No crea recordatorios, no pasa por el barrido y no toca la reserva. Se ejecuta dentro del contenedor web de cada servidor, desde la raíz del repo:
+
+```
+docker exec -i -w /app <contenedor web> python scripts/send_reminder_preview.py --booking <id> --to tu@correo
+```
+
+- `--template ruta.html` prueba un fichero local (hay que tenerlo dentro del contenedor, p. ej. con `docker cp`) en lugar de la plantilla desplegada: así se ve antes de subirla. Sin él se usa la del servidor donde se ejecuta, que puede no ser la misma que la del otro.
+- `--page` elige otro correo (`confirmation`, `confirmed`, `cancelled`, `updated`; por defecto `reminder`). `--dry-run` renderiza sin enviar ni gastar cuota; `--save-html fichero` guarda el HTML para abrirlo en el navegador.
+- Por defecto los botones llevan un token de relleno (no funcionan) y no se escribe en la BD, salvo el contador de cuota que implica todo envío. Con `--real-links` se genera un token de la reserva (queda en `session_token`) para probar de verdad cancelar y la baja.
+- Al terminar imprime un resumen: la reserva (con el correo del cliente enmascarado), el destino, la plantilla usada, el proveedor SMTP que envió y una barra con la cuota de día y de mes de cada proveedor del local. **Cada prueba gasta cuota real.**
+
 **Avisos.** Si la plantilla tiene un enlace **visible** (fuera de comentarios HTML) cuyo ajuste está vacío, el correo se envía igualmente pero el log registra `The page '<pagina>' shows {marcador} but the setting '<ajuste>' is empty` (un aviso por correo y enlace). Los marcadores dentro de comentarios (botones desactivados) o de un bloque opcional ya eliminado no avisan. Un `{cancel_link}` visible con `local_settings.cancel_link` vacío es un fallo de configuración: el botón de cancelar del recordatorio saldría sin destino.
 
 ## Recordatorio de cita (tipo `REMINDER_EMAIL`)
