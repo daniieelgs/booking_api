@@ -26,3 +26,23 @@ def naiveToAware(datetime, timezone=DEFAULT_LOCATION_TIME):
 
 def isAware(dt):
     return dt.tzinfo is not None and dt.tzinfo.utcoffset(dt) is not None
+
+# Nombres en español fijos: `strftime('%A')` depende del idioma del contenedor y podría salir en inglés (#191).
+WEEKDAYS_ES = ('lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo')
+MONTHS_ES = ('enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre')
+
+def longDateEs(value):
+    """`lunes, 28 de julio` (día de la semana, día y mes en español; sin año)."""
+    return f'{WEEKDAYS_ES[value.weekday()]}, {value.day} de {MONTHS_ES[value.month - 1]}'
+
+def relativeDayEs(value, today):
+    """`hoy`, `mañana` o `el lunes`: el día de `value` respecto a `today` (ambos fechas del reloj del local).
+
+    Cualquier otro día, también una cita ya pasada, se nombra por su día de la semana.
+    """
+    days = (value - today).days
+    if days == 0:
+        return 'hoy'
+    if days == 1:
+        return 'mañana'
+    return f'el {WEEKDAYS_ES[value.weekday()]}'

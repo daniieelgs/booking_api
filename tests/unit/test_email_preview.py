@@ -104,7 +104,7 @@ class TestRenderWithInjectedTemplate(unittest.TestCase):
     """`render_page` con `template_text` no lee el fichero del local."""
 
     def test_the_given_text_is_used_and_the_page_file_is_not_read(self):
-        local = SimpleNamespace(id='L' * 32, name='Salon', address='Calle 1')
+        local = SimpleNamespace(id='L' * 32, name='Salon', address='Calle 1', location='Europe/Madrid')
         local_settings = SimpleNamespace(confirmation_link='', cancel_link='https://x/{booking_token}', update_link='', maps='',
                                          phone_contact='', email_contact='', booking_timeout=None, website='', whatsapp='')
         booking = SimpleNamespace(client_name='Ana', datetime_init=D(2030, 6, 2, 12, 0), comment='', services=[SimpleNamespace(name='Corte')],

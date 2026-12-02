@@ -10,7 +10,7 @@ import time
 import traceback
 from db import addAndCommit, rollback
 from globals import DEFAULT_LOCATION_TIME, EMAIL_CANCELLED_PAGE, EMAIL_CONFIRMATION_PAGE, EMAIL_CONFIRMED_PAGE, EMAIL_REMINDER_PAGE, EMAIL_UPDATED_PAGE, KEYWORDS_PAGES, DEBUG, EmailType, get_fqdn_cache, log
-from helpers.DatetimeHelper import naiveToAware, now
+from helpers.DatetimeHelper import longDateEs, naiveToAware, now, relativeDayEs
 from helpers.path import generatePagePath
 from helpers.security import decrypt_str
 from models.booking import BookingModel
@@ -205,6 +205,9 @@ def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:Book
     local_name = local.name
     date = book.datetime_init.strftime("%d/%m/%Y")
     time = book.datetime_init.strftime("%H:%M")
+    # `datetime_init` es hora de reloj del local (ver DatetimeHelper): "hoy" se calcula con el reloj de ese mismo local.
+    date_long = longDateEs(book.datetime_init)
+    day_relative = relativeDayEs(book.datetime_init.date(), now(local.location or DEFAULT_LOCATION_TIME).date())
     comment = book.comment if book.comment is not None else ""
     service = ", ".join([service.name for service in book.services])
     cost = str(book.total_price)
@@ -245,6 +248,8 @@ def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:Book
                     .replace(KEYWORDS_PAGES['CLIENT_NAME'], client_name)
                     .replace(KEYWORDS_PAGES['LOCAL_NAME'], local_name)
                     .replace(KEYWORDS_PAGES['DATE'], date)
+                    .replace(KEYWORDS_PAGES.get('DATE_LONG', '{date_long}'), date_long)
+                    .replace(KEYWORDS_PAGES.get('DAY_RELATIVE', '{day_relative}'), day_relative)
                     .replace(KEYWORDS_PAGES['TIME'], time)
                     .replace(KEYWORDS_PAGES['SERVICE'], service)
                     .replace(KEYWORDS_PAGES['COST'], cost)

@@ -19,7 +19,7 @@ TEMPLATE = """<html><head><title>Recordatorio en {local_name}</title></head><bod
 <p>{address} {phone_contact} {email_contact} {website} {uuid_log}</p>
 </body></html>"""
 
-LOCAL = SimpleNamespace(id='L' * 32, name='Salon Test', address='Calle Falsa 1')
+LOCAL = SimpleNamespace(id='L' * 32, name='Salon Test', address='Calle Falsa 1', location='Europe/Madrid')
 SETTINGS = SimpleNamespace(
     confirmation_link='https://example.com/confirm/{booking_token}', cancel_link='https://example.com/cancel/{booking_token}',
     update_link='https://example.com/update/{booking_token}', maps='https://maps.example.com/x', phone_contact='600000000',
