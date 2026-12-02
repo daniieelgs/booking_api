@@ -14,7 +14,7 @@ from flask import Request, Response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.2.3'
+VERSION = '1.3.0'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -91,6 +91,8 @@ DEFAULT_KEYWORDS_PAGES = {
     "CLIENT_NAME": "{client_name}",
     "LOCAL_NAME": "{local_name}",
     "DATE": "{date}",
+    "DATE_LONG": "{date_long}",
+    "DAY_RELATIVE": "{day_relative}",
     "TIME": "{time}",
     "SERVICE": "{service}",
     "COST": "{cost}",

@@ -340,7 +340,7 @@ class TestNextQuotaReset(unittest.TestCase):
 
 
 def render_context(**overrides):
-    local = SimpleNamespace(id='local-1', name='Sublime', address='Calle Mayor 1')
+    local = SimpleNamespace(id='local-1', name='Sublime', address='Calle Mayor 1', location='Europe/Madrid')
     local_settings = SimpleNamespace(
         confirmation_link='https://web.com/confirm/' + KEYWORDS_PAGES['BOOKING_TOKEN'],
         cancel_link='https://web.com/cancel/' + KEYWORDS_PAGES['BOOKING_TOKEN'],
@@ -406,6 +406,52 @@ class TestRenderPage(unittest.TestCase):
 
     def test_worker_without_last_name(self):
         self.assertEqual(self.body('WORKER', book={'worker': SimpleNamespace(name='Ana', last_name=None)}), 'Ana')
+
+    def test_date_long_is_spelled_out_in_spanish(self):
+        # 05/01/2030 es sábado
+        self.assertEqual(self.body('DATE_LONG'), 'sábado, 5 de enero')
+
+    def test_date_long_does_not_depend_on_the_system_locale(self):
+        import locale
+        previous = locale.setlocale(locale.LC_TIME)
+        try:
+            for name in ('C', 'en_US.UTF-8'):
+                try:
+                    locale.setlocale(locale.LC_TIME, name)
+                except locale.Error:
+                    continue
+                self.assertEqual(self.body('DATE_LONG'), 'sábado, 5 de enero')
+        finally:
+            locale.setlocale(locale.LC_TIME, previous)
+
+    def render_at(self, instant, *keys, **overrides):
+        """Renderiza con el reloj fijado en `instant` (aware, cualquier zona)."""
+        with mock.patch.object(EmailController, 'now', side_effect=lambda location: instant.astimezone(pytz.timezone(location))):
+            return self.body(*keys, **overrides)
+
+    def test_day_relative_today_tomorrow_and_other_days(self):
+        # la cita es el sábado 05/01/2030
+        cases = {
+            datetime.datetime(2030, 1, 5, 9, 0): 'hoy',
+            datetime.datetime(2030, 1, 4, 21, 0): 'mañana',
+            datetime.datetime(2030, 1, 3, 21, 0): 'el sábado',   # dos días antes (envío adelantado por la franja de silencio)
+            datetime.datetime(2030, 1, 6, 9, 0): 'el sábado',    # cita ya pasada (vista previa con una reserva antigua)
+        }
+        for naive, expected in cases.items():
+            with self.subTest(now=naive):
+                self.assertEqual(self.render_at(MADRID.localize(naive), 'DAY_RELATIVE'), expected)
+
+    def test_day_relative_uses_the_clock_of_the_local_not_utc(self):
+        # 23:30 UTC del 4/1 ya es 00:30 del 5/1 en Madrid: para el local la cita es "hoy", no "mañana"
+        instant = pytz.utc.localize(datetime.datetime(2030, 1, 4, 23, 30))
+        self.assertEqual(self.render_at(instant, 'DAY_RELATIVE'), 'hoy')
+
+    def test_day_relative_falls_back_to_the_default_zone_without_a_location(self):
+        instant = MADRID.localize(datetime.datetime(2030, 1, 4, 12, 0))
+        self.assertEqual(self.render_at(instant, 'DAY_RELATIVE', local={'location': None}), 'mañana')
+
+    def test_template_without_the_new_markers_renders_as_before(self):
+        self.assertEqual(self.body('DATE', 'TIME'), '05/01/2030|16:30')
 
     def test_missing_comment_renders_empty(self):
         self.assertEqual(self.body('COMMENT', book={'comment': None}), '')

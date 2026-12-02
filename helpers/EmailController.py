@@ -10,7 +10,7 @@ import time
 import traceback
 from db import addAndCommit, rollback
 from globals import DEFAULT_LOCATION_TIME, EMAIL_CANCELLED_PAGE, EMAIL_CONFIRMATION_PAGE, EMAIL_CONFIRMED_PAGE, EMAIL_REMINDER_PAGE, EMAIL_UPDATED_PAGE, KEYWORDS_PAGES, DEBUG, EmailType, get_fqdn_cache, log
-from helpers.DatetimeHelper import naiveToAware, now
+from helpers.DatetimeHelper import longDateEs, naiveToAware, now, relativeDayEs
 from helpers.path import generatePagePath
 from helpers.security import decrypt_str
 from models.booking import BookingModel
@@ -88,7 +88,8 @@ def next_quota_reset(reset, date_now, step):
     return reset + step(k), True
 
 
-def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, type, name, location_local = DEFAULT_LOCATION_TIME, _uuid = None) -> bool:
+def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, type, name, location_local = DEFAULT_LOCATION_TIME, _uuid = None, on_provider = None) -> bool:
+    """Envía por el primer SMTP del local con cuota libre. `on_provider(smtp)` (opcional) se llama con el proveedor que lo envió."""
     
     smtp_settings = local_settings.smtp_settings.order_by(SmtpSettingsModel.priority).all()
     if not smtp_settings:
@@ -144,6 +145,8 @@ def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, 
             return False
         
         if send_mail(smtp.mail, smtp.user, decrypt_str(smtp.password), smtp.host, smtp.port, to, subject, local_settings.domain, content, type, name, _uuid=_uuid):
+            if on_provider:
+                on_provider(smtp)
             return True
         else:
             log(f"Error. Mail not sent. Local: {local_settings.local.name}", uuid=_uuid, level="WARNING")
@@ -182,7 +185,8 @@ def warn_about_empty_links(local: LocalModel, page, template: str, uuid_log, lin
                 uuid=uuid_log, level='WARNING')
 
 
-def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:BookingModel, booking_token, page, unsubscribe_link = ''): #TODO mostrar estado de la reserva
+def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:BookingModel, booking_token, page, unsubscribe_link = '', template_text = None): #TODO mostrar estado de la reserva
+    """Cuerpo y asunto del correo. `template_text` (opcional) es la plantilla ya leída; sin él se lee la página del local en disco."""
     
     confirmation_link:str = local_settings.confirmation_link if local_settings.confirmation_link is not None else ""
     confirmation_link = confirmation_link.replace(KEYWORDS_PAGES['BOOKING_TOKEN'], booking_token)
@@ -201,6 +205,9 @@ def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:Book
     local_name = local.name
     date = book.datetime_init.strftime("%d/%m/%Y")
     time = book.datetime_init.strftime("%H:%M")
+    # `datetime_init` es hora de reloj del local (ver DatetimeHelper): "hoy" se calcula con el reloj de ese mismo local.
+    date_long = longDateEs(book.datetime_init)
+    day_relative = relativeDayEs(book.datetime_init.date(), now(local.location or DEFAULT_LOCATION_TIME).date())
     comment = book.comment if book.comment is not None else ""
     service = ", ".join([service.name for service in book.services])
     cost = str(book.total_price)
@@ -216,9 +223,11 @@ def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:Book
     uuid_log = book.uuid_log or ''
     
     try:
-        response = generateFileResponse(local.id, generatePagePath(page))
-                
-        template = response.get_data().decode('utf-8')
+        if template_text is None:
+            response = generateFileResponse(local.id, generatePagePath(page))
+            template = response.get_data().decode('utf-8')
+        else:
+            template = template_text
         # Bloques opcionales: sin enlace configurado se quitan enteros, en vez de dejar un botón sin destino (`href=""`).
         if not unsubscribe_link:
             template = UNSUBSCRIBE_BLOCK.sub('', template)
@@ -239,6 +248,8 @@ def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:Book
                     .replace(KEYWORDS_PAGES['CLIENT_NAME'], client_name)
                     .replace(KEYWORDS_PAGES['LOCAL_NAME'], local_name)
                     .replace(KEYWORDS_PAGES['DATE'], date)
+                    .replace(KEYWORDS_PAGES.get('DATE_LONG', '{date_long}'), date_long)
+                    .replace(KEYWORDS_PAGES.get('DAY_RELATIVE', '{day_relative}'), day_relative)
                     .replace(KEYWORDS_PAGES['TIME'], time)
                     .replace(KEYWORDS_PAGES['SERVICE'], service)
                     .replace(KEYWORDS_PAGES['COST'], cost)
