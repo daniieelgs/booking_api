@@ -47,5 +47,10 @@ Los recordatorios (#133; runbook en [`reminders.md`](reminders.md)) corren en **
 ## Endpoint de salud
 `GET /health` devuelve solo `{"status": ...}` (siempre HTTP 200): `ok` (base de datos, Redis y un worker de Celery de la cola de emails responden; el worker de recordatorios no cuenta), `degraded` (worker caído: las reservas funcionan, los emails se retrasan), `error` (Redis caído: no hay reservas) o `critical` (base de datos caída); gana el peor fallo (`helpers/HealthController.py`; el ping al worker se cachea `HEALTH_CACHE_SECONDS`=10 s, timeout `HEALTH_WORKER_TIMEOUT`=1 s). `GET /version` devuelve `VERSION` de `globals.py`.
 
+## Capacidad de la web (concurrencia)
+- **Hoy** `WSGIDaemonProcess booking-api` (en `apache-flask.conf.template`) no fija `processes` ni `threads`: 1 proceso con 15 hilos, es decir, **15 peticiones simultáneas por servidor**. Una petición esperando un bloqueo de BD ocupa un hilo todo ese tiempo, y el pool de SQLAlchemy usa los valores por defecto (5 + 10) salvo que se definan `DB_POOL_SIZE`/`DB_MAX_OVERFLOW`. `innodb_lock_wait_timeout` es 50 s, muy por encima del timeout de 10 s del frontend.
+- El dimensionado (procesos, hilos, pool, timeouts, `max_connections` de MariaDB repartido entre los dos servidores, Celery y el backup) está pendiente en #199; este apartado se reescribe con los valores finales.
+- La BD es compartida: una consulta lenta o un bloqueo en un servidor afecta al otro y el reintento del frontend al secundario no lo evita. Plan completo en #205.
+
 ## Ficheros Compose
 `docker/docker-compose.yml` (dev, lo usa también el secundario), `docker/docker-compose.prod.yml`, `docker/docker-compose.test.yml` (nivel de tests con servicios reales). Construye las imágenes con `./build.sh` o `./build.ps1`.
