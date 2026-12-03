@@ -95,7 +95,8 @@ def getBookings(local_id, datetime_init, datetime_end, status = None, worker_id 
         return [booking for booking in bookings_query.all() if booking.work_group_id == work_group_id]
 
     # FOR UPDATE solo si quien llama va a escribir despues (comprobar solapes antes de insertar). En las lecturas bloquea
-    # muchas filas (`booking` no tiene indice por fecha) y las peticiones se atascan entre si: deadlocks y timeouts (#194).
+    # cada fila leida y el solape (`datetime_end > inicio AND datetime_init < fin`) solo se acota por arriba, asi que recorre
+    # casi todo el historial del worker: las peticiones se atascan entre si (deadlocks y timeouts, #194; plan en #205).
     if lock:
         bookings_query = bookings_query.with_for_update()
     bookings = list(bookings_query.all())
