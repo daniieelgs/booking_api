@@ -142,7 +142,7 @@ class SeePublicBooking(MethodView):
             
             log(f"Searching bookings for local '{local_id}' in date '{datetime_init}' to '{datetime_end}'. [worker_id: {worker_id}, work_group_id: {work_group_id}]", uuid=_uuid)
             
-            bookings = getBookings(local_id, datetime_init, datetime_end, status=[CONFIRMED_STATUS, PENDING_STATUS], worker_id=worker_id, work_group_id=work_group_id, _uuid = _uuid)        
+            bookings = getBookings(local_id, datetime_init, datetime_end, status=[CONFIRMED_STATUS, PENDING_STATUS], worker_id=worker_id, work_group_id=work_group_id, lock=False, _uuid = _uuid)        
         except ValueError as e:
             log(f"Invalid date format.", uuid=_uuid, level='WARNING', error=e)
             abort(400, message=str(e))
@@ -188,7 +188,7 @@ class SeePublicBookingWeek(MethodView):
                 
             log(f"Searching bookings for local '{local_id}' in date '{datetime_init}' to '{datetime_end}'. [worker_id: {worker_id}, work_group_id: {work_group_id}]", uuid=_uuid)
                 
-            bookings = getBookings(local_id, datetime_init, datetime_end, status=[CONFIRMED_STATUS, PENDING_STATUS], worker_id=worker_id, work_group_id=work_group_id)
+            bookings = getBookings(local_id, datetime_init, datetime_end, status=[CONFIRMED_STATUS, PENDING_STATUS], worker_id=worker_id, work_group_id=work_group_id, lock=False)
         except ValueError as e:
             log(f"Invalid date format.", uuid=_uuid, level='WARNING', error=e)
             abort(400, message=str(e))
@@ -223,7 +223,7 @@ class SeePublicBookingMonth(MethodView):
                 
             log(f"Searching bookings for local '{local_id}' in date '{datetime_init}' to '{datetime_end}'. [worker_id: {worker_id}, work_group_id: {work_group_id}]", uuid=_uuid)
                 
-            bookings = getBookings(local_id, datetime_init, datetime_end, status=[CONFIRMED_STATUS, PENDING_STATUS], worker_id=worker_id, work_group_id=work_group_id)
+            bookings = getBookings(local_id, datetime_init, datetime_end, status=[CONFIRMED_STATUS, PENDING_STATUS], worker_id=worker_id, work_group_id=work_group_id, lock=False)
             
         except ValueError as e:
             log(f"Invalid date format.", uuid=_uuid, level='WARNING', error=e)
@@ -271,7 +271,7 @@ class SeeBookingWeek(MethodView):
             
             log(f"Searching bookings for local '{get_jwt_identity()}' in date '{datetime_init}' to '{datetime_end}'. [worker_id: {worker_id}, work_group_id: {work_group_id}, status: {status}, client_filter: {json.dumps(client_filter)}]", uuid=_uuid)
             
-            bookings = getBookings(get_jwt_identity(), datetime_init, datetime_end, status=status, worker_id=worker_id, work_group_id=work_group_id, client_filter=client_filter)
+            bookings = getBookings(get_jwt_identity(), datetime_init, datetime_end, status=status, worker_id=worker_id, work_group_id=work_group_id, lock=False, client_filter=client_filter)
             
             if workerSession:
                 bookings = getBookingsAsWorker(bookings)
@@ -324,7 +324,7 @@ class SeeBookingWeek(MethodView):
                 
             log(f"Searching bookings for local '{get_jwt_identity()}' in date '{datetime_init}' to '{datetime_end}'. [worker_id: {worker_id}, work_group_id: {work_group_id}, status: {status}, client_filter: {json.dumps(client_filter)}]", uuid=_uuid)
                 
-            bookings = getBookings(get_jwt_identity(), datetime_init, datetime_end, status=status, worker_id=worker_id, work_group_id=work_group_id, client_filter=client_filter)
+            bookings = getBookings(get_jwt_identity(), datetime_init, datetime_end, status=status, worker_id=worker_id, work_group_id=work_group_id, lock=False, client_filter=client_filter)
             
             if workerSession:
                 bookings = getBookingsAsWorker(bookings)
@@ -377,7 +377,7 @@ class SeeBookingMonth(MethodView):
                 
             log(f"Searching bookings for local '{get_jwt_identity()}' in date '{datetime_init}' to '{datetime_end}'. [worker_id: {worker_id}, work_group_id: {work_group_id}, status: {status}, client_filter: {json.dumps(client_filter)}]", uuid=_uuid)
                 
-            bookings = getBookings(get_jwt_identity(), datetime_init, datetime_end, status=status, worker_id=worker_id, work_group_id=work_group_id, client_filter=client_filter)
+            bookings = getBookings(get_jwt_identity(), datetime_init, datetime_end, status=status, worker_id=worker_id, work_group_id=work_group_id, lock=False, client_filter=client_filter)
             
             if workerSession:
                 bookings = getBookingsAsWorker(bookings)
