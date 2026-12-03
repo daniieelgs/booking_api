@@ -63,7 +63,7 @@ def getBookingsQuery(local_id, datetime_init = None, datetime_end = None):
     
     return query
 
-def getBookings(local_id, datetime_init, datetime_end, status = None, worker_id = None, service_id = None, work_group_id = None, client_filter = None, _uuid = None):
+def getBookings(local_id, datetime_init, datetime_end, status = None, worker_id = None, service_id = None, work_group_id = None, client_filter = None, lock = True, _uuid = None):
 
     local = LocalModel.query.get(local_id)
     
@@ -94,7 +94,11 @@ def getBookings(local_id, datetime_init, datetime_end, status = None, worker_id 
     if work_group_id:
         return [booking for booking in bookings_query.all() if booking.work_group_id == work_group_id]
 
-    bookings = list(bookings_query.with_for_update().all())
+    # FOR UPDATE solo si quien llama va a escribir despues (comprobar solapes antes de insertar). En las lecturas bloquea
+    # muchas filas (`booking` no tiene indice por fecha) y las peticiones se atascan entre si: deadlocks y timeouts (#194).
+    if lock:
+        bookings_query = bookings_query.with_for_update()
+    bookings = list(bookings_query.all())
     
     done_status = StatusModel.query.filter_by(status=DONE_STATUS).first()
     
