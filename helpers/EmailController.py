@@ -11,6 +11,7 @@ import traceback
 from db import addAndCommit, rollback
 from globals import DEFAULT_LOCATION_TIME, EMAIL_CANCELLED_PAGE, EMAIL_CONFIRMATION_PAGE, EMAIL_CONFIRMED_PAGE, EMAIL_REMINDER_PAGE, EMAIL_UPDATED_PAGE, KEYWORDS_PAGES, DEBUG, EmailType, get_fqdn_cache, log
 from helpers.DatetimeHelper import longDateEs, naiveToAware, now, relativeDayEs
+from helpers.LogSanitizer import mask_email
 from helpers.path import generatePagePath
 from helpers.security import decrypt_str
 from models.booking import BookingModel
@@ -29,8 +30,8 @@ def generate_message_id(domain):
 
 def send_mail(smtp_mail, smtp_user, smtp_passwd, smtp_host, smtp_port, to, subject, domain, content, type, name = None, _uuid = None) -> bool:
 
-    log(f"Sending mail to {to}...", uuid=_uuid)
-    log(f"Host: {smtp_host}:{smtp_port}. User: {smtp_user}. Subject: {subject}", uuid=_uuid)
+    log(f"Sending mail to {mask_email(to)}...", uuid=_uuid)
+    log(f"Host: {smtp_host}:{smtp_port}. Subject: {subject}", uuid=_uuid)
 
     email = MIMEMultipart()
     email["From"] = f'{name} <{smtp_mail}>' if name else smtp_mail
@@ -56,10 +57,10 @@ def send_mail(smtp_mail, smtp_user, smtp_passwd, smtp_host, smtp_port, to, subje
         server.login(smtp_user, smtp_passwd)
         server.sendmail(smtp_mail, to, email.as_string())
         server.quit()
-        log(f"Mail sent to {to}.", uuid=_uuid)
+        log(f"Mail sent to {mask_email(to)}.", uuid=_uuid)
         return True
     except Exception as e:
-        log(f"FATAL ERROR. Mail not sent to {to}.", uuid=_uuid, level="ERROR", error=e)
+        log(f"FATAL ERROR. Mail not sent to {mask_email(to)}.", uuid=_uuid, level="ERROR", error=e)
         return False
 
 

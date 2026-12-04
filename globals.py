@@ -12,6 +12,8 @@ import os
 
 from flask import Request, Response
 
+from helpers.LogSanitizer import describe_request, describe_response, redact_text
+
 load_dotenv(verbose=True, override=True)
 
 VERSION = '1.3.1'
@@ -488,39 +490,23 @@ def log_parallel(logs:dict):
 def log(message, level='INFO', uuid=uuid.uuid4().hex, request:Request = None, response:Response = None, error:Exception=None, save_cache=False):
         
     try:
+        # Nunca se vuelcan cabeceras de autenticación ni cuerpos con datos de clientes (#213): ver helpers/LogSanitizer.py
         if request and response:
-            response_data = {
-                'uuid': uuid,
-                'headers': {
-                    'Content-Length': response.content_length,
-                    'Content-Type': request.content_type,
-                    'Host': request.host,
-                },
-                'data': response.json if response.is_json else response.get_data(as_text=True)
-            }
-            
+            response_data = {'uuid': uuid, **describe_response(response)}
+
             message = f'RESPONSE | < [{request.remote_addr}] - \'[{request.method}] {request.path}\' => {response.status_code} - {message}:\n\tDATA : {json.dumps(response_data)} >'
 
         elif request:
-            
-            data_info = {
-                'headers': {
-                    'Authorization': request.headers.get('Authorization', 'None'),
-                    'Content-Type': request.content_type,
-                    'Host': request.host,
-                },    
-                'json': request.json if request.is_json else {},
-                'form': request.form,
-                'files': request.files,
-                'args': request.args
-            }
-            
+
             json_data = {
                 'uuid': uuid,
-                'data': data_info
+                'data': describe_request(request)
             }
-            
+
             message = f'REQUEST | < [{request.remote_addr}] - \'[{request.method}] {request.path}\' - {message}:\n\tDATA : {json.dumps(json_data)} >'
+
+        # Red de seguridad: cualquier mensaje (también los de excepciones) sale sin emails, teléfonos ni credenciales
+        message = redact_text(message)
 
         time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         
@@ -529,7 +515,7 @@ def log(message, level='INFO', uuid=uuid.uuid4().hex, request:Request = None, re
             
             print(f"[{time}] [{level}] - {message}")
             
-            log_uuid = {"level": level, "message": message, "error": str(error) if error else None, "time": datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+            log_uuid = {"level": level, "message": message, "error": redact_text(str(error)) if error else None, "time": datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
             
             if uuid not in cache_log:
                 cache_log[uuid] = [log_uuid]
