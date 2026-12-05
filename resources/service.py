@@ -1,4 +1,3 @@
-import traceback
 
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from flask_smorest import Blueprint, abort
@@ -7,6 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 
 from db import addAndFlush, commit, deleteAndCommit, addAndCommit, rollback
 
+from globals import log_exception
 from globals import CONFIRMED_STATUS, DEBUG, PENDING_STATUS
 from helpers.BookingController import cancelBooking, createOrUpdateBooking, deserializeBooking, getBookings
 from helpers.DatetimeHelper import DATETIME_NOW
@@ -110,11 +110,11 @@ class ServiceById(MethodView):
             
             commit()
         except IntegrityError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(409, message = str(e) if DEBUG else 'Could not update the service.')
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not update the service.')
         except LocalNotFoundException as e:
@@ -152,7 +152,7 @@ class ServiceById(MethodView):
             deleteAndCommit(service)
             return {}
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not delete the service.')
         except LocalNotFoundException as e:
@@ -188,11 +188,11 @@ class Service(MethodView):
         try:
             addAndCommit(service)
         except IntegrityError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(409, message = str(e) if DEBUG else 'Service alredy exists.')
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not create the service.')
         
@@ -209,7 +209,7 @@ class Service(MethodView):
             deleteAndCommit(*getAllServices(get_jwt_identity()))
             return {}
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not delete the services.')
     

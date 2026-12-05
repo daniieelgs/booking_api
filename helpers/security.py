@@ -2,7 +2,6 @@ import os
 import secrets
 import string
 import datetime
-import traceback
 import uuid
 
 import jwt
@@ -10,6 +9,7 @@ import jwt
 from cryptography.fernet import Fernet
 
 
+from globals import log_exception
 from globals import ADMIN_IDENTITY, ADMIN_ROLE, CRYPTO_KEY, DEFAULT_CRYPTO_JWT, JWT_ALGORITHM, LOCAL_ROLE, PASSWORD_SIZE, EXPIRE_TOKEN, EXPIRE_ACCESS, SECRET_JWT
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -106,7 +106,7 @@ def check_admin_token(token):
         return id, identity
     
     except Exception as e:
-        traceback.print_exc()
+        log_exception()
         raise e
     
 def check_admin_request(request):
