@@ -30,8 +30,9 @@ from models.user_session import UserSessionModel
 
 LOG_FILE_RE = re.compile(r'^(app|celery|reminders|error)-(\d{4}-\d{2}-\d{2})\.jsonl$')
 REPORT_ROTATED_RE = re.compile(r'\.(\d{8}_\d{6})(\.[A-Za-z0-9]+)?$')
-# Claves de Redis sin TTL que son normales: broker de Celery (colas, kombu) y sus resultados
+# Claves de Redis sin TTL que son normales: broker de Celery (colas, kombu), sus resultados y las respuestas de control (`<uuid>.reply.celery.pidbox`)
 REDIS_EXPECTED_NO_TTL = ('celery', 'priority', 'default', 'reminders', '_kombu.', 'unacked', 'celery-task-meta-', 'celery-taskset-meta-')
+REDIS_EXPECTED_SUFFIXES = ('.pidbox',)
 STEPS = ('logs', 'reports', 'tokens', 'reminders', 'redis')
 
 
@@ -189,7 +190,7 @@ def purge_redis(now, dry_run, budget=None, redis_connection=None) -> StepResult:
     prefixes = {}
     for key in redis_connection.scan_iter(count=500):
         name = key.decode() if isinstance(key, bytes) else str(key)
-        if name.startswith(REDIS_EXPECTED_NO_TTL) or redis_connection.ttl(key) != -1:
+        if name.startswith(REDIS_EXPECTED_NO_TTL) or name.endswith(REDIS_EXPECTED_SUFFIXES) or redis_connection.ttl(key) != -1:
             continue
         prefix = re.split(r'[:_.-]', name, maxsplit=1)[0][:20]
         prefixes[prefix] = prefixes.get(prefix, 0) + 1

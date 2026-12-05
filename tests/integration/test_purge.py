@@ -190,12 +190,13 @@ class FakeRedis:
 class TestRedis(PurgeTestCase):
 
     def test_reports_unexpected_keys_without_ttl_and_never_deletes(self):
-        fake = FakeRedis({'celery': -1, 'unacked': -1, '_kombu.binding.default': -1, 'email_claim:1': 300, 'lock:7': -1, 'lock:8': -1})
+        fake = FakeRedis({'celery': -1, 'unacked': -1, '_kombu.binding.default': -1, 'email_claim:1': 300, 'lock:7': -1, 'lock:8': -1,
+                          '16f3d2d3-f32a-4c1e-9b0d-6847385537aa.reply.celery.pidbox': -1})  # respuesta de control de Celery: normal
         result = Purge.purge_redis(NOW, False, redis_connection=fake)
         self.assertEqual((result.found, result.deleted), (2, 0))
         self.assertIn('lock*=2', result.note)
         self.assertNotIn('lock:7', result.note)
-        self.assertEqual(len(fake.ttls), 6)
+        self.assertEqual(len(fake.ttls), 7)
 
 
 class TestRun(PurgeTestCase):
