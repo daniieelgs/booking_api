@@ -1,6 +1,5 @@
 from datetime import timedelta
 import os
-import traceback
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 from flask_smorest import abort, Api
@@ -15,7 +14,9 @@ from config import Config
 from db import db, deleteAndCommit
 from default_config import DefaultConfig
 
-from globals import API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
+from helpers.RequestLogging import register_request_logging
+from globals import log_exception
+from globals import LOG_DIR, API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
 from helpers.ReportController import ensureReportsFolder
 from models.session_token import SessionTokenModel
 
@@ -62,7 +63,7 @@ def create_app(config: Config = DefaultConfig()):
     # handler.setFormatter(formatter)
     # logger.addHandler(handler)
 
-    FOLDER_LOG = FILENAME_LOG[:FILENAME_LOG.rfind('/')]
+    FOLDER_LOG = LOG_DIR
     DB_FOLDER = DB_BACKUP_FOLDER[:DB_BACKUP_FOLDER.rfind('/')]
     
     if not os.path.exists(FOLDER_LOG):
@@ -102,7 +103,8 @@ def create_app(config: Config = DefaultConfig()):
     log(f"Building app...", uuid=UUID)
             
     app = Flask(__name__, template_folder=TEMPLATE_FOLDER)
-    CORS(app)
+    CORS(app, expose_headers=['X-Request-ID'])
+    register_request_logging(app)
         
     app.debug = DEBUG
     app.jinja_env.auto_reload = DEBUG
@@ -191,7 +193,7 @@ def create_app(config: Config = DefaultConfig()):
             try:
                 session_token = SessionTokenModel.query.get(tokenId)
             except SQLAlchemyError as e:
-                traceback.print_exc()
+                log_exception()
                 abort(500, message = str(e) if DEBUG else 'Could not check the token.')
             
             if not session_token: return True
@@ -217,15 +219,13 @@ def create_app(config: Config = DefaultConfig()):
         try:
             deleteAndCommit(SessionTokenModel.query.get(jwt_payload['token']))  
         except Exception as e:
-            traceback.print_exc()
+            log_exception()
             abort(500, message = str(e) if DEBUG else 'Could not delete the session token.')
         return jsonify({"message": "The token has expired.", "error": "token_expired"}), 401
     
     @jwt.unauthorized_loader
     def missing_token_callback(error):
-        headers = request.headers
-        for header in headers:
-            print(header)
+        # Antes volcaba por stdout TODAS las cabeceras de la petición (cookies, credenciales): la línea http.request ya deja el 401
         return jsonify({"message": error, "error": "token_unauthorized"}), 401
 
     @jwt.revoked_token_loader
