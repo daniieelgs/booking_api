@@ -13,7 +13,7 @@ from helpers.error.LocalError.LocalNotFoundException import LocalNotFoundExcepti
 from helpers import StructuredLog
 from helpers.security import generateTokens, generateUUID
 from models.booking import BookingModel
-from globals import REMINDER_QUEUE, DEBUG, CANCELLED_STATUS, CONFIRMED_STATUS, FILENAME_LOG, PENDING_STATUS, EMAIL_CLAIM_TTL, MAX_RETRIES_SEND_EMAIL, RETRY_SEND_EMAIL, USER_ROLE, EmailType, is_email_test_mode, log
+from globals import REMINDER_QUEUE, DEBUG, CANCELLED_STATUS, CONFIRMED_STATUS, FILENAME_LOG, PENDING_STATUS, EMAIL_CLAIM_TTL, MAX_RETRIES_SEND_EMAIL, RETRY_SEND_EMAIL, USER_ROLE, EmailType, PURGE_ENABLED, is_email_test_mode, log
 from models.local import LocalModel
 from models.session_token import SessionTokenModel
 from helpers.BookingController import calculateExpireBookingToken, cancelBooking
@@ -232,6 +232,18 @@ def reminder_sweep():
     uuid = generateUUID()
     stats = sweep(lambda reminder_id: send_reminder_task.apply_async(args=[reminder_id], queue=REMINDER_QUEUE), _uuid=uuid)
     return stats.summary()
+
+@shared_task(queue='default')
+def purge_expired():
+    """Purga diaria de datos caducados (#215, docs/purge.md). Apagada hasta `PURGE_ENABLED=1`; idempotente y por lotes."""
+    uuid = generateUUID()
+    if not PURGE_ENABLED:
+        log('Purge is disabled (PURGE_ENABLED is off).', uuid=uuid, event='purge.disabled')
+        return False
+    from helpers.Purge import run_purge
+    run_purge(dry_run=False, uuid=uuid)
+    return True
+
 
 #execue at especific time
 @shared_task(queue='default')

@@ -17,7 +17,7 @@ from default_config import DefaultConfig
 from helpers.RequestLogging import register_request_logging
 from globals import log_exception
 from werkzeug.middleware.proxy_fix import ProxyFix
-from globals import LOG_DIR, TRUSTED_PROXIES, API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
+from globals import LOG_DIR, PURGE_HOUR, PURGE_MINUTE, TRUSTED_PROXIES, API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
 from helpers.ReportController import ensureReportsFolder
 from models.session_token import SessionTokenModel
 
@@ -157,6 +157,12 @@ def create_app(config: Config = DefaultConfig()):
                     'task': 'celery_app.tasks.daily_worker',
                     'schedule': crontab(hour=DAILY_HOUR, minute=DAILY_MINUTE),
                     "options": {"queue": "priority"}
+                },
+                # Purga de datos caducados (#215): una vez al día, fuera del horario de reservas. No hace nada hasta PURGE_ENABLED=1.
+                'purge-expired-data': {
+                    'task': 'celery_app.tasks.purge_expired',
+                    'schedule': crontab(hour=PURGE_HOUR, minute=PURGE_MINUTE),
+                    "options": {"queue": "default"}
                 },
                 # El barrido de recordatorios NO va aquí: lo programa su propio beat (make_celery_reminders.py), para que un segundo
                 # beat no duplique las tareas de este (p. ej. el backup diario) y los recordatorios estén aislados.

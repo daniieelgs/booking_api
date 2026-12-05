@@ -364,6 +364,19 @@ LOG_QUEUE_SIZE = int(os.getenv('LOG_QUEUE_SIZE', DEFAULT_LOG_QUEUE_SIZE))
 LOG_RETENTION_DAYS = int(os.getenv('LOG_RETENTION_DAYS', DEFAULT_LOG_RETENTION_DAYS))
 LOG_STDOUT = os.getenv('LOG_STDOUT', '1') != '0'
 
+# Purga de datos caducados (#215, docs/purge.md). Apagada por defecto: se activa tras ensayarla con --dry-run en el secundario.
+PURGE_ENABLED = os.getenv('PURGE_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
+PURGE_HOUR = int(os.getenv('PURGE_HOUR', 4))  # hora local de la tarea diaria (fuera del horario de reservas)
+PURGE_MINUTE = int(os.getenv('PURGE_MINUTE', 30))
+PURGE_LOG_DAYS = int(os.getenv('PURGE_LOG_DAYS', LOG_RETENTION_DAYS))  # ficheros de log y de informes de error
+PURGE_REPORT_DAYS = int(os.getenv('PURGE_REPORT_DAYS', DEFAULT_LOG_RETENTION_DAYS))  # informes del frontend ya rotados
+PURGE_REMINDER_DAYS = int(os.getenv('PURGE_REMINDER_DAYS', 90))  # recordatorios terminales, contados desde la hora de la cita
+PURGE_TOKEN_GRACE_DAYS = int(os.getenv('PURGE_TOKEN_GRACE_DAYS', 7))  # margen tras la caducidad del token antes de borrar su fila
+PURGE_LEGACY_TOKEN_DAYS = int(os.getenv('PURGE_LEGACY_TOKEN_DAYS', 90))  # tokens de local/worker sin caducidad guardada (anteriores a #215): edad mínima
+PURGE_BATCH = int(os.getenv('PURGE_BATCH', 500))  # filas por DELETE (un commit por lote)
+PURGE_PAUSE_MS = int(os.getenv('PURGE_PAUSE_MS', 200))  # pausa entre lotes para no estorbar a las reservas
+PURGE_MAX_SECONDS = int(os.getenv('PURGE_MAX_SECONDS', 600))  # tope por ejecución; lo que falte se purga en la siguiente
+
 # Proxies inversos de confianza delante de la app (0 = ninguno: la IP es la de la conexión). Ver docs/logging.md
 TRUSTED_PROXIES = int(os.getenv('TRUSTED_PROXIES', '0'))
 

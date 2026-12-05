@@ -114,6 +114,10 @@ Nombre `dominio.accion[.resultado]`. Un evento nuevo se añade a `helpers/LogEve
 | `task.failed` | Una tarea falla (con traceback completo). |
 | `task.retry` | Una tarea se reintentará. |
 | `backup.logs` | Se sube a la API de backup el fichero de log de ayer (data: file). |
+| `purge.step` | Un paso de la purga terminó (data: step, dry_run, found, deleted, seconds, note). |
+| `purge.run` | Resumen de una ejecución de la purga (data: steps, dry_run, found, deleted, seconds). |
+| `purge.failed` | Un paso de la purga falló, con traceback; los demás pasos siguen (data: step). |
+| `purge.disabled` | La tarea diaria de purga se omitió porque PURGE_ENABLED está apagado. |
 | `log.dropped` | La cola de logs se llenó y se descartaron líneas (data: dropped). |
 | `app.exception` | Excepción capturada y tratada en el código, con su traceback (error.stack). |
 | `app.message` | Mensaje sin evento propio (por defecto). |
