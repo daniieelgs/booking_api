@@ -118,11 +118,9 @@ def _rotateIfNeeded(reports_file):
 
 
 def buildRequestMeta(request):
-    forwarded_for = request.headers.get('X-Forwarded-For')
-    ip = forwarded_for.split(',')[0].strip() if forwarded_for else request.remote_addr
-
+    # X-Forwarded-For lo puede falsear el cliente: la IP real la resuelve ProxyFix según TRUSTED_PROXIES (ver app.py)
     return {
-        'ip': ip,
+        'ip': request.remote_addr,
         'headers': {
             'user_agent': request.headers.get('User-Agent'),
             'origin': request.headers.get('Origin'),
