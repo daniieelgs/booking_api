@@ -24,6 +24,7 @@ Backend de reservas multi-tenant ("locals" = negocios). Hoy hay un único client
 | Estructura de tests, comandos, CI, entorno Python | `docs/testing.md` |
 | Backups de la base de datos y restauración | `docs/db-backups.md` |
 | Purga de datos caducados: qué se borra, plazos, activar y vigilar | `docs/purge.md` |
+| Plazos de conservación de todos los datos (fuente única) | `docs/retention.md` |
 | Incidentes pasados | `docs/lessons-learned.md` |
 | Qué se registra en los logs y qué nunca (credenciales, datos personales) | `docs/logging.md` |
 
