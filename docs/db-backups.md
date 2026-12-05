@@ -10,7 +10,7 @@ y se prueba con `tests/backup/` (unitarios) y `tests/backup/e2e/run_e2e.sh` (int
 |---|---|---|---|---|
 | **Binlog** de MariaDB | Registro continuo de cada transacción (`log_bin`, 7 días) | Primario (volumen `db-data`) | Volver a *cualquier segundo* de los últimos 7 días tras un `DELETE`/`UPDATE` accidental | ~0 (segundos) |
 | **Dump diario** 04:00 | Volcado completo y consistente (`mysqldump --single-transaction`), comprimido | Primario (`backup-data`, últimos 2) | Base para reconstruir el pasado + los binlogs | — |
-| **Copia en el secundario** | Dump cifrado (`age`) + binlogs cerrados, enviados por rsync/SSH | Secundario (`/home/dbbackup/incoming`, últimos 3 dumps) | Fallo grave del primario (disco, servidor) | Lo posterior al último binlog enviado (≤ 6 h) |
+| **Copia en el secundario** | Dump cifrado (`age`) + binlogs cerrados, enviados por rsync/SSH | Secundario (`/home/dbbackup/incoming`, últimos 35 dumps = 35 días) | Fallo grave del primario (disco, servidor) | Lo posterior al último binlog enviado (≤ 6 h) |
 
 * Si el primario se pierde por completo: se levanta una BD en el secundario con el último dump + binlogs (`promote-secondary.sh`).
   Se pierde, como máximo, lo ocurrido desde el último binlog archivado (≤ `BACKUP_BINLOG_SHIP_HOURS`, 6 h por defecto).
@@ -29,7 +29,7 @@ PRIMARIO                                                SECUNDARIO
     │                                                      ▲
  backup (contenedor) ── 04:00 dump ──┐                     │ rsync/SSH, cifrado con age, reintentos cada 15 min
     │  cada 6 h: FLUSH + binlogs     ├─► /backups ─────────┘
-    │  heartbeat ─► Uptime Kuma      │   (volumen backup-data)        cron del secundario: prune.py (últimos 3 dumps)
+    │  heartbeat ─► Uptime Kuma      │   (volumen backup-data)        cron del secundario: prune.py (últimos 35 dumps)
  restore-db (BD temporal, solo bajo el perfil "restore")
 ```
 
@@ -76,9 +76,9 @@ echo 'restrict,command="/usr/bin/rrsync -wo /home/dbbackup/incoming" <contenido 
   | sudo tee /home/dbbackup/.ssh/authorized_keys
 sudo chown dbbackup:dbbackup /home/dbbackup/.ssh/authorized_keys && sudo chmod 600 /home/dbbackup/.ssh/authorized_keys
 
-# Retención (últimos 3 dumps y los binlogs que necesitan). Copia el fichero; es solo stdlib.
+# Retención (últimos 35 dumps = 35 días, y los binlogs que necesitan). Copia el fichero; es solo stdlib.
 sudo install -o dbbackup -g dbbackup -m 755 dbbackup/prune.py /home/dbbackup/prune.py
-echo '30 5 * * * python3 /home/dbbackup/prune.py --dir /home/dbbackup/incoming --keep-dumps 3' | sudo crontab -u dbbackup -
+echo '30 5 * * * python3 /home/dbbackup/prune.py --dir /home/dbbackup/incoming --keep-dumps 35' | sudo crontab -u dbbackup -
 ```
 
 Comprueba que el usuario es realmente restringido: `ssh -i backup_ssh_key dbbackup@<secundario> id` **no** debe devolver `uid=`.
@@ -110,6 +110,26 @@ sudo docker logs --tail 30 docker-backup-1    # el primer ciclo hace un dump y l
 
 El reinicio de `database` activa el binlog (`--log-bin=mysql-bin ...` en `docker-compose.prod.yml`). Hasta entonces no hay
 restauración al instante, solo dumps. `docker-web-1` reconecta solo.
+
+## Retención de las copias y derecho de supresión
+
+Plazo máximo de conservación de las copias: **35 días** (decisión del titular, #214; el resumen de todos los plazos está en `docs/retention.md`).
+Un dato que se borra o se anonimiza en producción (purga, supresión de un cliente) deja de estar en las copias, como mucho, a los 35 días:
+
+| Copia | Cuánto se conserva | Cifrada |
+|---|---|---|
+| Dumps en el secundario | **35** (uno al día; `prune.py --keep-dumps 35`, cron del propio secundario) | Sí (`age`) |
+| Binlogs en el secundario | Los que necesitan esos dumps (≤ 35 días) | Sí (`age`) |
+| Dumps en el primario | 2 (`BACKUP_LOCAL_KEEP_DUMPS`) | No |
+| Binlogs en el primario | 7 días (`--expire-logs-days=7`; `BACKUP_LOCAL_BINLOG_DAYS`) | No |
+
+Los dumps locales y los binlogs del primario son más cortos que el plazo declarado a propósito (menos datos personales en claro). Para cambiar el
+plazo del secundario: `sudo sed -i 's/--keep-dumps [0-9]*/--keep-dumps N/' /etc/cron.d/dbbackup-prune` o volver a ejecutar `scripts/setup-secondary-receiver.sh --keep-dumps N`
+(necesita sudo en el secundario).
+
+**Al restaurar una copia hay que volver a aplicar las supresiones hechas después del dump**, o los datos de un cliente que pidió su supresión
+reaparecerían. Eso vale para `restore.sh --apply` (que solo reinserta filas que faltan: justo las suprimidas) y para `promote-secondary.sh`.
+Cómo se registran las supresiones para poder repetirlas es parte de #224 (propuesta: un registro mínimo y seudonimizado); hasta entonces, avisa al titular antes de restaurar.
 
 ## Operación
 
