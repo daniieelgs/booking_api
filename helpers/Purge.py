@@ -1,0 +1,228 @@
+"""Purga de datos caducados (#215): ficheros de log, informes del frontend, tokens de sesión, recordatorios terminales y claves de Redis.
+
+Pensada para no estorbar a las reservas (la BD es compartida por los dos servidores):
+
+- **Idempotente**: borra por identificador; ejecutarla dos veces, o a la vez desde los dos servidores, no daña nada.
+- **Por lotes**: un `DELETE ... WHERE id IN (...)` de `PURGE_BATCH` filas, un commit por lote y una pausa entre lotes. Sin `LIMIT` en el
+  `DELETE` porque SQLite (tests) no lo admite.
+- **Con tope de tiempo** (`PURGE_MAX_SECONDS`): si no acaba, lo que falte se purga en la siguiente ejecución.
+- **`dry_run=True` solo cuenta**: no borra ni escribe nada.
+- Un paso que falla no impide los demás; se registra `purge.failed` y el resultado lleva la nota del error.
+- Los logs de cada paso llevan solo recuentos y duraciones, nunca datos personales ni nombres de clave de Redis con valores.
+
+Qué se purga y desde cuándo está en docs/purge.md. Las filas de `session_token` anteriores a la columna `datetime_expires` tienen caducidad
+desconocida y **no se tocan** (se cuentan en la nota). Las claves de Redis solo se **vigilan**: con `noeviction` y Celery usando claves sin TTL
+(colas, `unacked`), borrar a ciegas dejaría sin tareas o sin emails.
+"""
+import datetime
+import os
+import re
+import time
+from dataclasses import dataclass
+from typing import Callable, Dict, Iterable, List, Optional
+
+import globals as g
+from db import commit, rollback
+from models.reminder import ReminderModel
+from models.reminder_catalog import REMINDER_SENT, REMINDER_TERMINAL_SKIPPED
+from models.session_token import SessionTokenModel
+from models.user_session import UserSessionModel
+
+LOG_FILE_RE = re.compile(r'^(app|celery|reminders|error)-(\d{4}-\d{2}-\d{2})\.jsonl$')
+REPORT_ROTATED_RE = re.compile(r'\.(\d{8}_\d{6})(\.[A-Za-z0-9]+)?$')
+# Claves de Redis sin TTL que son normales: broker de Celery (colas, kombu) y sus resultados
+REDIS_EXPECTED_NO_TTL = ('celery', 'priority', 'default', 'reminders', '_kombu.', 'unacked', 'celery-task-meta-', 'celery-taskset-meta-')
+STEPS = ('logs', 'reports', 'tokens', 'reminders', 'redis')
+
+
+@dataclass
+class StepResult:
+    name: str
+    found: int = 0       # cuántos hay caducados (en dry-run, lo que se borraría)
+    deleted: int = 0
+    seconds: float = 0.0
+    note: str = ''
+
+
+class _Budget:
+    """Tiempo que queda a la ejecución entera."""
+
+    def __init__(self, seconds, clock=time.monotonic):
+        self.clock, self.deadline = clock, clock() + seconds
+
+    @property
+    def expired(self):
+        return self.clock() >= self.deadline
+
+
+def _utcnow():
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
+def _log_dir():
+    return os.getenv('LOG_DIR', g.LOG_DIR)
+
+
+def _delete_files(candidates: Iterable[str], dry_run) -> tuple:
+    found = deleted = 0
+    for path in candidates:
+        found += 1
+        if dry_run:
+            continue
+        try:
+            os.remove(path)
+            deleted += 1
+        except FileNotFoundError:
+            pass  # otro proceso (el otro servidor, un reintento) ya lo borró
+    return found, deleted
+
+
+def purge_logs(now, dry_run, budget=None) -> StepResult:
+    """Ficheros diarios `<servicio>-AAAA-MM-DD.jsonl` más viejos que `PURGE_LOG_DAYS` (por la fecha del nombre, en UTC). Nunca el de hoy."""
+    result = StepResult('logs')
+    directory = _log_dir()
+    if not os.path.isdir(directory):
+        result.note = 'sin carpeta de logs'
+        return result
+    limit = now.date() - datetime.timedelta(days=g.PURGE_LOG_DAYS)
+    old = []
+    for name in os.listdir(directory):
+        m = LOG_FILE_RE.match(name)
+        if m and datetime.date.fromisoformat(m.group(2)) < limit:
+            old.append(os.path.join(directory, name))
+    result.found, result.deleted = _delete_files(old, dry_run)
+    return result
+
+
+def purge_reports(now, dry_run, budget=None) -> StepResult:
+    """Informes del frontend ya rotados (`reports.AAAAMMDD_HHMMSS.json`) más viejos que `PURGE_REPORT_DAYS`, y temporales `.tmp` de más de un día."""
+    from helpers.ReportController import getReportsFile
+    result = StepResult('reports')
+    reports_file = getReportsFile()
+    directory = os.path.dirname(reports_file) or '.'
+    if not os.path.isdir(directory):
+        result.note = 'sin carpeta de informes'
+        return result
+    base = os.path.splitext(os.path.basename(reports_file))[0]
+    limit = now - datetime.timedelta(days=g.PURGE_REPORT_DAYS)
+    stale_tmp = now - datetime.timedelta(days=1)
+    old = []
+    for name in os.listdir(directory):
+        path = os.path.join(directory, name)
+        if not name.startswith(base + '.'):
+            continue
+        if name.endswith('.tmp'):
+            if datetime.datetime.utcfromtimestamp(os.path.getmtime(path)) < stale_tmp:
+                old.append(path)
+            continue
+        m = REPORT_ROTATED_RE.search(name)
+        if m and datetime.datetime.strptime(m.group(1), '%Y%m%d_%H%M%S') < limit:
+            old.append(path)
+    result.found, result.deleted = _delete_files(old, dry_run)
+    return result
+
+
+def _delete_in_batches(name, model, key, condition, dry_run, budget, sleep=time.sleep) -> StepResult:
+    """Borra lo que cumple `condition` en lotes de `PURGE_BATCH`; en dry-run solo cuenta."""
+    result = StepResult(name)
+    if dry_run:
+        result.found = model.query.filter(condition).count()
+        return result
+    while True:
+        if budget is not None and budget.expired:
+            result.note = 'tope de tiempo alcanzado; sigue en la próxima ejecución'
+            break
+        ids = [row[0] for row in model.query.with_entities(key).filter(condition).limit(g.PURGE_BATCH).all()]
+        if not ids:
+            break
+        try:
+            removed = model.query.filter(key.in_(ids)).delete(synchronize_session=False)
+            commit()
+        except Exception:
+            rollback()
+            raise
+        result.found += len(ids)
+        result.deleted += removed
+        if len(ids) < g.PURGE_BATCH:
+            break
+        sleep(g.PURGE_PAUSE_MS / 1000)
+    return result
+
+
+def purge_tokens(now, dry_run, budget=None) -> StepResult:
+    """Filas de `session_token` cuyo JWT caducó hace más de `PURGE_TOKEN_GRACE_DAYS`. Un token revocado ya no tiene fila (se borra al revocarlo)."""
+    cutoff = now - datetime.timedelta(days=g.PURGE_TOKEN_GRACE_DAYS)
+    result = _delete_in_batches('tokens', SessionTokenModel, SessionTokenModel.id, SessionTokenModel.datetime_expires < cutoff, dry_run, budget)
+    # Filas anteriores a #215 (sin caducidad guardada). Solo las de local y worker, cuya vida es conocida (EXPIRE_TOKEN días como mucho): se
+    # borran cuando son bastante más viejas que eso. Las de usuario (caducan al acabar su reserva) y las de admin (días a medida) no se tocan.
+    legacy_age = max(g.PURGE_LEGACY_TOKEN_DAYS, g.EXPIRE_TOKEN + g.PURGE_TOKEN_GRACE_DAYS)
+    legacy_cutoff = now - datetime.timedelta(days=legacy_age)
+    sessions = [row[0] for row in UserSessionModel.query.with_entities(UserSessionModel.id).filter(UserSessionModel.user.in_((g.LOCAL_ROLE, g.WORKER_ROLE))).all()]
+    legacy = SessionTokenModel.datetime_expires.is_(None) & SessionTokenModel.name.is_(None) & SessionTokenModel.user_session_id.in_(sessions) & (SessionTokenModel.datetime_created < legacy_cutoff)
+    old = _delete_in_batches('tokens', SessionTokenModel, SessionTokenModel.id, legacy, dry_run, budget)
+    result.found += old.found
+    result.deleted += old.deleted
+    result.note = '; '.join(n for n in (result.note, old.note) if n)
+    unknown = SessionTokenModel.query.filter(SessionTokenModel.datetime_expires.is_(None)).count()
+    if unknown:
+        result.note = (result.note + '; ' if result.note else '') + f'{unknown} sin caducidad conocida que se conservan'
+    return result
+
+
+def purge_reminders(now, dry_run, budget=None) -> StepResult:
+    """Recordatorios terminales (enviados o descartados) cuya cita fue hace más de `PURGE_REMINDER_DAYS`. Los vivos (`pending`, `sending`) nunca."""
+    cutoff = now - datetime.timedelta(days=g.PURGE_REMINDER_DAYS)
+    terminal = (REMINDER_SENT,) + tuple(REMINDER_TERMINAL_SKIPPED)
+    condition = (ReminderModel.status.in_(terminal)) & (ReminderModel.appointment_start < cutoff)
+    return _delete_in_batches('reminders', ReminderModel, ReminderModel.id, condition, dry_run, budget)
+
+
+def purge_redis(now, dry_run, budget=None, redis_connection=None) -> StepResult:
+    """Solo vigila: cuenta las claves sin TTL que no son del broker de Celery. No borra nada (ni en modo real)."""
+    result = StepResult('redis')
+    if redis_connection is None:
+        from helpers.Database import create_redis_connection
+        redis_connection = create_redis_connection()
+    if redis_connection is None:
+        result.note = 'Redis no disponible (modo de prueba)'
+        return result
+    prefixes = {}
+    for key in redis_connection.scan_iter(count=500):
+        name = key.decode() if isinstance(key, bytes) else str(key)
+        if name.startswith(REDIS_EXPECTED_NO_TTL) or redis_connection.ttl(key) != -1:
+            continue
+        prefix = re.split(r'[:_.-]', name, maxsplit=1)[0][:20]
+        prefixes[prefix] = prefixes.get(prefix, 0) + 1
+    result.found = sum(prefixes.values())
+    if result.found:
+        result.note = 'claves sin TTL inesperadas (solo aviso, no se borran): ' + ', '.join(f'{p}*={n}' for p, n in sorted(prefixes.items())[:10])
+    return result
+
+
+_STEP_FUNCTIONS: Dict[str, Callable] = {'logs': purge_logs, 'reports': purge_reports, 'tokens': purge_tokens, 'reminders': purge_reminders, 'redis': purge_redis}
+
+
+def run_purge(dry_run=True, steps: Optional[Iterable[str]] = None, now=None, uuid=None) -> List[StepResult]:
+    """Ejecuta los pasos pedidos (todos por defecto), registra cada uno y un resumen, y devuelve los resultados."""
+    chosen = list(steps) if steps else list(STEPS)
+    unknown = [s for s in chosen if s not in _STEP_FUNCTIONS]
+    if unknown:
+        raise ValueError(f'paso de purga desconocido: {", ".join(unknown)}')
+    now = now or _utcnow()
+    budget = _Budget(g.PURGE_MAX_SECONDS)
+    started = time.monotonic()
+    results = []
+    for name in chosen:
+        step_started = time.monotonic()
+        try:
+            result = _STEP_FUNCTIONS[name](now, dry_run, budget)
+        except Exception as e:
+            result = StepResult(name, note=f'error: {type(e).__name__}')
+            g.log('Purge step failed.', level='ERROR', uuid=uuid, error=e, event='purge.failed', step=name, dry_run=dry_run)
+        result.seconds = round(time.monotonic() - step_started, 3)
+        results.append(result)
+        g.log(f'Purge step {name} finished.', uuid=uuid, event='purge.step', step=name, dry_run=dry_run, found=result.found,
+              deleted=result.deleted, seconds=result.seconds, note=result.note or None)
+    g.log('Purge finished.', uuid=uuid, event='purge.run', dry_run=dry_run, steps=chosen, found=sum(r.found for r in results),
+          deleted=sum(r.deleted for r in results), seconds=round(time.monotonic() - started, 3))
+    return results
