@@ -10,6 +10,7 @@ from helpers.BookingEmailController import send_cancelled_mail_async, send_confi
 from helpers.DataController import getDataRequest, getMonthDataRequest, getWeekDataRequest
 from helpers.DatetimeHelper import now
 from helpers.EmailController import send_confirm_booking_mail
+from helpers import StructuredLog
 from helpers.LoggingMiddleware import log_route
 from helpers.TimetableController import getTimetable
 from helpers.error.BookingError.AlredyBookingException import AlredyBookingExceptionException
@@ -34,8 +35,8 @@ from db import addAndFlush, addAndCommit, commit, deleteAndCommit, deleteAndFlus
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy.exc import SQLAlchemyError, OperationalError
 import jwt
-import traceback
 
+from globals import log_exception
 from globals import ADMIN_IDENTITY, ADMIN_ROLE, CANCELLED_STATUS, DEBUG, CONFIRMED_STATUS, DONE_STATUS, PENDING_STATUS, SERVER_NAME, SESSION_GET, STATUS_LIST_GET, USER_ROLE, WEEK_DAYS, WORK_GROUP_ID_GET, WORKER_ID_GET, WORKER_ROLE, log
 from models.local import LocalModel
 from models.service import ServiceModel
@@ -64,7 +65,7 @@ def getBookingBySession(token):
     except BookingNotFoundException as e:
         abort(404, message=str(e))
     except Exception as e:
-        traceback.print_exc()
+        log_exception()
         abort(500, message=str(e) if DEBUG else 'Could not get the booking.')
 
 def patchBooking(booking, booking_data, admin = False):
@@ -161,7 +162,6 @@ class SeePublicBooking(MethodView):
             timetable_end = getTimetable(local_id, week_day.id, datetime_end)
             init = timetable_init[0].opening_time if timetable_init else None
             end = timetable_end[-1].closing_time if timetable_end else None
-            print("Timetables: ", init, end)
             
                 
         return {"bookings": bookings, "total": len(bookings)}
@@ -414,8 +414,7 @@ class Booking(MethodView):
         
         reminder_opt_in = new_booking.pop('reminder_opt_in', None)
         
-        log(f"Creating a new booking for local '{local.name}'.", uuid=_uuid)
-        log(f"<| Last UUID Log: [NULL] |>")
+        log(f"Creating a new booking for local '{local.name}'.", uuid=_uuid, local_id=local.id)
         
         session = None
         
@@ -444,7 +443,12 @@ class Booking(MethodView):
             
             log("Unregistering from cache.", uuid=_uuid)
             unregisterFromCache()
-            
+
+            # Desde aquí todas las líneas del flujo (el email, la línea http.request) llevan el id de la reserva
+            StructuredLog.bind(booking_id=booking.id, local_id=local.id)
+            log("Booking created.", uuid=_uuid, event='booking.created', booking_id=booking.id, local_id=local.id, source='public',
+                worker_assigned=booking.worker_id is not None, services=len(booking.services))
+
             register_booking_reminder_data(booking, local.id, reminder_opt_in, _uuid=_uuid)
                         
             log(f"Sending confirmation email for booking '{booking.id}'.", uuid=_uuid)
@@ -496,7 +500,7 @@ class Booking(MethodView):
             abort(409, message = str(e))
         except Exception as e:
             log(f"FATAL ERROR. Error creating booking for local '{local.name}'.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             rollback(session)
             if session is not None: session.close()
             abort(500, message = str(e) if DEBUG else 'Could not create the booking.')   
@@ -602,7 +606,7 @@ class BookingAdmin(MethodView):
             abort(409, message = str(e))
         except Exception as e:
             log(f"FATAL ERROR. Error updating booking '{booking_id}'.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             rollback(session)
             if session is not None: session.close()
             abort(500, message = str(e) if DEBUG else 'Could not create the booking.')
@@ -678,7 +682,7 @@ class BookingAdmin(MethodView):
             abort(409, message = str(e))
         except Exception as e:
             log(f"FATAL ERROR. Error updating booking '{booking_id}'.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             rollback(session)
             if session is not None: session.close()
             abort(500, message = str(e) if DEBUG else 'Could not create the booking.')  
@@ -717,7 +721,7 @@ class BookingAdmin(MethodView):
             return {}
         except Exception as e:
             log(f"FATAL ERROR. Error deleting booking '{booking_id}'.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not delete the booking.')
            
@@ -747,7 +751,7 @@ class BookingSession(MethodView):
                 deleteAndCommit(token)
             except SQLAlchemyError as e:
                 log(f"Error deleting session token '{token.id}'.", uuid=_uuid, level='ERROR', error=e)
-                traceback.print_exc()
+                log_exception()
                 rollback()
             abort(409, message = f"The booking is '{booking.status.name}'.")       
             
@@ -805,7 +809,7 @@ class BookingSession(MethodView):
             abort(409, message = str(e))
         except Exception as e:
             log(f"FATAL ERROR. Error updating booking '{booking.id}' by session.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             rollback(session)
             if session is not None: session.close()
             abort(500, message = str(e) if DEBUG else 'Could not create the booking.')   
@@ -862,7 +866,7 @@ class BookingSession(MethodView):
             abort(409, message = str(e))
         except Exception as e:
             log(f"FATAL ERROR. Error updating booking '{booking.id}' by session.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             rollback(session)
             if session is not None: session.close()
             abort(500, message = str(e) if DEBUG else 'Could not create the booking.')   
@@ -905,7 +909,7 @@ class BookingSession(MethodView):
             return {}
         except SQLAlchemyError as e:
             log(f"Error cancelling booking '{booking.id}' by session.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             abort(500, message = str(e) if DEBUG else 'Could not delete the booking.')
                 
     @log_route
@@ -959,7 +963,11 @@ class BookingSession(MethodView):
             
             log("Unregistering from cache.", uuid=_uuid)
             unregisterFromCache()
-            
+
+            StructuredLog.bind(booking_id=booking.id, local_id=local_id)
+            log("Booking created.", uuid=_uuid, event='booking.created', booking_id=booking.id, local_id=local_id, source='backoffice',
+                worker_assigned=booking.worker_id is not None, services=len(booking.services))
+
             sync_booking_client(booking, local_id, _uuid=_uuid)
             
             if notify:
@@ -985,7 +993,7 @@ class BookingSession(MethodView):
             abort(409, message = str(e))
         except Exception as e:
             log(f"FATAL ERROR. Error creating booking by local. Local: '{local_id}'.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             rollback(session)
             if session is not None: session.close()
             abort(500, message = str(e) if DEBUG else 'Could not create the booking.')
@@ -1022,7 +1030,7 @@ class BookingConfirm(MethodView):
             booking = confirmBooking(booking)
         except (SQLAlchemyError, StatusNotFoundException) as e:
             log(f"Error confirming booking '{booking.id}' by session.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not confirm the booking.')
             
@@ -1076,7 +1084,7 @@ class BookingConfirmId(MethodView):
             booking = confirmBooking(booking)
         except SQLAlchemyError as e:
             log(f"Error confirming booking '{booking.id}'.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not confirm the booking.')
             
@@ -1142,7 +1150,7 @@ class BookingCancelId(MethodView):
             return {}
         except SQLAlchemyError as e:
             log(f"Error cancelling booking '{booking.id}'.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             abort(500, message = str(e) if DEBUG else 'Could not delete the booking.')
     
 @blp.route('status')
@@ -1227,7 +1235,7 @@ class BookingAdmin(MethodView):
             }
         except SQLAlchemyError as e:
             log(f"Error creating booking by admin.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not create the booking.')
         

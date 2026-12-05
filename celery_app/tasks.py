@@ -10,6 +10,7 @@ from helpers.Backup import backup_all
 from helpers.EmailController import send_cancelled_booking_mail, send_confirmed_booking_mail, send_updated_booking_mail
 from helpers.error.BookingError.BookingNotFoundException import BookingNotFoundException
 from helpers.error.LocalError.LocalNotFoundException import LocalNotFoundException
+from helpers import StructuredLog
 from helpers.security import generateTokens, generateUUID
 from models.booking import BookingModel
 from globals import REMINDER_QUEUE, DEBUG, CANCELLED_STATUS, CONFIRMED_STATUS, FILENAME_LOG, PENDING_STATUS, EMAIL_CLAIM_TTL, MAX_RETRIES_SEND_EMAIL, RETRY_SEND_EMAIL, USER_ROLE, EmailType, is_email_test_mode, log
@@ -23,7 +24,7 @@ from helpers.Database import delete_key_value_cache, get_key_value_cache, regist
 @shared_task(queue='default')   
 def check_booking_status(booking_id):
     
-    print(f'Checking booking status for booking_id: {booking_id}')
+    log('Checking booking status.', level='DEBUG', booking_id=booking_id)
     
     try:
         booking = BookingModel.query.get(booking_id)
@@ -31,13 +32,13 @@ def check_booking_status(booking_id):
         if DEBUG: #Only for testing
             if os.getenv('EMAIL_TEST_MODE', 'False') == 'True':
                 short_msg_error = str(e).split('\n')[0]
-                print(f'TEST MODE OperationalError: {short_msg_error}')
+                log(f'TEST MODE OperationalError: {short_msg_error}', level='WARNING', booking_id=booking_id)
                 return
                         
         raise e
     
     if not booking: 
-        print(f'Booking {booking_id} not found!')
+        log('Booking not found when checking its status.', level='WARNING', booking_id=booking_id)
         return
 
     if booking.status.status == PENDING_STATUS:
@@ -130,15 +131,15 @@ def send_mail_task(self, local_id, booking_id, email_type: int, _uuid = None):
     log(f"Sending email task. Email Type: {email_type}", uuid=_uuid)
     
     if email_already_sent(self.request.id):
-        log(f"Email already sent by task {self.request.id}. Skipping the duplicate.", uuid=_uuid, level="WARNING")
+        log(f"Email already sent by task {self.request.id}. Skipping the duplicate.", uuid=_uuid, level="WARNING", event='email.skipped', booking_id=booking_id, local_id=local_id, reason='already_sent')
         return
     
     if attempt_already_done(self.request.id, self.request.retries):
-        log(f"Attempt {self.request.retries} of task {self.request.id} was already done by another copy. Skipping.", uuid=_uuid, level="WARNING")
+        log(f"Attempt {self.request.retries} of task {self.request.id} was already done by another copy. Skipping.", uuid=_uuid, level="WARNING", event='email.skipped', booking_id=booking_id, local_id=local_id, reason='attempt_done')
         return
     
     if not claim_email(self.request.id):
-        log(f"Another copy of task {self.request.id} is sending the email. Skipping.", uuid=_uuid, level="WARNING")
+        log(f"Another copy of task {self.request.id} is sending the email. Skipping.", uuid=_uuid, level="WARNING", event='email.skipped', booking_id=booking_id, local_id=local_id, reason='claimed_by_other')
         return
     
     try:
@@ -167,6 +168,8 @@ def send_mail_task_body(self, local_id, booking_id, email_type: int, _uuid = Non
     
     # if not local_settings.booking_timeout or local_settings.booking_timeout == -1: return
     
+    StructuredLog.bind(booking_id=booking_id, local_id=local_id)  # todas las líneas de esta tarea (también las de EmailController) los llevan
+
     booking = BookingModel.query.get(booking_id)
     
     if not booking:
@@ -189,7 +192,7 @@ def send_mail_task_body(self, local_id, booking_id, email_type: int, _uuid = Non
     
     try:
         success = send_mail(local, booking, token, _uuid = _uuid)
-        log(f"Email sent: {success}", uuid=_uuid)
+        log(f"Email sent: {success}", uuid=_uuid, level='DEBUG')
         if not success:
             
             set_email_sent(booking, email_type, False)
@@ -209,7 +212,11 @@ def send_mail_task_body(self, local_id, booking_id, email_type: int, _uuid = Non
         
     except Exception as exc:
         #self.default_retry_delay
-        log(f"Error sending email. Retrying in {self.default_retry_delay} seconds.", uuid=_uuid, error=exc, level="ERROR", save_cache=True)
+        exhausted = self.request.retries >= self.max_retries
+        if exhausted:
+            log("The email could not be sent and the retries are exhausted.", uuid=_uuid, error=exc, level="ERROR", event='email.failed', retries=self.request.retries, type={int(EmailType.CONFIRMED_EMAIL): 'confirmed', int(EmailType.CANCELLED_EMAIL): 'cancelled', int(EmailType.UPDATED_EMAIL): 'updated'}.get(int(email_type), str(email_type)))
+        else:
+            log(f"Error sending email. Retrying in {self.default_retry_delay} seconds.", uuid=_uuid, error=exc, level="WARNING", event='email.retry', retries=self.request.retries, retry_in_s=self.default_retry_delay)
         self.retry(exc=exc)
         
 # Recordatorio de reserva (#133). Cola propia, sin reintentos de Celery: si falla, el barrido vuelve a encontrar la fila.

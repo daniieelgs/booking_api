@@ -1,5 +1,4 @@
 
-import traceback
 from flask import request
 
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
@@ -21,6 +20,7 @@ from passlib.hash import pbkdf2_sha256
 
 from db import addAndFlush, commit, deleteAndCommit, addAndCommit, deleteAndFlush, rollback
 
+from globals import log_exception
 from globals import ADMIN_IDENTITY, ADMIN_ROLE, DEBUG, LOCAL_ROLE, MIN_TIMEOUT_CONFIRM_BOOKING, TIMEOUT_CONFIRM_BOOKING, WORKER_ROLE, log
 from models.local_settings import LocalSettingsModel
 from models.session_token import SessionTokenModel
@@ -167,7 +167,7 @@ def set_local_settings(settings_data, local: LocalModel, local_settings: LocalSe
                     addAndFlush(smtp_model)
                     smtp_settings_models.append(smtp_model)
                 except IntegrityError as e:
-                    traceback.print_exc()
+                    log_exception()
                     rollback()
                     raise e
                 
@@ -229,12 +229,12 @@ def update_local(local_data, local_id, patch = False, _uuid = None):
         log('Local updated', uuid=_uuid)
         
     except IntegrityError as e:
-        traceback.print_exc()
+        log_exception()
         rollback()
         log('Integrity error', uuid=_uuid, error=e, level='WARNING')
         abort(409, message = 'The email is already in use.')
     except SQLAlchemyError as e:
-        traceback.print_exc()
+        log_exception()
         rollback()
         log('SQLAlchemy error', uuid=_uuid, error=e, level='ERROR')
         abort(500, message = str(e) if DEBUG else 'Could not update the local.')
@@ -286,7 +286,7 @@ class Local(MethodView):
             p = removePath(local_id)
             log(f"'{p}' removed.", uuid=_uuid)
         except Exception as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             log('Error removing local.', uuid=_uuid, error=e, level='ERROR')
             abort(500, message = str(e) if DEBUG else 'Could not delete the local.')
@@ -343,7 +343,7 @@ class Local(MethodView):
         try:
             now(local_data['location'])
         except UnknownTimeZoneError as e:
-            traceback.print_exc()
+            log_exception()
             abort(400, message = 'The timezone is not valid.')
 
         try:
@@ -366,12 +366,12 @@ class Local(MethodView):
             createPathFromLocal(local.id, _uuid)
             access_token, refresh_token = generateTokens(local.id, local.id, access_token=True, refresh_token=True)
         except IntegrityError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             log('Integrity error', uuid=_uuid, error=e, level='WARNING')
             abort(409, message = 'The email is already in use.')
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             log('SQLAlchemy error', uuid=_uuid, error=e, level='ERROR')
             abort(500, message = str(e) if DEBUG else 'Could not create the local.')
@@ -427,17 +427,19 @@ class AccessLocal(MethodView):
             worker = WorkerModel.query.filter_by(email=login_data['email']).first()
             
             if not worker or not pbkdf2_sha256.verify(login_data['password'], worker.password):
+                log('Login failed: invalid credentials.', uuid=_uuid, level='WARNING', event='auth.login_failed', reason='credentials')
                 abort(401, message = 'Invalid credentials.')
                 
             workerId = worker.id
             work_group = worker.work_groups.first()
             
             if not work_group:
+                log('Login failed: the worker has no work group.', uuid=_uuid, level='WARNING', event='auth.login_failed', reason='no_work_group')
                 abort(401, message = 'Invalid credentials.')
             
             local = work_group.local
         
-        log(f'Logging in local "{local.id}". Worker id: {workerId}', uuid=_uuid)
+        log(f'Logging in local "{local.id}". Worker id: {workerId}', uuid=_uuid, event='auth.login', local_id=local.id, worker_id=workerId)
             
         access_token, refresh_token = generateTokens(local.id, local.id, access_token=True, refresh_token=True, user_role = WORKER_ROLE if workerId else LOCAL_ROLE, user_id = workerId)
             
@@ -472,7 +474,7 @@ class LocalLogoutAll(MethodView):
         try:
             logOutAll(get_jwt_identity())
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not log-out all tokens.')
         
@@ -502,7 +504,7 @@ class LocalRefresh(MethodView):
         try:
             deleteAndCommit(token) # the old refresh token stops being valid (it backs the JWT blocklist)
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not expire the refresh token.')
         
