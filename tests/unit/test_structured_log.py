@@ -11,6 +11,7 @@ import tempfile
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from flask import Flask, abort, g
 
@@ -495,3 +496,47 @@ class TestCeleryLogging(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestFileOwner(unittest.TestCase):
+
+    def handler(self, **kwargs):
+        import tempfile
+        directory = tempfile.mkdtemp(prefix='booking-owner-')
+        self.addCleanup(lambda: __import__('shutil').rmtree(directory, ignore_errors=True))
+        return StructuredLog.DailyFileHandler(directory, 'app', **kwargs)
+
+    def test_new_files_get_the_configured_owner_and_group(self):
+        h = self.handler(uid=1000, gid=100)
+        with mock.patch('os.fchown', create=True) as fchown:
+            h._open_for_today()
+        h.close()
+        self.assertEqual(fchown.call_args.args[1:], (1000, 100))
+
+    def test_only_the_group_can_be_set(self):
+        h = self.handler(gid=100)
+        with mock.patch('os.fchown', create=True) as fchown:
+            h._open_for_today()
+        h.close()
+        self.assertEqual(fchown.call_args.args[1:], (-1, 100))
+
+    def test_nothing_is_changed_by_default(self):
+        h = self.handler()
+        with mock.patch('os.fchown', create=True) as fchown:
+            h._open_for_today()
+        h.close()
+        fchown.assert_not_called()
+
+    def test_a_refused_change_never_stops_the_logs(self):
+        h = self.handler(uid=0, gid=0)
+        with mock.patch('os.fchown', create=True, side_effect=PermissionError):
+            h.emit(logging.LogRecord('x', logging.INFO, __file__, 1, 'hola', (), None))
+        h.close()
+        self.assertTrue(os.path.getsize(h.path_for(h._day)) > 0)
+
+    def test_configure_passes_the_owner_to_both_files(self):
+        real = StructuredLog.DailyFileHandler
+        with capture_logs(), mock.patch.object(StructuredLog, 'DailyFileHandler', side_effect=real) as ctor:
+            StructuredLog.configure(service='api', log_dir=tempfile.mkdtemp(), to_stdout=False, file_uid=5, file_gid=6)
+        self.assertEqual(len(ctor.call_args_list), 2)
+        self.assertTrue(all(c.kwargs['uid'] == 5 and c.kwargs['gid'] == 6 for c in ctor.call_args_list))

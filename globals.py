@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.4.1'
+VERSION = '1.4.2'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -363,6 +363,9 @@ LOG_FORMAT = os.getenv('LOG_FORMAT', DEFAULT_LOG_FORMAT).lower()
 LOG_QUEUE_SIZE = int(os.getenv('LOG_QUEUE_SIZE', DEFAULT_LOG_QUEUE_SIZE))
 LOG_RETENTION_DAYS = int(os.getenv('LOG_RETENTION_DAYS', DEFAULT_LOG_RETENTION_DAYS))
 LOG_STDOUT = os.getenv('LOG_STDOUT', '1') != '0'
+# Propietario y grupo (numéricos) de los ficheros de log, para que personas concretas los lean desde el host (vacío = los del proceso)
+LOG_FILE_UID = int(os.getenv('LOG_FILE_UID')) if os.getenv('LOG_FILE_UID', '').strip() else None
+LOG_FILE_GID = int(os.getenv('LOG_FILE_GID')) if os.getenv('LOG_FILE_GID', '').strip() else None
 
 # Purga de datos caducados (#215, docs/purge.md). Apagada por defecto: se activa tras ensayarla con --dry-run en el secundario.
 PURGE_ENABLED = os.getenv('PURGE_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
@@ -476,6 +479,8 @@ def setLogger():
         fmt=LOG_FORMAT,
         queue_size=LOG_QUEUE_SIZE,
         to_stdout=LOG_STDOUT,
+        file_uid=LOG_FILE_UID,
+        file_gid=LOG_FILE_GID,
     )
     logger = logging.getLogger(StructuredLog.LOGGER_NAME)
 

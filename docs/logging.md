@@ -44,7 +44,8 @@ No hay `TRACE` ni `VERBOSE`. Se configura por entorno (`globals.py`); cambiar un
 | `LOG_DIR` | carpeta de `FILENAME_LOG` (`private/logs`) | Dónde se escriben los ficheros |
 | `LOG_STDOUT` | `1` | `0` desactiva la salida estándar (los tests lo hacen) |
 | `LOG_QUEUE_SIZE` | `10000` | Líneas en cola antes de descartar |
-| `LOG_RETENTION_DAYS` | `90` | Días que se conservan (la purga es #215) |
+| `LOG_RETENTION_DAYS` | `90` | Días que se conservan (los borra la purga, `docs/purge.md`) |
+| `LOG_FILE_UID`, `LOG_FILE_GID` | vacío | Propietario y grupo numéricos de los ficheros. Los contenedores corren como root y el modo es `0640`: sin esto solo root los lee desde el host. Propietario = quien más los usa, grupo = el de la otra persona (`id <usuario>`) |
 | `LOG_SERVICE` | detectado | Fuerza el nombre del servicio; normalmente se deduce de cómo arrancó el proceso |
 
 Obsoletas, ya sin efecto: `BACKUP_COUNT_LOG`, `ROTATING_LOG_WHEN`, `MAX_BYTES_LOG`, `LOGGING_FORMAT`, `LOG_NAME`.

@@ -152,9 +152,10 @@ class DailyFileHandler(logging.Handler):
     procesos, aunque sean tracebacks largos (con `FileHandler` y su búfer se podrían partir e intercalar).
     """
 
-    def __init__(self, directory: str, name: str, level=logging.NOTSET):
+    def __init__(self, directory: str, name: str, level=logging.NOTSET, uid=None, gid=None):
         super().__init__(level)
         self.directory, self.name = directory, name
+        self.uid, self.gid = uid, gid  # propietario y grupo de los ficheros (None = los del proceso); ver LOG_FILE_UID/LOG_FILE_GID
         self._fd = None
         self._day = None
 
@@ -168,7 +169,18 @@ class DailyFileHandler(logging.Handler):
             os.makedirs(self.directory, exist_ok=True)
             self._fd = os.open(self.path_for(day), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o640)
             self._day = day
+            self._apply_owner(self._fd)
         return self._fd
+
+    def _apply_owner(self, fd: int) -> None:
+        """Los contenedores corren como root y el modo es 0640: sin esto solo root lee los logs desde el host. Si no hay permiso para el
+        cambio (proceso sin privilegios, Windows) se ignora: los logs siguen escribiéndose."""
+        if self.uid is None and self.gid is None:
+            return
+        try:
+            os.fchown(fd, -1 if self.uid is None else self.uid, -1 if self.gid is None else self.gid)
+        except (OSError, AttributeError):
+            pass
 
     def _close(self) -> None:
         if self._fd is not None:
@@ -314,19 +326,19 @@ def current_config():
 
 
 def configure(*, service=None, server_name='', level=logging.INFO, log_dir='private/logs', fmt='json', queue_size=10000,
-              to_stdout=True, to_files=True) -> None:
+              to_stdout=True, to_files=True, file_uid=None, file_gid=None) -> None:
     """(Re)construye el sistema de logs del proceso. Idempotente: llamarlo otra vez sustituye al anterior."""
     service = service or detect_service()
     config = dict(service=service, server_name=server_name, level=level, log_dir=log_dir, fmt=fmt, queue_size=queue_size,
-                  to_stdout=to_stdout, to_files=to_files)
+                  to_stdout=to_stdout, to_files=to_files, file_uid=file_uid, file_gid=file_gid)
     with _lock:
         _stop_listener()
         formatter_cls = TextFormatter if fmt == 'text' else JsonFormatter
         handlers = []
         if to_files:
-            main = DailyFileHandler(log_dir, SERVICE_FILES.get(service, 'app'))
+            main = DailyFileHandler(log_dir, SERVICE_FILES.get(service, 'app'), uid=file_uid, gid=file_gid)
             main.setFormatter(JsonFormatter(service, server_name))
-            errors = DailyFileHandler(log_dir, 'error', level=logging.WARNING)
+            errors = DailyFileHandler(log_dir, 'error', level=logging.WARNING, uid=file_uid, gid=file_gid)
             errors.setFormatter(JsonFormatter(service, server_name))
             handlers += [main, errors]
         if to_stdout:
