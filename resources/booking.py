@@ -269,7 +269,7 @@ class SeeBookingWeek(MethodView):
                 'tlf': request.args.get('tlf', None)
             }
             
-            log(f"Searching bookings for local '{get_jwt_identity()}' in date '{datetime_init}' to '{datetime_end}'. [worker_id: {worker_id}, work_group_id: {work_group_id}, status: {status}, client_filter: {json.dumps(client_filter)}]", uuid=_uuid)
+            log(f"Searching bookings for local '{get_jwt_identity()}' in date '{datetime_init}' to '{datetime_end}'. [worker_id: {worker_id}, work_group_id: {work_group_id}, status: {status}, client_filter: {sorted(k for k, v in client_filter.items() if v)}]", uuid=_uuid)
             
             bookings = getBookings(get_jwt_identity(), datetime_init, datetime_end, status=status, worker_id=worker_id, work_group_id=work_group_id, lock=False, client_filter=client_filter)
             
@@ -322,7 +322,7 @@ class SeeBookingWeek(MethodView):
                 'tlf': request.args.get('tlf', None)
             }
                 
-            log(f"Searching bookings for local '{get_jwt_identity()}' in date '{datetime_init}' to '{datetime_end}'. [worker_id: {worker_id}, work_group_id: {work_group_id}, status: {status}, client_filter: {json.dumps(client_filter)}]", uuid=_uuid)
+            log(f"Searching bookings for local '{get_jwt_identity()}' in date '{datetime_init}' to '{datetime_end}'. [worker_id: {worker_id}, work_group_id: {work_group_id}, status: {status}, client_filter: {sorted(k for k, v in client_filter.items() if v)}]", uuid=_uuid)
                 
             bookings = getBookings(get_jwt_identity(), datetime_init, datetime_end, status=status, worker_id=worker_id, work_group_id=work_group_id, lock=False, client_filter=client_filter)
             
@@ -375,7 +375,7 @@ class SeeBookingMonth(MethodView):
                 'tlf': request.args.get('tlf', None)
             }
                 
-            log(f"Searching bookings for local '{get_jwt_identity()}' in date '{datetime_init}' to '{datetime_end}'. [worker_id: {worker_id}, work_group_id: {work_group_id}, status: {status}, client_filter: {json.dumps(client_filter)}]", uuid=_uuid)
+            log(f"Searching bookings for local '{get_jwt_identity()}' in date '{datetime_init}' to '{datetime_end}'. [worker_id: {worker_id}, work_group_id: {work_group_id}, status: {status}, client_filter: {sorted(k for k, v in client_filter.items() if v)}]", uuid=_uuid)
                 
             bookings = getBookings(get_jwt_identity(), datetime_init, datetime_end, status=status, worker_id=worker_id, work_group_id=work_group_id, lock=False, client_filter=client_filter)
             

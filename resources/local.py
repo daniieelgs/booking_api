@@ -437,7 +437,7 @@ class AccessLocal(MethodView):
             
             local = work_group.local
         
-        log(f'Logging in local "{local.id}". [{login_data["email"]}:{login_data["email"]}]. Worker id: {workerId}', uuid=_uuid)
+        log(f'Logging in local "{local.id}". Worker id: {workerId}', uuid=_uuid)
             
         access_token, refresh_token = generateTokens(local.id, local.id, access_token=True, refresh_token=True, user_role = WORKER_ROLE if workerId else LOCAL_ROLE, user_id = workerId)
             
