@@ -364,6 +364,9 @@ LOG_QUEUE_SIZE = int(os.getenv('LOG_QUEUE_SIZE', DEFAULT_LOG_QUEUE_SIZE))
 LOG_RETENTION_DAYS = int(os.getenv('LOG_RETENTION_DAYS', DEFAULT_LOG_RETENTION_DAYS))
 LOG_STDOUT = os.getenv('LOG_STDOUT', '1') != '0'
 
+# Proxies inversos de confianza delante de la app (0 = ninguno: la IP es la de la conexión). Ver docs/logging.md
+TRUSTED_PROXIES = int(os.getenv('TRUSTED_PROXIES', '0'))
+
 LOG_NAME = os.getenv('LOG_NAME', DEFAULT_LOG_NAME)
 
 DB_BACKUP_FOLDER = os.getenv('DB_BACKUP_FOLDER', DEFAULT_DB_BACKUP_FOLDER)
