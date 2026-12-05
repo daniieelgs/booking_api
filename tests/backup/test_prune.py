@@ -107,6 +107,14 @@ class TestPruneRemoteDir(unittest.TestCase):
     def test_empty_directory(self):
         self.assertEqual(prune.prune_remote_dir(self.d, keep_dumps=3), [])
 
+    def test_the_default_keeps_35_days_of_dumps(self):
+        # Plazo máximo de conservación de las copias (docs/retention.md): un dump al día, 35 dumps
+        self.assertEqual(prune.DEFAULT_KEEP_DUMPS, 35)
+        for i in range(1, 11):
+            self._dump(f'202611{i:02d}T040000', binlog_seq=i)
+        self.assertEqual(prune.main(['--dir', str(self.d)]), 0)
+        self.assertEqual(sum(1 for n in self.names() if n.endswith('.sql.gz.age')), 10)
+
     def test_cli_rejects_bad_arguments(self):
         self.assertEqual(prune.main(['--dir', str(self.d / 'missing'), '--keep-dumps', '3']), 2)
         self.assertEqual(prune.main(['--dir', str(self.d), '--keep-dumps', '0']), 2)
