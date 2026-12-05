@@ -454,6 +454,12 @@ def getLogger():
 
 cache_log = {}
 
+def _format_traceback(error):
+    """Traceback completo (con la cadena `__cause__`/`__context__`) de una excepción, redactado; None si `error` no es una excepción."""
+    if not isinstance(error, BaseException):
+        return None
+    return redact_text(''.join(traceback.format_exception(type(error), error, error.__traceback__)))
+
 def log_parallel(logs:dict):
     logger = getLogger()
     
@@ -463,6 +469,8 @@ def log_parallel(logs:dict):
         message = log.get('message', '')
         
         error = log.get('error', None)
+        # Traceback completo capturado en `log()` (en este hilo ya no hay excepción activa: `exc_info=True` daría `NoneType: None`)
+        tb = log.get('traceback', None)
         
         level = level.upper()
         
@@ -473,15 +481,13 @@ def log_parallel(logs:dict):
                 logger.info(message)
             elif level == 'WARNING':
                 logger.warning(message)
-                if error: logger.warning(str(error))
+                if tb: logger.warning(tb)
+                elif error: logger.warning(str(error))
             elif level == 'ERROR':
                 logger.error(message)
-                if error:
-                    try:
-                        logger.error(error, exc_info=True, stack_info=True)
-                    except Exception as e:
-                        logger.error(str(error))
-            
+                if tb: logger.error(tb)
+                elif error: logger.error(str(error))
+
         # time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         
 
@@ -515,7 +521,7 @@ def log(message, level='INFO', uuid=uuid.uuid4().hex, request:Request = None, re
             
             print(f"[{time}] [{level}] - {message}")
             
-            log_uuid = {"level": level, "message": message, "error": redact_text(str(error)) if error else None, "time": datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+            log_uuid = {"level": level, "message": message, "error": redact_text(str(error)) if error else None, "traceback": _format_traceback(error), "time": datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
             
             if uuid not in cache_log:
                 cache_log[uuid] = [log_uuid]
