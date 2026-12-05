@@ -23,6 +23,7 @@ El secundario es un servidor personal del dueño con servicios confidenciales aj
 - Docker allí es el paquete snap (el socket `/var/run/docker.sock` es `root:docker`; el snap asigna ese grupo cada vez que arranca `dockerd`, así que no debería hacer falta ningún `chgrp` manual; si alguna vez aparece `root root`, ejecuta `sudo snap disable docker && sudo snap enable docker`, que reinicia todos los contenedores de ese host).
 - Arranca el stack con el fichero de entorno propio del secundario, **no** con `docker/.env` (ese es la config de prod: Apache/SSL, puerto 442, y deja el contenedor web en bucle de caídas): `docker compose --env-file ./docker/.env2 -f ./docker/docker-compose.yml up -d` (`PORT=5001`, `FLASK_ENV=development`, `REDIS_PORT=6378`, más `REDIS_PASSWORD`, que también debe estar en `.env` y dentro de `CELERY_BROKER_URL`/`CELERY_RESULT_BACKEND`).
 - El tráfico público llega por el 443 (un proxy frontal); el puerto 5001 no es accesible desde fuera.
+- El Apache del sistema hace de proxy inverso y añade `X-Forwarded-For`: pon `TRUSTED_PROXIES=1` en `docker/.env2` para que los logs registren la IP real del cliente (el primario lleva `0`: su Apache va dentro del contenedor y no hay proxy delante). Ver `docs/logging.md`.
 - Otros proyectos ajenos comparten ese daemon de Docker: toca solo contenedores llamados `docker-*`; nunca reinicies el snap ni otros proyectos compose.
 - Tiene su **propio** Redis, así que el lock de reservas no abarca ambos servidores; solo lo hace la comprobación de solapes en BD (registrado en el backlog).
 

@@ -1,0 +1,58 @@
+"""Catálogo de eventos de log (#216). Nombre `dominio.accion[.resultado]` -> qué significa y qué campos lleva.
+
+`tests/unit/test_log_events.py` falla si el código emite un `event='...'` que no está aquí, o si aquí queda un evento que ya no existe.
+Un evento nuevo se añade aquí y en `docs/logging.md` a la vez. Los campos de primer nivel (`booking_id`, `local_id`, `client_id`,
+`task_id`, `retries`, `duration_ms`, `status`...) están descritos en `helpers/StructuredLog.py`; el resto va en `data`.
+Los eventos sin nombre propio salen como `app.message`, y los de librerías (Flask, Celery...) como `lib.<logger>`.
+"""
+
+EVENTS = {
+    # HTTP
+    'http.request': 'Una petición terminada: method, route (plantilla), status, duration_ms, ip, local_id. Una por petición.',
+    'http.error': 'Excepción no controlada en un handler (500), con el traceback completo en error.stack.',
+
+    # Reservas
+    'booking.created': 'Reserva creada (data: source=public|backoffice, worker_assigned, services).',
+    'booking.confirmed': 'La reserva pasa a confirmada.',
+    'booking.cancelled': 'La reserva pasa a cancelada.',
+    'booking.pending': 'La reserva pasa a pendiente.',
+    'booking.status_changed': 'La reserva cambia a un estado sin evento propio.',
+    'booking.done': 'La reserva se marca como hecha porque su hora de fin ya pasó.',
+    'booking.slot_conflict': 'No se pudo reservar el hueco (data: layer=redis_lock|database).',
+    'booking.lock_wait': 'El local está ocupado y se reintenta el candado de reservas (solo DEBUG).',
+    'booking.lock_timeout': 'El local siguió ocupado hasta agotar el tiempo de espera del candado.',
+
+    # Email
+    'email.enqueued': 'Email de reserva encolado en Celery (data: type=confirmed|cancelled|updated).',
+    'email.sent': 'El servidor SMTP aceptó el email (data: smtp_host).',
+    'email.smtp_failed': 'El envío SMTP falló en este intento (con traceback).',
+    'email.retry': 'El envío falló y se reintentará (retries, retry_in_s).',
+    'email.failed': 'El email no pudo enviarse y se agotaron los reintentos.',
+    'email.skipped': 'Una copia de la tarea no envía (data: reason=already_sent|attempt_done|claimed_by_other).',
+
+    # Recordatorios (origin_uuid = uuid de la reserva que los originó)
+    'reminder.sent': 'Recordatorio enviado (data: reminder_id, attempt).',
+    'reminder.skipped': 'Recordatorio descartado en la revalidación (data: reason).',
+    'reminder.failed': 'Intento de recordatorio fallido (data: outcome=failed|abandoned).',
+    'reminder.claim_expired': 'Se envió pero el claim había caducado y la fila no se cerró.',
+    'reminder.sweep': 'Resumen de una pasada del barrido de recordatorios.',
+
+    # Autenticación y salud
+    'auth.login': 'Inicio de sesión correcto de un local o worker (local_id, data: worker_id).',
+    'auth.login_failed': 'Inicio de sesión rechazado (data: reason).',
+    'health.degraded': 'GET /health no devolvió ok (data: health, database, redis, worker).',
+
+    # Celery (celery_app/celery_logging.py)
+    'task.started': 'Una tarea empieza (solo DEBUG). Lleva el uuid de la petición que la encoló.',
+    'task.finished': 'Una tarea termina (duration_ms, data: task, state).',
+    'task.failed': 'Una tarea falla (con traceback completo).',
+    'task.retry': 'Una tarea se reintentará.',
+
+    # Backup
+    'backup.logs': 'Se sube a la API de backup el fichero de log de ayer (data: file).',
+
+    # El propio sistema de logs
+    'log.dropped': 'La cola de logs se llenó y se descartaron líneas (data: dropped).',
+    'app.exception': 'Excepción capturada y tratada en el código, con su traceback (error.stack).',
+    'app.message': 'Mensaje sin evento propio (por defecto).',
+}

@@ -90,5 +90,5 @@ def get_health_status() -> str:
     worker = check_worker() if redis else False
     status = compute_status(database, redis, worker)
     if status != STATUS_OK:
-        log(f'Health check: {status} (database={database}, redis={redis}, worker={worker})', level='WARNING')
+        log(f'Health check: {status} (database={database}, redis={redis}, worker={worker})', level='WARNING', event='health.degraded', health=status, database=database, redis=redis, worker=worker)
     return status

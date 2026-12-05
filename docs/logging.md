@@ -1,23 +1,154 @@
-# Logs: qué se registra y qué nunca
+# Logs: formato, niveles, flujo y reglas
 
-Código: `globals.py` (`log()`), `helpers/LogSanitizer.py` y `helpers/LoggingMiddleware.py` (`@log_route`). Tests: `tests/unit/test_log_sanitizer.py`. Origen: #213, dentro del programa de datos (#212); el rediseño completo (JSON, ficheros por tipo, `uuid` de extremo a extremo, retención de 90 días) es #216.
+Código: `helpers/StructuredLog.py` (núcleo), `helpers/RequestLogging.py` (una línea por petición y `X-Request-ID`), `celery_app/celery_logging.py` (señales de Celery), `helpers/LogSanitizer.py` (enmascarado), `helpers/LogEvents.py` (catálogo) y `globals.log()` (la función que se llama). Herramienta: `scripts/trace.py`. Tests: `tests/unit/test_structured_log.py`, `test_log_sanitizer.py`, `test_log_traceback.py`, `test_log_events.py`, `test_trace_script.py`, `test_celery_uuid_propagation.py`. Origen: #213, #227 y #216, dentro del programa de datos (#212).
 
-## Reglas (obligatorias para cualquier `log(...)` nuevo)
+## Formato: JSON Lines
 
-- **Nunca** credenciales: ni `Authorization`, ni cookies, ni JWT, ni contraseñas, ni el usuario SMTP. Solo se anota si la petición trae credencial (`"auth": "present"|"none"`).
-- **Nunca** datos personales en claro (nombre, email, teléfono, comentario). Para identificar una reserva o un cliente usa `booking_id`, `client_id` o `local_id`. Si hay que mostrar un email, `helpers.LogSanitizer.mask_email(x)` (`j***@example.com`); un teléfono, `mask_phone(x)` (`+** *** ** ** 03`).
-- El cuerpo de una petición no se vuelca: se registran los **nombres** de los campos (`json_fields`, `form_fields`, `files`) y el tamaño. Los parámetros de la URL (`args`) se registran saneados.
-- El cuerpo de una respuesta solo se registra si es un error (>= 400), saneado. Las respuestas correctas solo dejan tipo y tamaño.
-- Solo se registran las cabeceras de una lista blanca (`SAFE_HEADERS`: `Content-Type`, `Content-Length`, `Host`, `Origin`, `User-Agent`, `Accept`).
+Un objeto JSON por línea, UTF-8, hora en **UTC**. Se lee con `jq`, con `scripts/trace.py` o con cualquier script.
 
-## Red de seguridad
+```json
+{"ts":"2026-12-04T10:31:07.412Z","level":"INFO","event":"booking.created","msg":"Booking created.","uuid":"9f3c...","service":"api","server_name":"primary","local_id":3,"booking_id":8123,"data":{"source":"public","worker_assigned":true,"services":2}}
+{"ts":"2026-12-04T10:31:09.003Z","level":"WARNING","event":"email.retry","msg":"Error sending email. Retrying in 60 seconds.","uuid":"9f3c...","service":"worker","server_name":"primary","local_id":3,"booking_id":8123,"task_id":"a1b2...","retries":1,"data":{"retry_in_s":60},"error":{"type":"SMTPServerDisconnected","message":"Connection unexpectedly closed","stack":"Traceback (most recent call last): ..."}}
+```
 
-`log()` pasa **todo** mensaje y todo error por `redact_text()`, aunque el código llamante se haya olvidado: enmascara emails, teléfonos, JWT, `Bearer ...` y valores de `password=`, `token=`, `secret=`, `api_key=`. Esto cubre también los mensajes de excepción (los de SQLAlchemy incluyen los parámetros de la sentencia, con emails y teléfonos). `@log_route` redacta además la traza que imprime por `stderr` ante un error 500. No sustituye a evitar el dato en origen: un nombre propio en texto libre no se puede detectar.
+| Campo | Significado |
+|---|---|
+| `ts`, `level`, `event`, `msg` | Cuándo, gravedad, nombre del evento (catálogo abajo) y frase corta legible |
+| `uuid` | Identificador del **flujo** (ver "Seguir un flujo") |
+| `origin_uuid` | En tareas posteriores (recordatorios), el `uuid` de la reserva que las originó |
+| `service`, `server_name` | `api`, `worker`, `beat`, `reminder-worker` o `reminder-beat`, y el servidor (`SERVER_NAME`) |
+| `local_id`, `booking_id`, `client_id`, `task_id`, `retries` | Identificadores de negocio y de la tarea. Nunca teléfono ni email |
+| `method`, `route`, `status`, `duration_ms`, `ip` | Solo en `http.request`. `route` es la **plantilla** (`/api/v1/booking/<int:booking_id>`), nunca la URL real |
+| `data` | Extras propios del evento, saneados |
+| `error` | `{type, message, stack}`: `stack` es el **traceback completo**, con la cadena de causas, sin truncar y redactado |
 
-## Cómo investigar sin datos personales
+Los campos vacíos no se escriben. Para leer un traceback con saltos de línea: `jq -r 'select(.error) | .error.stack' error-2026-12-04.jsonl`.
 
-Busca por `uuid_log` de la reserva, por `booking_id` o por la hora, no por email ni teléfono. Para saber qué reserva es de un cliente, consulta la BD.
+## Niveles y configuración
 
-## Los logs anteriores a #213
+| Nivel | Para qué |
+|---|---|
+| `DEBUG` | Detalle interno para depurar. Apagado en producción |
+| `INFO` | Eventos de negocio y una línea por petición |
+| `WARNING` | Algo anómalo pero recuperado (reintento, hueco ocupado, 401/403) |
+| `ERROR` | Una operación falló (500, email agotado, tarea fallida), con traceback |
+| `CRITICAL` | El servicio no puede funcionar |
 
-Los ficheros ya escritos pueden contener tokens y datos de clientes en claro: se tratan fuera del repo (issue #119, la hace el dueño en los servidores) y caducan con la purga (#215).
+No hay `TRACE` ni `VERBOSE`. Se configura por entorno (`globals.py`); cambiar un nivel exige reiniciar el contenedor:
+
+| Variable | Por defecto | Qué hace |
+|---|---|---|
+| `LOG_LEVEL` | `INFO` (o `LOGGING_LEVEL`) | Nivel global |
+| `LOG_LEVEL_API`, `LOG_LEVEL_CELERY`, `LOG_LEVEL_REMINDERS` | las del global | Nivel por componente: la API, el worker y el beat de siempre, y los dos de recordatorios. Permite `DEBUG` solo donde hace falta |
+| `LOG_FORMAT` | `json` | `json` (servidores) o `text` (desarrollo, legible) para la salida estándar. Los ficheros son siempre JSON |
+| `LOG_DIR` | carpeta de `FILENAME_LOG` (`private/logs`) | Dónde se escriben los ficheros |
+| `LOG_STDOUT` | `1` | `0` desactiva la salida estándar (los tests lo hacen) |
+| `LOG_QUEUE_SIZE` | `10000` | Líneas en cola antes de descartar |
+| `LOG_RETENTION_DAYS` | `90` | Días que se conservan (la purga es #215) |
+| `LOG_SERVICE` | detectado | Fuerza el nombre del servicio; normalmente se deduce de cómo arrancó el proceso |
+
+Obsoletas, ya sin efecto: `BACKUP_COUNT_LOG`, `ROTATING_LOG_WHEN`, `MAX_BYTES_LOG`, `LOGGING_FORMAT`, `LOG_NAME`.
+
+## Ficheros
+
+Un fichero **por día y servicio**, en `LOG_DIR`, abierto en modo *append* y **sin renombrar nunca** (varios procesos pueden escribir el mismo fichero sin carreras de rotación; una línea = un `os.write`):
+
+| Fichero | Contenido |
+|---|---|
+| `app-AAAA-MM-DD.jsonl` | La API |
+| `celery-AAAA-MM-DD.jsonl` | El worker y el beat de siempre |
+| `reminders-AAAA-MM-DD.jsonl` | El worker y el beat de recordatorios |
+| `error-AAAA-MM-DD.jsonl` | `WARNING` o superior de **todos** los servicios, con el traceback. Lo primero que se mira |
+
+Lo que escriben las librerías (Flask, Celery, SQLAlchemy...) pasa por el mismo canal, con el mismo enmascarado, como `lib.<logger>`. Werkzeug y SQLAlchemy solo dejan avisos; los mensajes de "tarea recibida/terminada" de Celery se descartan porque ya salen como `task.*` con más campos. El backup diario (`helpers/Backup.py`) sube los ficheros de ayer (UTC) de los cuatro tipos.
+
+## Seguir un flujo
+
+- **Un `uuid` por flujo**, generado en el servidor al entrar la petición (nunca se acepta uno del cliente). Se devuelve en la cabecera **`X-Request-ID`** de toda respuesta, también de los errores, para que el frontend o el salón puedan citarlo. Se guarda en `booking.uuid_log`.
+- **Viaja a Celery solo**: al encolar una tarea se copia a la cabecera del mensaje y la tarea lo recupera (si no viene, como en las del beat, genera uno). La petición, el email y sus reintentos comparten el mismo `uuid`, sin tocar ninguna llamada a `.delay(...)`.
+- Las tareas posteriores (recordatorios) tienen su propio `uuid` y llevan `origin_uuid` con el de la reserva.
+- Al crearse una reserva, y en la tarea de email, se fijan `booking_id` y `local_id` en el contexto: todas las líneas siguientes del flujo los llevan.
+
+```bash
+python scripts/trace.py 9f3c0a...                 # todo lo de un flujo: petición, email, reintentos, errores
+python scripts/trace.py 8123                      # toda la vida de la reserva 8123 (también sus recordatorios)
+python scripts/trace.py 8123 --errors-only --days 30
+python scripts/trace.py 8123 --json | jq .        # las líneas originales
+```
+
+`trace.py` solo usa la librería estándar (se puede ejecutar en el servidor), ignora `error-*` para no duplicar y muestra al final un resumen (líneas, flujos, duración, avisos y errores, último evento). Código de salida 1 si no encuentra nada.
+
+## Eventos
+
+Nombre `dominio.accion[.resultado]`. Un evento nuevo se añade a `helpers/LogEvents.py` **y** a esta tabla; un test falla si el código emite uno no catalogado, si queda uno sin usar o si falta aquí. Sin evento propio, la línea sale como `app.message`.
+
+| Evento | Significado y campos |
+|---|---|
+| `http.request` | Una petición terminada: method, route (plantilla), status, duration_ms, ip, local_id. Una por petición. |
+| `http.error` | Excepción no controlada en un handler (500), con el traceback completo en error.stack. |
+| `booking.created` | Reserva creada (data: source=public|backoffice, worker_assigned, services). |
+| `booking.confirmed` | La reserva pasa a confirmada. |
+| `booking.cancelled` | La reserva pasa a cancelada. |
+| `booking.pending` | La reserva pasa a pendiente. |
+| `booking.status_changed` | La reserva cambia a un estado sin evento propio. |
+| `booking.done` | La reserva se marca como hecha porque su hora de fin ya pasó. |
+| `booking.slot_conflict` | No se pudo reservar el hueco (data: layer=redis_lock|database). |
+| `booking.lock_wait` | El local está ocupado y se reintenta el candado de reservas (solo DEBUG). |
+| `booking.lock_timeout` | El local siguió ocupado hasta agotar el tiempo de espera del candado. |
+| `email.enqueued` | Email de reserva encolado en Celery (data: type=confirmed|cancelled|updated). |
+| `email.sent` | El servidor SMTP aceptó el email (data: smtp_host). |
+| `email.smtp_failed` | El envío SMTP falló en este intento (con traceback). |
+| `email.retry` | El envío falló y se reintentará (retries, retry_in_s). |
+| `email.failed` | El email no pudo enviarse y se agotaron los reintentos. |
+| `email.skipped` | Una copia de la tarea no envía (data: reason=already_sent|attempt_done|claimed_by_other). |
+| `reminder.sent` | Recordatorio enviado (data: reminder_id, attempt). |
+| `reminder.skipped` | Recordatorio descartado en la revalidación (data: reason). |
+| `reminder.failed` | Intento de recordatorio fallido (data: outcome=failed|abandoned). |
+| `reminder.claim_expired` | Se envió pero el claim había caducado y la fila no se cerró. |
+| `reminder.sweep` | Resumen de una pasada del barrido de recordatorios. |
+| `auth.login` | Inicio de sesión correcto de un local o worker (local_id, data: worker_id). |
+| `auth.login_failed` | Inicio de sesión rechazado (data: reason). |
+| `health.degraded` | GET /health no devolvió ok (data: health, database, redis, worker). |
+| `task.started` | Una tarea empieza (solo DEBUG). Lleva el uuid de la petición que la encoló. |
+| `task.finished` | Una tarea termina (duration_ms, data: task, state). |
+| `task.failed` | Una tarea falla (con traceback completo). |
+| `task.retry` | Una tarea se reintentará. |
+| `backup.logs` | Se sube a la API de backup el fichero de log de ayer (data: file). |
+| `log.dropped` | La cola de logs se llenó y se descartaron líneas (data: dropped). |
+| `app.exception` | Excepción capturada y tratada en el código, con su traceback (error.stack). |
+| `app.message` | Mensaje sin evento propio (por defecto). |
+
+## Reglas para cualquier `log(...)` nuevo
+
+```python
+log('Reserva creada', event='booking.created', booking_id=b.id, local_id=l.id, source='public')
+log('Error enviando', level='ERROR', event='email.failed', error=exc)   # error= la excepción: el traceback sale solo
+```
+
+- Usa `event=` con un nombre del catálogo. Los argumentos con nombre `booking_id`, `local_id`, `client_id`, `task_id`, `retries`, `duration_ms`, `status`, `origin_uuid` son campos de primer nivel; cualquier otro va en `data`.
+- **Nunca** credenciales (`Authorization`, cookies, JWT, contraseñas, usuario SMTP) ni datos personales (nombre, email, teléfono, comentario). Identifica con `booking_id`, `client_id`, `local_id`. Si hay que mostrar un email, `helpers.LogSanitizer.mask_email(x)`; un teléfono, `mask_phone(x)`.
+- No pases `uuid=` si estás dentro de una petición o una tarea: se hereda. Pásalo solo en código que corre fuera de ellas.
+- El nivel es una decisión de quien llama: `WARNING` para lo recuperado, `ERROR` para una operación que falló.
+
+## Red de seguridad y datos personales
+
+El cuerpo de una petición no se vuelca nunca (la línea `http.request` guarda método, ruta-plantilla, estado, duración, `ip`, si traía credencial y el tamaño). Solo se registra el mensaje de las respuestas de error (>= 400), redactado. Todo mensaje, `data` y traceback pasa por `redact_text()` al formatear, aunque lo escriba un `log(...)` mal hecho o una librería: enmascara emails (`j***@example.com`), teléfonos (`+** *** ** ** 03`), JWT, `Bearer ...` y valores de `password=`, `token=`, `secret=`, `api_key=`. Las rutas no reconocidas (404 de bots) se registran como `unmatched`, sin la URL. La dirección IP (`ip`) es un dato personal: consta en la política de privacidad como dato técnico con plazo de 90 días.
+
+## Rendimiento y robustez
+
+- La petición **no escribe en disco ni formatea**: solo encola. Un hilo da formato y escribe.
+- Cola acotada: si se llena (`LOG_QUEUE_SIZE`) se descarta la línea y se anota `log.dropped`; la API nunca se bloquea por el log.
+- Seguro ante `fork` (Apache, Celery prefork): el proceso hijo reconstruye su cola y su hilo.
+- Un fallo del log nunca rompe una reserva: `log()` no lanza.
+- La redacción es lineal en el tamaño del texto (hay un test de regresión: una versión anterior era cuadrática y atascaba el hilo con una cadena larga).
+
+## Investigar sin datos personales
+
+Busca por `uuid` (cabecera `X-Request-ID` o `booking.uuid_log`), por `booking_id` o por la hora, no por email ni teléfono. Para saber qué reserva es de un cliente, consulta la BD. Los logs anteriores a #213 pueden contener datos en claro: se tratan fuera del repo (#119) y caducan con la purga (#215).
+
+## Despliegue y compatibilidad
+
+- Ya no se escribe `private/logs/app.log` en texto plano: cualquier script o comando que lo leyera debe usar los ficheros nuevos o `scripts/trace.py`. La salida de `docker logs` pasa a ser JSON (`LOG_FORMAT=text` para verla legible).
+- El código va montado por bind: tras el `git pull` hay que reiniciar web, worker, beat y los dos contenedores de recordatorios. Desplegar primero en el secundario y comprobar que aparecen `app-*`, `celery-*` y `reminders-*`.
+- Celery deja de reemplazar el logger raíz (`worker_hijack_root_logger=False`) para que todo salga por este canal.
+- Las líneas antiguas `REQUEST |`/`RESPONSE |` desaparecen: la información de cada petición está en `http.request`.

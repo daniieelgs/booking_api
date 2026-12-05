@@ -7,8 +7,8 @@ import re
 import smtplib
 import socket
 import time
-import traceback
 from db import addAndCommit, rollback
+from globals import log_exception
 from globals import DEFAULT_LOCATION_TIME, EMAIL_CANCELLED_PAGE, EMAIL_CONFIRMATION_PAGE, EMAIL_CONFIRMED_PAGE, EMAIL_REMINDER_PAGE, EMAIL_UPDATED_PAGE, KEYWORDS_PAGES, DEBUG, EmailType, get_fqdn_cache, log
 from helpers.DatetimeHelper import longDateEs, naiveToAware, now, relativeDayEs
 from helpers.LogSanitizer import mask_email
@@ -57,10 +57,10 @@ def send_mail(smtp_mail, smtp_user, smtp_passwd, smtp_host, smtp_port, to, subje
         server.login(smtp_user, smtp_passwd)
         server.sendmail(smtp_mail, to, email.as_string())
         server.quit()
-        log(f"Mail sent to {mask_email(to)}.", uuid=_uuid)
+        log(f"Mail sent to {mask_email(to)}.", uuid=_uuid, event='email.sent', smtp_host=smtp_host)
         return True
     except Exception as e:
-        log(f"FATAL ERROR. Mail not sent to {mask_email(to)}.", uuid=_uuid, level="ERROR", error=e)
+        log(f"FATAL ERROR. Mail not sent to {mask_email(to)}.", uuid=_uuid, level="ERROR", event='email.smtp_failed', smtp_host=smtp_host, error=e)
         return False
 
 
@@ -141,7 +141,7 @@ def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, 
             addAndCommit(smtp)
         except Exception as e:
             log(f"FATAL ERROR. SMTP settings not saved. Local: {local_settings.local.name}", uuid=_uuid, level="ERROR", error=e)
-            traceback.print_exc()
+            log_exception()
             rollback()
             return False
         
@@ -158,7 +158,7 @@ def mail_local_sender(local_settings: LocalSettingsModel, to, subject, content, 
                 addAndCommit(smtp)
             except Exception as e:
                 log(f"FATAL ERROR. SMTP settings not saved. Local: {local_settings.local.name}", uuid=_uuid, level="ERROR", error=e)
-                traceback.print_exc()
+                log_exception()
                 rollback()
                             
     return False
@@ -275,7 +275,7 @@ def render_page(local: LocalModel, local_settings: LocalSettingsModel, book:Book
             load_dotenv()
             if os.getenv('EMAIL_TEST_MODE', 'False') == 'True':
                 return ("Body Mail Test Mode", "Subject Test Mode")
-        traceback.print_exc()
+        log_exception()
         return False
 
 def send_mail_booking(local: LocalModel, book:BookingModel, booking_token, page, email_type: EmailType, _uuid = None, unsubscribe_link = '') -> bool:

@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x .venv/bin/python ] || [ \"$(python3 -c 'import sys;print(sys.version_info[:2]==(3,11))' 2>/dev/null)\" = \"True\" ] || (pip install -q uv && uv venv --python 3.11 .venv && uv pip install -q --python .venv/bin/python -r requirements.txt pytest) || true"
+          }
+        ]
+      }
+    ]
+  }
+}

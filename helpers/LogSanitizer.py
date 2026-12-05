@@ -23,7 +23,9 @@ MAX_DEPTH = 6
 # Cabeceras que sí se registran. Lo demás (Authorization, Cookie, X-API-Key...) se descarta: lista blanca, no negra.
 SAFE_HEADERS = ('content-type', 'content-length', 'host', 'origin', 'user-agent', 'accept')
 
-_EMAIL_RE = re.compile(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+')
+# El lookbehind hace que solo se intente casar al principio de cada racha de caracteres válidos: sin él, una cadena larga sin `@`
+# (base64, un mensaje de excepción enorme) se reescanea desde cada posición y el coste es cuadrático.
+_EMAIL_RE = re.compile(r'(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+')
 _JWT_RE = re.compile(r'\beyJ[\w\-]{5,}\.[\w\-]{5,}\.[\w\-]*')
 _BEARER_RE = re.compile(r'(?i)\bBearer\s+[A-Za-z0-9._~+/=\-]+')
 _SECRET_KV_RE = re.compile(

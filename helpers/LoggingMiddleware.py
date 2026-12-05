@@ -1,12 +1,10 @@
 import functools
 import json
-import sys
-import traceback
-from flask import Request, Response, request
+
+from flask import Response, g
 import werkzeug
 
 from globals import log
-from helpers.LogSanitizer import redact_text
 from helpers.security import generateUUID
 from db import db
 
@@ -16,29 +14,26 @@ def default_json_encoder(obj):
     return obj
 
 def log_route(f):
+    """Inyecta `_uuid` (el del flujo de la petición, ver helpers/RequestLogging.py) y convierte las excepciones no controladas en un
+    500 JSON (y las relanza). El registro de la petición (método, ruta, estado, duración) lo escribe `register_request_logging`."""
     @functools.wraps(f)
     def decorated_function(*args, **kwargs):
-        uuid = generateUUID()
-        log("Request received", uuid=uuid, request=request)
-        
+        uuid = g.get('log_uuid') or generateUUID()
+
         try:
             response = f(*args, **kwargs, _uuid=uuid)
-        except werkzeug.exceptions.HTTPException as e:
-            #log response status and message
-            response = Response(response=json.dumps({"message": e.description}), status=e.code, mimetype='application/json')
-            log("Response generated", uuid=uuid, request=request, save_cache=True, response=response)
-            raise e
+        except werkzeug.exceptions.HTTPException:
+            raise  # la respuesta de error (con su estado) queda en la línea http.request
         except Exception as e:
-            print(redact_text(traceback.format_exc()), file=sys.stderr)
-            response = Response(response=json.dumps({"message": "Internal server error"}), status=500, mimetype='application/json')
-            log("FATAL ERROR", uuid=uuid, request=request, error=e, level="ERROR", save_cache=True, response=response)
+            log("Unhandled error in the handler", uuid=uuid, event='http.error', level="ERROR", error=e)
+            try:
+                e._booking_logged = True  # Flask no la repite desde su propio logger (helpers/StructuredLog.py)
+            except Exception:
+                pass
             raise e
 
         if not isinstance(response, Response):
             response = Response(response=json.dumps(response), mimetype='application/json')
-           
-            
-        log("Response generated", uuid=uuid, request=request, response=response, save_cache=True)
 
         return response
 

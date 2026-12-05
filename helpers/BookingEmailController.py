@@ -17,10 +17,10 @@ from models.local import LocalModel
 from models.session_token import SessionTokenModel
 
 def waiter_booking_status(booking_id, timeout):
-    print(f'Checking booking status [{booking_id}]...')
+    log('Checking booking status.', level='DEBUG', booking_id=booking_id)
     time.sleep(timeout)
     check_booking_status(booking_id)
-    print(f'Booking status [{booking_id}] checked!')
+    log('Booking status checked.', level='DEBUG', booking_id=booking_id)
     
 
 def start_waiter_booking_status(booking_id, timeout=None):
@@ -29,9 +29,8 @@ def start_waiter_booking_status(booking_id, timeout=None):
         load_dotenv()
         if os.getenv('EMAIL_TEST_MODE', 'False') == 'True':
             timeout = int(os.getenv('TIMEOUT_CONFIRM_BOOKING', TIMEOUT_CONFIRM_BOOKING))
-            print("timeout:", timeout)
             if timeout is None or timeout <= 0: return None
-            print(f"TEST MODE - Waiting {timeout} seconds for booking status [{booking_id}]...")
+            log(f"TEST MODE - Waiting {timeout} seconds for booking status.", level='DEBUG', booking_id=booking_id)
             thread = threading.Thread(target=waiter_booking_status, args=(booking_id,timeout,))
             thread.start()
             
@@ -48,17 +47,17 @@ def start_waiter_booking_status(booking_id, timeout=None):
     
 def send_confirmed_mail_async(local_id, booking_id, _uuid = None):
     if is_email_test_mode(): return send_mail_task(local_id, booking_id, int(EmailType.CONFIRMED_EMAIL))
-    log("Sending confirmed email async...", uuid=_uuid)
+    log("Sending confirmed email async...", uuid=_uuid, event='email.enqueued', booking_id=booking_id, local_id=local_id, type='confirmed')
     return send_mail_task.delay(local_id, booking_id, int(EmailType.CONFIRMED_EMAIL), _uuid = _uuid)   
     
 def send_cancelled_mail_async(local_id, booking_id, _uuid = None):
     if is_email_test_mode(): return send_mail_task(local_id, booking_id, int(EmailType.CANCELLED_EMAIL))
-    log("Sending cancelled email async...", uuid=_uuid)
+    log("Sending cancelled email async...", uuid=_uuid, event='email.enqueued', booking_id=booking_id, local_id=local_id, type='cancelled')
     return send_mail_task.delay(local_id, booking_id, int(EmailType.CANCELLED_EMAIL), _uuid = _uuid)   
 
 def send_updated_mail_async(local_id, booking_id, _uuid = None):
     if is_email_test_mode(): return send_mail_task(local_id, booking_id, int(EmailType.UPDATED_EMAIL))
-    log("Sending updated email async...", uuid=_uuid)
+    log("Sending updated email async...", uuid=_uuid, event='email.enqueued', booking_id=booking_id, local_id=local_id, type='updated')
     return send_mail_task.delay(local_id, booking_id, int(EmailType.UPDATED_EMAIL), _uuid = _uuid)
 
 
