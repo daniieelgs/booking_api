@@ -42,6 +42,7 @@ from helpers import ReminderController as rc
 from helpers.ReminderSender import utc_to_local_naive
 from helpers.Database import delete_key_value_cache, set_key_if_absent
 from helpers.PhoneHelper import normalize_phone
+from helpers.ClientPreferenceController import reminder_preferences
 from helpers.ReminderConsentController import normalize_email
 from models.blocked_email import BlockedEmailModel
 from helpers.ExcludedPhones import excluded_among
@@ -191,17 +192,8 @@ def _candidates(session, local_id, settings, workers, confirmed_id, now_local, a
 
 
 def _client_preferences(session, client_ids):
-    """`{client_id: (accepted, texto)}`: la decisión más reciente de cada cliente, en una sola consulta."""
-    latest = {}
-    for client_id, accepted, text, created, consent_id in (
-            session.query(BookingModel.client_id, ReminderConsentModel.accepted, ReminderConsentModel.consent_text,
-                          BookingModel.datetime_created, ReminderConsentModel.id)
-            .join(BookingModel, BookingModel.id == ReminderConsentModel.booking_id)
-            .filter(BookingModel.client_id.in_(client_ids))):
-        key = (created or datetime.datetime.min, consent_id)
-        if client_id not in latest or key > latest[client_id][0]:
-            latest[client_id] = (key, (bool(accepted), text))
-    return {client_id: value for client_id, (_key, value) in latest.items()}
+    """`{client_id: (accepted, texto)}`: la decisión vigente de cada cliente, sin una consulta por cliente (#240)."""
+    return reminder_preferences(session, client_ids)
 
 
 def _lookups(session, local_id, settings, rows):

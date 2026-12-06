@@ -3,6 +3,7 @@
 Lo que escribe el `POST` público de la reserva y la baja del email, sobre las tablas de F1.2:
 - `client`: identidad por (local, teléfono normalizado). Se crea al reservar con un teléfono utilizable.
 - `reminder_consent`: la decisión de la casilla de ESA reserva, con una copia del texto vigente. Sin fila = no acepta.
+- `client_preference`: la decisión vigente del cliente (la última gana), con su texto y fecha; sobrevive al borrado de la reserva (#240).
 - `blocked_email`: baja por destino. Gana sobre cualquier casilla posterior y solo la levanta el salón a mano.
 
 El vínculo reserva-cliente se mantiene SIEMPRE, con o sin recordatorios: `client` ya no es solo del sistema de recordatorios,
@@ -18,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from db import addAndCommit, db, rollback
 from globals import log
+from helpers.ClientPreferenceController import set_preference
 from helpers.PhoneHelper import normalize_phone
 from models.blocked_email import BlockedEmailModel
 from models.client import ClientModel
@@ -78,7 +80,23 @@ def record_consent(booking, local_id, accepted: bool) -> ReminderConsentModel:
     consent = ReminderConsentModel(booking_id=booking.id, accepted=bool(accepted),
                                    consent_text=settings.consent_text if settings else DEFAULT_CONSENT_TEXT)
     addAndCommit(consent)
+    save_client_preference(booking, consent)
     return consent
+
+
+def save_client_preference(booking, consent) -> None:
+    """Copia la decisión de la reserva a la preferencia del cliente (#240): la última gana. Nunca lanza.
+
+    Sin cliente (reserva sin teléfono utilizable) no hay a quién atribuirla. Si falla, la casilla de la reserva ya está guardada
+    y la lectura cae a ella hasta que el relleno o la siguiente reserva escriban la preferencia.
+    """
+    if not booking.client_id:
+        return
+    try:
+        set_preference(booking.client_id, consent.accepted, consent.consent_text, consent.datetime_created)
+    except Exception as e:
+        rollback()
+        log(f"Could not save the client preference of booking '{booking.id}'.", level='ERROR', error=e)
 
 
 def sync_booking_client(booking, local_id, _uuid=None) -> None:

@@ -2,6 +2,8 @@
 
 -- Eliminar tablas si existen
 DROP TABLE IF EXISTS reminder;
+DROP TABLE IF EXISTS client_preference;
+DROP TABLE IF EXISTS preference_purpose;
 DROP TABLE IF EXISTS reminder_consent;
 DROP TABLE IF EXISTS reminder_enrollment;
 DROP TABLE IF EXISTS blocked_email;
@@ -367,6 +369,28 @@ CREATE TABLE reminder_consent (
     PRIMARY KEY (id),
     CONSTRAINT uq_reminder_consent_booking UNIQUE (booking_id),
     FOREIGN KEY (booking_id) REFERENCES booking (id) ON DELETE CASCADE
+);
+
+-- Preferencias del cliente (ver docs/migrations/preferences-M1-client-preference.sql)
+CREATE TABLE preference_purpose (
+    code VARCHAR(20) NOT NULL,
+    description VARCHAR(100) NOT NULL,
+    PRIMARY KEY (code)
+);
+INSERT INTO preference_purpose (code, description) VALUES
+    ('reminders', 'Recordatorios de cita');
+
+CREATE TABLE client_preference (
+    id INT NOT NULL AUTO_INCREMENT,
+    client_id INT NOT NULL,
+    purpose VARCHAR(20) NOT NULL,
+    accepted BOOLEAN NOT NULL,
+    consent_text VARCHAR(255) NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_client_preference_client_purpose UNIQUE (client_id, purpose),
+    FOREIGN KEY (client_id) REFERENCES client (id) ON DELETE CASCADE,
+    FOREIGN KEY (purpose) REFERENCES preference_purpose (code)
 );
 
 CREATE TABLE reminder (

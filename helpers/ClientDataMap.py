@@ -105,6 +105,17 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         erase=Rule(Action.DELETE),
         inactivity=Rule(Action.DELETE)),
     ClientDataEntry(
+        table='client_preference',
+        description='Decisión vigente del cliente sobre una finalidad (hoy, los recordatorios), con el texto que vio y el instante. Vive con el cliente, no con la reserva.',
+        locate=Locate('client', ('client_id',)),
+        columns=(),
+        links=('client_id',),
+        export=('purpose', 'accepted', 'consent_text', 'datetime_created'),
+        separation=Rule(Action.KEEP, reason='Cuelga del cliente: es lo que sobrevive al borrado de sus reservas a los 12 meses (#240).'),
+        erase=Rule(Action.DELETE),
+        inactivity=Rule(Action.DELETE),
+        notes='Es la prueba de lo que aceptó el cliente y cuándo; se borra con el cliente (`ON DELETE CASCADE`). Una decisión nueva sustituye a la anterior.'),
+    ClientDataEntry(
         table='reminder_consent',
         description='Decisión sobre los recordatorios de ESA reserva, con la copia del texto que vio el cliente. La preferencia vigente pasa a `client_preference`.',
         locate=Locate('booking', ('booking_id',)),

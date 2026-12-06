@@ -13,6 +13,7 @@ import models.blocked_email  # noqa: F401
 import models.blocked_phone  # noqa: F401
 import models.booking  # noqa: F401
 import models.client  # noqa: F401
+import models.client_preference  # noqa: F401
 import models.closed  # noqa: F401
 import models.excluded_phone  # noqa: F401
 import models.file  # noqa: F401
@@ -37,6 +38,7 @@ import models.worker  # noqa: F401
 from db import db
 from globals import (ADMIN_ROLE, CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, JWT_ALGORITHM, LOCAL_ROLE,
                      PENDING_STATUS, SECRET_JWT, USER_ROLE, WEEK_DAYS)
+from models.client_preference import PREFERENCE_PURPOSES, PreferencePurposeModel
 from models.reminder_catalog import (REMINDER_CHANNELS, REMINDER_STATUS_DESCRIPTIONS, ReminderChannelModel,
                                      ReminderStatusModel)
 from models.status import StatusModel
@@ -74,6 +76,8 @@ class DbTestCase(unittest.TestCase):
             db.session.add(StatusModel(id=i, status=status, name=name))
         for i, short in enumerate(WEEK_DAYS, 1):
             db.session.add(WeekdayModel(id=i, weekday=short, name=short))
+        for code, description in PREFERENCE_PURPOSES.items():
+            db.session.add(PreferencePurposeModel(code=code, description=description))
         for code, description in REMINDER_CHANNELS.items():
             db.session.add(ReminderChannelModel(code=code, description=description))
         for code, description in REMINDER_STATUS_DESCRIPTIONS.items():

@@ -33,6 +33,7 @@ from helpers import ReminderController as rc
 from helpers.BookingController import calculateExpireBookingToken
 from helpers.EmailController import send_reminder_booking_mail
 from helpers.PhoneHelper import normalize_phone
+from helpers.ClientPreferenceController import reminder_preferences
 from helpers.ReminderConsentController import is_email_blocked, normalize_email
 from helpers.security import generateTokens
 from helpers.ExcludedPhones import is_excluded
@@ -66,15 +67,11 @@ def utc_to_local_naive(moment: datetime.datetime, location: str) -> datetime.dat
 def client_preference(client: Optional[ClientModel]):
     """Última decisión de consentimiento del cliente: `(accepted, texto)` o `(None, None)` si nunca decidió.
 
-    Es la decisión de su reserva más reciente (por `datetime_created`); no se guarda aparte.
+    Sale de `client_preference` (#240); mientras no esté rellena, de la decisión de su reserva más reciente.
     """
     if client is None:
         return None, None
-    row = (db.session.query(ReminderConsentModel.accepted, ReminderConsentModel.consent_text)
-           .join(BookingModel, BookingModel.id == ReminderConsentModel.booking_id)
-           .filter(BookingModel.client_id == client.id)
-           .order_by(BookingModel.datetime_created.desc(), ReminderConsentModel.id.desc()).first())
-    return (bool(row[0]), row[1]) if row else (None, None)
+    return reminder_preferences(db.session, [client.id]).get(client.id, (None, None))
 
 
 def build_infos(booking: BookingModel, local_id: str, location: str):
