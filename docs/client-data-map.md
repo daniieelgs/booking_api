@@ -34,6 +34,7 @@ Notas:
 - **Las reservas futuras** de un cliente suprimido se cancelan antes de borrarlas (decisión del titular, #224).
 - **Los clientes antiguos pueden tener `client_id` NULL** en sus reservas: se localizan por teléfono o correo.
 - **La preferencia del cliente vive en `client_preference`** (cliente, finalidad, decisión, texto mostrado y fecha; una fila por cliente y finalidad, con `reminders` hoy y `promotions` si un negocio la quiere). Cuelga de `client`, así que sobrevive al borrado de las reservas y se borra con el cliente. Hasta que esa tabla exista (#240) `reminder_consent` sigue siendo la fuente y **no se puede activar el borrado de reservas**.
+- **`service_booking` se borra por cascada con su reserva.** Hoy es la única hija de `booking` sin `ON DELETE CASCADE`; #220 se la añade (`reminder` y `reminder_consent` ya la tienen).
 - Las inscripciones (`reminder_enrollment`) cuelgan del cliente y viven con él.
 - Pendientes de añadir cuando existan: `client_identity` y `client_key` (#219) y las tablas del almacén de datos (#221).
 
