@@ -214,6 +214,16 @@ entity "client" as client <<recordatorios>> {
     UNIQUE (local_id, phone_norm)
 }
 
+entity "client_key_secret" as client_key_secret <<recordatorios>> {
+    * id : INT <<PK>>
+    --
+    * version : INT <<UNIQUE>>  <color:#777777>// la vigente es la mayor</color>
+    * wrapped_key : VARBINARY(60)  <color:#777777>// AES-256-GCM; la KEK está en el entorno</color>
+    * datetime_created : DATETIME
+    --
+    Clave maestra del client_key (sin datos de clientes)
+}
+
 entity "reminder_consent" as reminder_consent <<recordatorios>> {
     * id : INT <<PK>>
     --
