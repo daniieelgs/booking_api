@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.4.3'
+VERSION = '1.4.2'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -369,11 +369,6 @@ LOG_FILE_GID = int(os.getenv('LOG_FILE_GID')) if os.getenv('LOG_FILE_GID', '').s
 
 # Purga de datos caducados (#215, docs/purge.md). Apagada por defecto: se activa tras ensayarla con --dry-run en el secundario.
 PURGE_ENABLED = os.getenv('PURGE_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
-
-# Clave que abre la clave maestra del `client_key` (#219): 32 bytes en base64 (`python scripts/client_key.py generate-kek`). Es el único
-# secreto de esta función y solo va en el .env raíz del servidor que calcula claves (el primario); nunca en la BD ni en git.
-DEFAULT_CLIENT_KEY_KEK = ''
-CLIENT_KEY_KEK = os.getenv('CLIENT_KEY_KEK', DEFAULT_CLIENT_KEY_KEK).strip()
 PURGE_HOUR = int(os.getenv('PURGE_HOUR', 4))  # hora local de la tarea diaria (fuera del horario de reservas)
 PURGE_MINUTE = int(os.getenv('PURGE_MINUTE', 30))
 PURGE_LOG_DAYS = int(os.getenv('PURGE_LOG_DAYS', LOG_RETENTION_DAYS))  # ficheros de log y de informes de error
