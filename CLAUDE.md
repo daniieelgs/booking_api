@@ -26,6 +26,7 @@ Backend de reservas multi-tenant ("locals" = negocios). Hoy hay un único client
 | Purga de datos caducados: qué se borra, plazos, activar y vigilar | `docs/purge.md` |
 | Plazos de conservación de todos los datos (fuente única) | `docs/retention.md` |
 | Qué tablas guardan datos de un cliente y cómo se borran, exportan o separan | `docs/client-data-map.md` |
+| Clave seudónima del cliente (`client_key`): custodia, rotación, qué hacer si se pierde | `docs/client-key.md` |
 | Incidentes pasados | `docs/lessons-learned.md` |
 | Qué se registra en los logs y qué nunca (credenciales, datos personales) | `docs/logging.md` |
 

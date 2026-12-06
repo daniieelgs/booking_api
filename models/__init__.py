@@ -17,6 +17,7 @@ from models.closed import ClosedModel
 from models.client import ClientModel
 from models.reminder_catalog import ReminderChannelModel, ReminderStatusModel
 from models.reminder_consent import ReminderConsentModel
+from models.client_key_secret import ClientKeySecretModel
 from models.reminder import ReminderModel
 from models.reminder_enrollment import ReminderEnrollmentModel
 from models.blocked_email import BlockedEmailModel
