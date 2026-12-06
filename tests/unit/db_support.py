@@ -13,6 +13,7 @@ import models.blocked_email  # noqa: F401
 import models.blocked_phone  # noqa: F401
 import models.booking  # noqa: F401
 import models.client  # noqa: F401
+import models.client_key_secret  # noqa: F401
 import models.closed  # noqa: F401
 import models.excluded_phone  # noqa: F401
 import models.file  # noqa: F401
