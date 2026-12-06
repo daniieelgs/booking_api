@@ -15,9 +15,26 @@
 
 Todo es aditivo: el código antiguo del otro servidor ignora lo nuevo. Orden: M1, M2, M3, M4, M5, M6. **M6 va antes de desplegar el código que la lee, en el primario (el secundario comparte la BD).** **No se modifica ninguna tabla existente salvo `booking`**, que gana una sola columna `client_id` (NULL) y dos índices.
 
+## Preferencias del cliente (#240)
+
+| Fichero | Contenido | Depende de |
+|---|---|---|
+| `preferences-M1-client-preference.sql` | catálogo `preference_purpose` (hoy `reminders`) y `client_preference` (decisión vigente del cliente por finalidad, con su texto y fecha) | `reminders-M2-client.sql` |
+
+Es aditivo: solo añade dos tablas. **Va antes de desplegar el código que la lee y la escribe, en el primario (el secundario comparte la BD).**
+
+Orden de despliegue y relleno:
+
+1. Aplicar `preferences-M1-client-preference.sql` (backup reciente, horas de baja carga) y comprobar con `SHOW CREATE TABLE client_preference`.
+2. Desplegar el código nuevo, primero en el secundario y después en el primario. Desde ese momento cada reserva con casilla escribe también la preferencia del cliente. **Hasta que el relleno esté hecho, la lectura cae a la regla antigua** (la decisión de la reserva más reciente), así que ningún cliente que rechazó pasa a contar como «sin decidir».
+3. Rellenar desde `reminder_consent`: `python scripts/backfill_client_preferences.py --dry-run` y, revisado el resumen, sin `--dry-run`. Es idempotente, trabaja por lotes de 500 con pausa, no toca `booking` y no pisa una preferencia con una decisión igual o más reciente, así que se puede repetir (conviene repetirlo una vez tras desplegar el código en los dos servidores, para recoger lo que escribió el código antiguo).
+4. Verificar: tras el relleno, cada cliente con alguna casilla tiene su fila y `--dry-run` informa `0` creadas y `0` sustituidas.
+
+La casilla de cada reserva sigue en `reminder_consent` (decide si ESA reserva recibe recordatorio) y se borra con la reserva. Mientras el relleno no esté verificado, **no se activa el borrado de reservas** (#220).
+
 ### Principios del diseño
 
-- **Sin datos repetidos.** Lo que se puede derivar no se guarda: el local y el cliente de un recordatorio salen de su reserva; el momento de un envío, de bloqueo o de inscripción es `datetime_created`/`datetime_updated` de la fila; la preferencia vigente de un cliente es su última decisión en `reminder_consent`; la frecuencia de un cliente se calcula sobre `booking` cuando hace falta.
+- **Sin datos repetidos.** Lo que se puede derivar no se guarda: el local y el cliente de un recordatorio salen de su reserva; el momento de un envío, de bloqueo o de inscripción es `datetime_created`/`datetime_updated` de la fila; la preferencia vigente de un cliente es `client_preference` (la última decisión, con su texto y fecha, que sobrevive al borrado de sus reservas); la frecuencia de un cliente se calcula sobre `booking` cuando hace falta.
 - **Sin NULL.** Las tablas nuevas no tienen columnas NULL. Lo opcional vive en tablas propias (la franja de silencio, la marca de activación, el consentimiento): la ausencia de fila significa "no", "sin franja" o "no acepta". La única excepción es `booking.client_id`, que es NULL si la reserva no tiene un teléfono utilizable.
 - **Sin valores multivaluados.** El botón de cambiar es un booleano, no una cadena `cancel,update`.
 - **Ajustes aparte.** La configuración de recordatorios no engorda `local_settings`: tiene tablas propias, separando lo que edita el dueño de lo que escribe el sistema.

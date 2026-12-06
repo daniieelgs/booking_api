@@ -214,6 +214,24 @@ entity "client" as client <<recordatorios>> {
     UNIQUE (local_id, phone_norm)
 }
 
+entity "preference_purpose" as preference_purpose <<catalogo>> {
+    * code : VARCHAR(20) <<PK>>  <color:#777777>// reminders (y, si un negocio las quiere, promotions)</color>
+    --
+    * description : VARCHAR(100)
+}
+
+entity "client_preference" as client_preference <<recordatorios>> {
+    * id : INT <<PK>>
+    --
+    * client_id : INT <<FK>>  <color:#777777>// ON DELETE CASCADE</color>
+    * purpose : VARCHAR(20) <<FK>>  <color:#777777>// preference_purpose</color>
+    * accepted : BOOL  <color:#777777>// última decisión del cliente</color>
+    * consent_text : VARCHAR(255)  <color:#777777>// copia del texto que vio</color>
+    * datetime_created : DATETIME  <color:#777777>// UTC: momento de la decisión</color>
+    --
+    UNIQUE (client_id, purpose)
+}
+
 entity "reminder_consent" as reminder_consent <<recordatorios>> {
     * id : INT <<PK>>
     --
@@ -349,6 +367,8 @@ local ||--o| local_reminder_quiet_hours
 local ||--o| local_reminder_activation
 client |o--o{ booking : "client_id\n(SET NULL)"
 client ||--o{ reminder_enrollment
+client ||--o{ client_preference : "ON DELETE CASCADE"
+preference_purpose ||--o{ client_preference
 booking ||--o| reminder_consent
 booking ||--o{ reminder : "una por reserva\ny hora de cita"
 reminder_channel ||--o{ reminder

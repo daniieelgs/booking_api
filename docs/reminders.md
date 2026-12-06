@@ -6,7 +6,7 @@ Recordatorio por email, ~24 h antes de la cita, con consentimiento del cliente. 
 
 ## 1. Cómo funciona (en 30 segundos)
 
-1. Al reservar, el frontend manda `reminder_opt_in` (casilla opcional). El backend guarda la decisión en `reminder_consent` (con el texto que vio el cliente) y enlaza la reserva a su `client` por teléfono (esto último se hace **siempre**, esté o no activado el sistema).
+1. Al reservar, el frontend manda `reminder_opt_in` (casilla opcional). El backend guarda la decisión en `reminder_consent` (la casilla de esa reserva, con el texto que vio el cliente), la copia a `client_preference` (la decisión vigente del cliente, que sobrevive al borrado de sus reservas, #240) y enlaza la reserva a su `client` por teléfono (esto último se hace **siempre**, esté o no activado el sistema).
 2. Cada `REMINDER_SWEEP_MINUTES` (5) el **barrido** (`reminder_sweep`, cola `reminders`) busca reservas confirmadas, con consentimiento y dentro de la ventana, crea su fila `reminder` (una por reserva y hora de cita) y encola el envío de las que ya vencen.
 3. `send_reminder_task` reclama la fila (atómicamente), **revalida con los datos de ahora** (reserva confirmada y a la misma hora, email, consentimiento vigente, email no bloqueado, más de `min_minutes` de antelación) y envía. Si falla, reintenta con espera lineal (`REMINDER_RETRY_MINUTES` × nº de intento, hasta `REMINDER_MAX_ATTEMPTS`) y después queda `abandoned`.
 4. El cliente puede darse de baja desde el enlace del correo (se bloquea ese email en ese local) y cancelar la cita desde el botón.
@@ -22,7 +22,7 @@ Para que un cliente reciba un recordatorio tienen que estar **todos** encendidos
 | Sistema | `REMINDER_ENABLED` (entorno del servidor) | **Ese servidor no envía**: no se programa el barrido ni se envía nada. No afecta a la casilla ni al consentimiento, que dependen solo del local (BD compartida), así que ambos servidores responden igual (#187). |
 | Local | `local_reminder_settings.enabled` | Ese local no se barre ni se le envía nada, y `GET .../consent` devuelve `reminders_enabled=false` (la web no pinta la casilla). Sin fila de ajustes = apagado. |
 | Despliegue | `rollout_mode` (`allowlist`, `percent`, `all`) + `reminder_enrollment` | En `allowlist` y `percent` solo reciben los clientes inscritos; `all` no exige inscripción. |
-| Cliente | `reminder_consent` (casilla) y bloqueos | Sin consentimiento aceptado, o con el email bloqueado, no se envía. |
+| Cliente | `reminder_consent` (casilla de la reserva), `client_preference` (decisión vigente) y bloqueos | Sin consentimiento aceptado en la reserva, con la última decisión del cliente en contra o con el email bloqueado, no se envía. |
 | Teléfono | `local_reminder_excluded_phone` (§10) | Un teléfono excluido no cuenta como cliente: no se inscribe en `allowlist`/`percent`, no recibe WhatsApp y su consentimiento se mira solo por reserva. El email sigue igual en modo `all`. |
 
 `REMINDER_ENABLED` se fija al arrancar: **cambiarlo exige reiniciar** la web, el worker de `reminders` y el beat (el barrido solo se programa si estaba encendido al arrancar). Va en `true` solo en el **primario**; el secundario se queda en `false` (su beat no programa nada, pero sí capta la casilla y guarda el consentimiento como el primario, porque comparten BD). Aunque ambos servidores barrieran, la `UNIQUE (booking_id, appointment_start)` y el claim de la fila impiden duplicados.
