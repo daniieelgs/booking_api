@@ -5,7 +5,7 @@ Es la única fuente para las tareas que tocan datos de clientes, para que no div
 - la separación de los datos personales de la reserva a los 18 meses (#220),
 - la exportación del derecho de acceso (#223),
 - la supresión de un cliente (#224),
-- la anonimización de la ficha del cliente por inactividad (#226).
+- el borrado de la ficha del cliente por inactividad (#226).
 
 Cada tabla con datos de cliente tiene una `ClientDataEntry` con cómo se localizan sus filas (`locate`), qué columnas son personales
 (`columns`), cuáles solo enlazan con una persona (`links`) y una regla por consumidor: `export` (qué se entrega) y `separation`,
@@ -91,9 +91,9 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         links=(),
         export=('phone_norm', 'datetime_created'),
         separation=Rule(Action.KEEP, reason='Es la identidad del cliente activo y el vínculo de sus inscripciones; vive hasta la inactividad.'),
-        erase=Rule(Action.DELETE, reason='Decisión 07/12: la ficha se anonimiza (se vacían teléfono y nombre y queda el número), no se borra, para que las estadísticas del almacén conserven la retención. Requiere hacer `phone_norm` nullable (#224, #226); hasta entonces el mapa dice DELETE.', pending=True),
-        inactivity=Rule(Action.DELETE, reason='Igual que la supresión: se anonimiza (#226); hasta que `phone_norm` sea nullable el mapa dice DELETE.', pending=True),
-        notes='Anonimizarla borra por cascada solo `reminder_enrollment`; `booking.client_id` y las referencias del almacén siguen apuntando a un número sin nadie detrás.'),
+        erase=Rule(Action.DELETE, reason='Sus estadísticas ya están en el almacén; allí su referencia queda como un número sin nadie detrás (decisión 07/12).'),
+        inactivity=Rule(Action.DELETE, reason='Igual que la supresión.'),
+        notes='Borrarla arrastra por cascada `reminder_enrollment` y deja `booking.client_id` a NULL.'),
     ClientDataEntry(
         table='reminder_enrollment',
         description='Inscripción del cliente en el despliegue gradual de recordatorios de un canal.',

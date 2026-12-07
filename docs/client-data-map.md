@@ -9,7 +9,7 @@ Qué tablas y columnas guardan datos de una persona que reserva y qué hace cada
 | Borrar la reserva a los 18 meses | `entries_with_action('separation', ...)` | #220 |
 | Exportar los datos de un cliente (derecho de acceso) | `exportable()` y `entry.export` | #223 |
 | Suprimir a un cliente | `entries_with_action('erase', ...)` | #224 |
-| Anonimizar la ficha tras 24 meses sin actividad | `entries_with_action('inactivity', ...)` | #226 |
+| Borrar la ficha tras 24 meses sin actividad | `entries_with_action('inactivity', ...)` | #226 |
 
 Cada tabla tiene una regla por tarea: `DELETE` (borrar la fila), `NULL_COLUMNS` (vaciar columnas), `PSEUDONYMIZE` (sustituir por su HMAC y dejar un registro mínimo), `KEEP` (conservar) o `NOT_APPLICABLE`. `KEEP` y `NOT_APPLICABLE` explican siempre el motivo. Una regla `(pendiente)` es una decisión todavía no tomada: lo que consta es un valor prudente (no borrar de más) y la tarea que la decide la cambia.
 
@@ -18,7 +18,7 @@ Cada tabla tiene una regla por tarea: `DELETE` (borrar la fila), `NULL_COLUMNS` 
 | Tabla | Cómo se localiza | Columnas personales | 18 meses | Supresión | 24 meses sin actividad |
 |---|---|---|---|---|---|
 | `booking` | por `client_id`, o teléfono/correo si es NULL | `client_name`, `client_tlf`, `client_email`, `comment` | Borrar la fila | Borrar la fila | No aplica |
-| `client` | por `phone_norm` + `local_id` | `phone_norm` | Conservar | Anonimizar | Anonimizar |
+| `client` | por `phone_norm` + `local_id` | `phone_norm` | Conservar | Borrar | Borrar |
 | `reminder_enrollment` | por `client_id` | — (solo enlaza) | Conservar | Borrar | Borrar |
 | `reminder_consent` | por la reserva (`booking_id`) | — (solo enlaza) | Borrar | Borrar | No aplica |
 | `reminder` | por la reserva (`booking_id`) | — (solo enlaza) | No aplica | Borrar | No aplica |
@@ -29,7 +29,7 @@ Cada tabla tiene una regla por tarea: `DELETE` (borrar la fila), `NULL_COLUMNS` 
 
 Notas:
 
-- ****La ficha del cliente se anonimiza, no se borra** (decisión del titular, 07/12): se vacían teléfono y nombre y la fila queda como un número sin nadie detrás (hoy `phone_norm` es NOT NULL; #226 lo hace nullable). Así las estadísticas del almacén (retención, clientes que dejan de venir) siguen sirviendo. Las inscripciones (`reminder_enrollment`) sí se borran. Hasta que #226 lo implemente, el mapa conserva `DELETE` marcado como pendiente.
+- **La ficha del cliente se borra** (decisión del titular, 07/12), no se anonimiza: sus estadísticas ya están en el almacén, donde su referencia (`client.id`) queda como un número sin nadie detrás. `reminder_enrollment` se borra con ella por cascada.
 - **Las listas de bloqueo** se conservan** al suprimir al cliente (como registro seudonimizado) porque honran su baja: sin ellas se le volvería a escribir (política de #224).
 - **Las reservas se borran, no se vacían** (decisión del titular, 06/12): los hechos (servicio, hora, duración, importe) ya están en el almacén sin datos personales, y así `booking` no acumula filas con NULL. Solo se borra si el ETL verificó la copia.
 - **Las reservas futuras** de un cliente suprimido se cancelan antes de borrarlas (decisión del titular, #224).
