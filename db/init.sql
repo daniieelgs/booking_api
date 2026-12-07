@@ -2,7 +2,6 @@
 
 -- Eliminar tablas si existen
 DROP TABLE IF EXISTS reminder;
-DROP TABLE IF EXISTS client_key_secret;
 DROP TABLE IF EXISTS reminder_consent;
 DROP TABLE IF EXISTS reminder_enrollment;
 DROP TABLE IF EXISTS blocked_email;
@@ -368,16 +367,6 @@ CREATE TABLE reminder_consent (
     PRIMARY KEY (id),
     CONSTRAINT uq_reminder_consent_booking UNIQUE (booking_id),
     FOREIGN KEY (booking_id) REFERENCES booking (id) ON DELETE CASCADE
-);
-
--- Clave maestra del client_key (ver docs/migrations/clientkey-M1-client-key-secret.sql)
-CREATE TABLE client_key_secret (
-    id INT NOT NULL AUTO_INCREMENT,
-    version INT NOT NULL,
-    wrapped_key VARBINARY(60) NOT NULL,
-    datetime_created DATETIME NOT NULL,
-    PRIMARY KEY (id),
-    CONSTRAINT uq_client_key_secret_version UNIQUE (version)
 );
 
 CREATE TABLE reminder (

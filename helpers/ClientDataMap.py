@@ -17,8 +17,8 @@ declaran en `NOT_CLIENT_DATA` con su motivo. `problems(metadata)` comprueba, mir
 esas columnas quede sin clasificar y que el mapa sea coherente; el test `tests/unit/test_client_data_map.py` lo ejecuta, así que
 **añadir una tabla con datos de cliente sin registrarla rompe el test**. Cómo se añade una tabla: `docs/client-data-map.md`.
 
-Este módulo es solo declarativo: no ejecuta borrados ni exportaciones. Cuando existan `client_identity`/`client_key` (#219) y el almacén
-de datos (#221), se añaden aquí sus entradas.
+Este módulo es solo declarativo: no ejecuta borrados ni exportaciones. Cuando existan las tablas del almacén
+de datos (#221, #222), se añaden aquí sus entradas: las que lleven la referencia al cliente son datos seudónimos mientras el cliente exista.
 """
 import re
 from dataclasses import dataclass

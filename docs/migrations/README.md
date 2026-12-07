@@ -15,14 +15,6 @@
 
 Todo es aditivo: el código antiguo del otro servidor ignora lo nuevo. Orden: M1, M2, M3, M4, M5, M6. **M6 va antes de desplegar el código que la lee, en el primario (el secundario comparte la BD).** **No se modifica ninguna tabla existente salvo `booking`**, que gana una sola columna `client_id` (NULL) y dos índices.
 
-## Clave del cliente (#219)
-
-| Fichero | Contenido | Depende de |
-|---|---|---|
-| `clientkey-M1-client-key-secret.sql` | `client_key_secret`: la clave maestra del `client_key`, cifrada (sin datos de clientes) | — |
-
-Es aditivo: solo añade una tabla. **Va antes de desplegar el código que la lee, en el primario (el secundario comparte la BD).** Después, `scripts/client_key.py init` con la `CLIENT_KEY_KEK` ya puesta en el `.env` del primario. Procedimiento completo, rotación y qué hacer si se pierde o se filtra la clave: [`../client-key.md`](../client-key.md).
-
 ### Principios del diseño
 
 - **Sin datos repetidos.** Lo que se puede derivar no se guarda: el local y el cliente de un recordatorio salen de su reserva; el momento de un envío, de bloqueo o de inscripción es `datetime_created`/`datetime_updated` de la fila; la preferencia vigente de un cliente es su última decisión en `reminder_consent`; la frecuencia de un cliente se calcula sobre `booking` cuando hace falta.
