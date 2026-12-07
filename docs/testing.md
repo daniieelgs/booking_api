@@ -7,6 +7,7 @@ Cómo escribir tests por nivel: skill `write-tests`. Cómo ejecutarlo todo y ana
 - `tests/integration/`: app Flask completa sobre HTTP con SQLite (`flask_testing.TestCase`); sin BD ni Redis reales.
 - `tests/integration/services/` (marcador `services`): MariaDB 10.5.19 + Redis 7.2.4 + un worker de Celery reales desde `docker/docker-compose.test.yml`.
 - `tests/backup/`: la suite de `dbbackup/` (solo librería estándar) más `tests/backup/e2e/run_e2e.sh` (MariaDB/rsync/SSH/age reales en Docker; ejecútalo antes de fusionar cambios en `dbbackup/`, `scripts/` o el compose).
+- Los tests de servicios arrancan la BD desde `db/init.sql`: `test_schema_matches_models.py` falla si un modelo tiene tablas, columnas o índices que `init.sql` no crea (una migración aplicada solo en producción y olvidada en `init.sql`). Los workers que lanzan estos tests necesitan `LOG_STDOUT=1` (`WORKER_ENV` en `conftest.py`: el `conftest.py` de la raíz lo apaga para pytest) y los tests leen los eventos JSON (`task.finished`), no las líneas antiguas de Celery.
 - Los helpers compartidos se quedan en `tests/` (`config_test.py`, `configure_local_base.py`). `pytest.ini` deselecciona `services` por defecto. Mantén vacío `tests/__init__.py` para que la suite de backup siga independiente de la app Flask.
 - El `conftest.py` de la raíz fija `FLASK_DEBUG=1` antes de importar `globals` (`REDIS_TEST_MODE`/`EMAIL_TEST_MODE` solo se respetan con `DEBUG` activo), así la suite nunca depende del `.env` de quien la ejecuta.
 

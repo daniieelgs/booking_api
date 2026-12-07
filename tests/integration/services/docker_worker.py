@@ -10,7 +10,7 @@ import os
 import subprocess
 import time
 
-from tests.integration.services.conftest import TEST_ENV
+from tests.integration.services.conftest import TEST_ENV, WORKER_ENV
 
 APP = 'tests.integration.services.worker_app_experiment.celery'
 
@@ -24,7 +24,7 @@ class DockerWorker:
 
     def start(self, wait=90):
         subprocess.run(['docker', 'rm', '-f', self.name], capture_output=True)
-        env = {**TEST_ENV, 'FLASK_DEBUG': '1', **self.env}
+        env = {**TEST_ENV, **WORKER_ENV, 'FLASK_DEBUG': '1', **self.env}
         for key in ('DATABASE_HOST', 'REDIS_HOST'):
             env[key] = 'host.docker.internal'
         env['CELERY_BROKER_URL'] = env['CELERY_BROKER_URL'].replace('127.0.0.1', 'host.docker.internal')
