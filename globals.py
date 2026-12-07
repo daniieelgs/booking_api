@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.4.2'
+VERSION = '1.4.3'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -366,6 +366,18 @@ LOG_STDOUT = os.getenv('LOG_STDOUT', '1') != '0'
 # Propietario y grupo (numéricos) de los ficheros de log, para que personas concretas los lean desde el host (vacío = los del proceso)
 LOG_FILE_UID = int(os.getenv('LOG_FILE_UID')) if os.getenv('LOG_FILE_UID', '').strip() else None
 LOG_FILE_GID = int(os.getenv('LOG_FILE_GID')) if os.getenv('LOG_FILE_GID', '').strip() else None
+
+# Almacén de datos (#221, #222, docs/warehouse.md). Apagado por defecto: sin URI no se ejecuta el ETL. La URI apunta al esquema `booking_dw`
+# (misma MariaDB y mismo usuario que la API; cambiarla basta para moverlo a otro servidor).
+WAREHOUSE_ENABLED = os.getenv('WAREHOUSE_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
+WAREHOUSE_DATABASE_URI = os.getenv('WAREHOUSE_DATABASE_URI', '').strip()
+WAREHOUSE_QUEUE = os.getenv('WAREHOUSE_QUEUE', 'warehouse')  # cola de Celery propia (worker y beat aparte)
+WAREHOUSE_ETL_INTERVAL_S = int(os.getenv('WAREHOUSE_ETL_INTERVAL_S', 300))  # cada cuánto se ejecuta el ETL incremental
+WAREHOUSE_BATCH = int(os.getenv('WAREHOUSE_BATCH', 500))  # reservas por lote (un commit por lote)
+WAREHOUSE_OVERLAP_MINUTES = int(os.getenv('WAREHOUSE_OVERLAP_MINUTES', 10))  # se reprocesa este margen: una transacción lenta no se pierde
+WAREHOUSE_RECONCILE_DAYS = int(os.getenv('WAREHOUSE_RECONCILE_DAYS', 30))  # ventana en la que se detectan reservas borradas a mano
+WAREHOUSE_STATEMENT_TIMEOUT_S = int(os.getenv('WAREHOUSE_STATEMENT_TIMEOUT_S', 30))  # `max_statement_time` de las conexiones del almacén
+WAREHOUSE_PAUSE_MS = int(os.getenv('WAREHOUSE_PAUSE_MS', 100))  # pausa entre lotes para no estorbar a las reservas
 
 # Purga de datos caducados (#215, docs/purge.md). Apagada por defecto: se activa tras ensayarla con --dry-run en el secundario.
 PURGE_ENABLED = os.getenv('PURGE_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')

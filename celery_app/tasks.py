@@ -13,7 +13,7 @@ from helpers.error.LocalError.LocalNotFoundException import LocalNotFoundExcepti
 from helpers import StructuredLog
 from helpers.security import generateTokens, generateUUID
 from models.booking import BookingModel
-from globals import REMINDER_QUEUE, DEBUG, CANCELLED_STATUS, CONFIRMED_STATUS, FILENAME_LOG, PENDING_STATUS, EMAIL_CLAIM_TTL, MAX_RETRIES_SEND_EMAIL, RETRY_SEND_EMAIL, USER_ROLE, EmailType, PURGE_ENABLED, is_email_test_mode, log
+from globals import REMINDER_QUEUE, DEBUG, CANCELLED_STATUS, CONFIRMED_STATUS, FILENAME_LOG, PENDING_STATUS, EMAIL_CLAIM_TTL, MAX_RETRIES_SEND_EMAIL, RETRY_SEND_EMAIL, USER_ROLE, EmailType, PURGE_ENABLED, WAREHOUSE_ENABLED, WAREHOUSE_QUEUE, is_email_test_mode, log
 from models.local import LocalModel
 from models.session_token import SessionTokenModel
 from helpers.BookingController import calculateExpireBookingToken, cancelBooking
@@ -232,6 +232,22 @@ def reminder_sweep():
     uuid = generateUUID()
     stats = sweep(lambda reminder_id: send_reminder_task.apply_async(args=[reminder_id], queue=REMINDER_QUEUE), _uuid=uuid)
     return stats.summary()
+
+# ETL del almacén de datos (#222, docs/warehouse.md). Cola propia `warehouse` (worker y beat aparte). Apagado hasta `WAREHOUSE_ENABLED`;
+# idempotente, así que si dos ejecuciones coinciden no se dañan (la segunda reprocesa el margen de solape).
+@shared_task(queue=WAREHOUSE_QUEUE, max_retries=0)
+def warehouse_etl():
+    uuid = generateUUID()
+    if not WAREHOUSE_ENABLED:
+        log('The warehouse ETL is disabled (WAREHOUSE_ENABLED is off).', uuid=uuid, event='warehouse.disabled')
+        return False
+    from helpers.WarehouseEtl import run_etl
+    try:
+        return run_etl(uuid=uuid).summary()
+    except Exception as e:
+        log('The warehouse ETL failed.', uuid=uuid, error=e, level='ERROR', event='warehouse.failed')
+        raise
+
 
 @shared_task(queue='default')
 def purge_expired():

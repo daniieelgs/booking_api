@@ -133,6 +133,52 @@ services:
         condition: service_started
     restart: always
 
+  # ETL del almacén de datos (#222, docs/warehouse.md): worker y beat propios, como los recordatorios. Cola `warehouse` (el worker principal no
+  # la consume), mismo Redis y misma BD, pool pequeño y recursos acotados. Con WAREHOUSE_ENABLED apagado el beat no programa nada.
+  warehouse-worker:
+    image: booking-base
+    command: celery -A make_celery.celery worker --loglevel=info -Q warehouse -n warehouse@%h --concurrency=1 --prefetch-multiplier=1 --max-memory-per-child=393216
+    user: "1000:1000"
+    environment:
+      - DB_POOL_SIZE=2
+      - DB_MAX_OVERFLOW=1
+    mem_limit: 768m
+    cpus: 0.5
+    volumes:
+      - ..:/app
+    depends_on:
+      redis:
+        condition: service_healthy
+      database:
+        condition: service_started
+    restart: always
+    labels:
+      - autoheal=true
+    healthcheck:
+      test: ["CMD-SHELL", "python scripts/celery_ping.py warehouse@$$HOSTNAME --timeout 15"]
+      interval: 300s
+      timeout: 60s
+      retries: 3
+      start_period: 60s
+
+  warehouse-beat:
+    image: booking-base
+    command: celery -A make_celery_warehouse.celery beat --loglevel=info -s /tmp/celerybeat-warehouse-schedule --pidfile=/tmp/celerybeat-warehouse.pid
+    user: "1000:1000"
+    environment:
+      - DB_POOL_SIZE=1
+      - DB_MAX_OVERFLOW=0
+    mem_limit: 256m
+    cpus: 0.25
+    volumes:
+      - ..:/app
+    depends_on:
+      redis:
+        condition: service_healthy
+      database:
+        condition: service_started
+    restart: always
+
   redis:
     image: redis:7.2.4-bookworm
     command: redis-server --requirepass ${REDIS_PASSWORD} --save 60 1 --appendonly yes --appendfsync everysec --loglevel notice --maxmemory 256mb --maxmemory-policy noeviction
