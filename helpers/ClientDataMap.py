@@ -2,10 +2,10 @@
 
 Es la única fuente para las tareas que tocan datos de clientes, para que no diverjan al añadir tablas:
 
-- la separación de los datos personales de la reserva a los 12 meses (#220),
+- la separación de los datos personales de la reserva a los 18 meses (#220),
 - la exportación del derecho de acceso (#223),
 - la supresión de un cliente (#224),
-- la baja por inactividad del identificador seudónimo (#226).
+- el borrado de la ficha del cliente por inactividad (#226).
 
 Cada tabla con datos de cliente tiene una `ClientDataEntry` con cómo se localizan sus filas (`locate`), qué columnas son personales
 (`columns`), cuáles solo enlazan con una persona (`links`) y una regla por consumidor: `export` (qué se entrega) y `separation`,
@@ -60,9 +60,9 @@ class ClientDataEntry:
     columns: Tuple[str, ...]      # columnas que contienen datos personales
     links: Tuple[str, ...]        # columnas que solo enlazan con una persona (client_id, booking_id)
     export: Tuple[str, ...]       # columnas que se entregan al ejercer el derecho de acceso; () = no se exporta
-    separation: Rule              # a los 12 meses de la cita (#220)
+    separation: Rule              # a los 18 meses de la cita (#220)
     erase: Rule                   # a petición del cliente (#224)
-    inactivity: Rule              # tras 24 meses sin visitas (#226)
+    inactivity: Rule              # tras 24 meses sin actividad (#226)
     not_personal: Tuple[Tuple[str, str], ...] = ()  # (columna, motivo): se parece a un dato personal pero no lo es
     notes: str = ''
 
@@ -77,8 +77,8 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         export=('client_name', 'client_tlf', 'client_email', 'comment', 'datetime_init', 'datetime_end', 'datetime_created', 'status_id', 'worker_id'),
         separation=Rule(Action.DELETE, reason='Se borra la fila entera, no se vacía: los hechos (servicio, hora, duración, importe) ya están en el almacén, sin datos '
                         'personales. Solo si el ETL verificó la copia.'),
-        erase=Rule(Action.DELETE, reason='Igual que a los 12 meses: los hechos ya están en el almacén sin datos personales. Si el ETL aún no copió la reserva, se copia antes (es idempotente).'),
-        inactivity=Rule(Action.NOT_APPLICABLE, reason='Las reservas ya se borraron a los 12 meses; al borrar `client` la clave ajena pone `client_id` a NULL en las que queden.'),
+        erase=Rule(Action.DELETE, reason='Igual que a los 18 meses: los hechos ya están en el almacén sin datos personales. Si el ETL aún no copió la reserva, se copia antes (es idempotente).'),
+        inactivity=Rule(Action.NOT_APPLICABLE, reason='Las reservas ya se borraron a los 18 meses; al borrar `client` la clave ajena pone `client_id` a NULL en las que queden.'),
         not_personal=(('email_confirm', 'indicador de envío del correo'), ('email_confirmed', 'indicador de envío del correo'),
                       ('email_cancelled', 'indicador de envío del correo'), ('email_updated', 'indicador de envío del correo')),
         notes='Las reservas futuras de un cliente suprimido se cancelan antes de borrarlas (decisión del titular, #224). '
@@ -91,8 +91,8 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         links=(),
         export=('phone_norm', 'datetime_created'),
         separation=Rule(Action.KEEP, reason='Es la identidad del cliente activo y el vínculo de sus inscripciones; vive hasta la inactividad.'),
-        erase=Rule(Action.DELETE),
-        inactivity=Rule(Action.DELETE),
+        erase=Rule(Action.DELETE, reason='Sus estadísticas ya están en el almacén; allí su referencia queda como un número sin nadie detrás (decisión 07/12).'),
+        inactivity=Rule(Action.DELETE, reason='Igual que la supresión.'),
         notes='Borrarla arrastra por cascada `reminder_enrollment` y deja `booking.client_id` a NULL.'),
     ClientDataEntry(
         table='reminder_enrollment',
@@ -111,9 +111,9 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         columns=(),
         links=('booking_id',),
         export=('accepted', 'consent_text', 'datetime_created'),
-        separation=Rule(Action.DELETE, reason='Cuelga de la reserva (borrado en cascada). Cada reserva futura lleva su propia casilla y su prueba; la decisión de una reserva de hace más de 12 meses no cambia ningún envío (#240 aplazada hasta que haya promociones, #238).'),
+        separation=Rule(Action.DELETE, reason='Cuelga de la reserva (borrado en cascada). Cada reserva futura lleva su propia casilla y su prueba; la decisión de una reserva de hace más de 18 meses no cambia ningún envío (#240 aplazada hasta que haya promociones, #238).'),
         erase=Rule(Action.DELETE),
-        inactivity=Rule(Action.NOT_APPLICABLE, reason='Ya borrada con su reserva a los 12 meses.')),
+        inactivity=Rule(Action.NOT_APPLICABLE, reason='Ya borrada con su reserva a los 18 meses.')),
     ClientDataEntry(
         table='reminder',
         description='Un recordatorio por reserva y hora de cita: estado, intentos y canal. No guarda datos personales.',
@@ -132,7 +132,7 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         links=('booking_id',),
         export=('service_id',),
         separation=Rule(Action.DELETE, reason='Se borra con su reserva. Se va por cascada: #220 añade `ON DELETE CASCADE` a su clave ajena (hoy es la única hija de `booking` sin ella).'),
-        erase=Rule(Action.DELETE, reason='Se borra con su reserva (mismo motivo que a los 12 meses).'),
+        erase=Rule(Action.DELETE, reason='Se borra con su reserva (mismo motivo que a los 18 meses).'),
         inactivity=Rule(Action.NOT_APPLICABLE, reason='Sin datos personales.')),
     ClientDataEntry(
         table='blocked_email',

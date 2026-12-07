@@ -4,9 +4,9 @@ Fuente única de los plazos que aplica el sistema (programa de datos #212, decis
 
 | Qué | Plazo | Lo aplica | Estado |
 |---|---|---|---|
-| Reserva (fila de `booking`, con nombre, correo, teléfono y comentario) | 12 meses desde la cita (configurable por local); se borra la fila entera tras copiar sus hechos al almacén | #220 | Pendiente |
-| Hechos de cada reserva en el almacén (servicio, hora, duración, importe, estado y referencia al cliente) | Sin límite. Con la referencia al cliente son datos **seudónimos** mientras el cliente exista; al borrarlo la referencia se pone a NULL y quedan anónimos | #221, #222, #226 | Pendiente |
-| Identidad del cliente (`client`: teléfono y nombre) | Mientras esté activo; se borra a los X meses sin actividad (24 por defecto, configurable por local) | #226 | Pendiente |
+| Reserva (fila de `booking`, con nombre, correo, teléfono y comentario) | 18 meses desde la cita (configurable por local); se borra la fila entera tras copiar sus hechos al almacén | #220 | Pendiente |
+| Hechos de cada reserva en el almacén (servicio, hora, duración, importe, estado y referencia al cliente) | Sin límite. Con la referencia al cliente son datos **seudónimos** mientras la ficha del cliente tenga teléfono; al borrar la ficha la referencia queda como un número sin nadie detrás | #221, #222, #226 | Pendiente |
+| Ficha del cliente (`client`: teléfono y nombre) | Mientras esté activo; se **borra** a los 24 meses sin actividad (configurable por local) o a petición del cliente; sus estadísticas siguen en el almacén | #224, #226 | Pendiente |
 | Logs de la API, de Celery y de recordatorios (incluida la IP) | 90 días (`PURGE_LOG_DAYS`) | `docs/purge.md` | Hecho |
 | Informes de error del frontend | 90 días (`PURGE_REPORT_DAYS`) | `docs/purge.md` | Hecho |
 | Recordatorios terminales (solo ids y estado) | 90 días desde la cita (`PURGE_REMINDER_DAYS`) | `docs/purge.md` | Hecho |

@@ -6,16 +6,16 @@ Qué tablas y columnas guardan datos de una persona que reserva y qué hace cada
 
 | Tarea | Pregunta al mapa | Issue |
 |---|---|---|
-| Separar los datos personales de la reserva a los 12 meses | `entries_with_action('separation', ...)` | #220 |
+| Borrar la reserva a los 18 meses | `entries_with_action('separation', ...)` | #220 |
 | Exportar los datos de un cliente (derecho de acceso) | `exportable()` y `entry.export` | #223 |
 | Suprimir a un cliente | `entries_with_action('erase', ...)` | #224 |
-| Dar de baja el identificador tras 24 meses sin visitas | `entries_with_action('inactivity', ...)` | #226 |
+| Borrar la ficha tras 24 meses sin actividad | `entries_with_action('inactivity', ...)` | #226 |
 
 Cada tabla tiene una regla por tarea: `DELETE` (borrar la fila), `NULL_COLUMNS` (vaciar columnas), `PSEUDONYMIZE` (sustituir por su HMAC y dejar un registro mínimo), `KEEP` (conservar) o `NOT_APPLICABLE`. `KEEP` y `NOT_APPLICABLE` explican siempre el motivo. Una regla `(pendiente)` es una decisión todavía no tomada: lo que consta es un valor prudente (no borrar de más) y la tarea que la decide la cambia.
 
 ## Tablas con datos de cliente
 
-| Tabla | Cómo se localiza | Columnas personales | 12 meses | Supresión | 24 meses sin visitas |
+| Tabla | Cómo se localiza | Columnas personales | 18 meses | Supresión | 24 meses sin actividad |
 |---|---|---|---|---|---|
 | `booking` | por `client_id`, o teléfono/correo si es NULL | `client_name`, `client_tlf`, `client_email`, `comment` | Borrar la fila | Borrar la fila | No aplica |
 | `client` | por `phone_norm` + `local_id` | `phone_norm` | Conservar | Borrar | Borrar |
@@ -29,11 +29,12 @@ Cada tabla tiene una regla por tarea: `DELETE` (borrar la fila), `NULL_COLUMNS` 
 
 Notas:
 
-- **Las listas de bloqueo se conservan** al suprimir al cliente (como registro seudonimizado) porque honran su baja: sin ellas se le volvería a escribir (política de #224).
+- **La ficha del cliente se borra** (decisión del titular, 07/12), no se anonimiza: sus estadísticas ya están en el almacén, donde su referencia (`client.id`) queda como un número sin nadie detrás. `reminder_enrollment` se borra con ella por cascada.
+- **Las listas de bloqueo** se conservan** al suprimir al cliente (como registro seudonimizado) porque honran su baja: sin ellas se le volvería a escribir (política de #224).
 - **Las reservas se borran, no se vacían** (decisión del titular, 06/12): los hechos (servicio, hora, duración, importe) ya están en el almacén sin datos personales, y así `booking` no acumula filas con NULL. Solo se borra si el ETL verificó la copia.
 - **Las reservas futuras** de un cliente suprimido se cancelan antes de borrarlas (decisión del titular, #224).
 - **Los clientes antiguos pueden tener `client_id` NULL** en sus reservas: se localizan por teléfono o correo.
-- **La casilla de recordatorios se borra con su reserva** (`reminder_consent`): cada reserva futura trae la suya, con su texto y fecha, y la decisión de una reserva de hace más de 12 meses no cambia ningún envío. **Aplazado (06/12):** una tabla de preferencias por cliente (`client_preference`, #240) no se construye hasta que exista un caso de promociones o fidelización (#238), donde sí es la única prueba de consentimiento; el trabajo hecho queda en la rama `feature/client-preference`.
+- **La casilla de recordatorios se borra con su reserva** (`reminder_consent`): cada reserva futura trae la suya, con su texto y fecha, y la decisión de una reserva de hace más de 18 meses no cambia ningún envío. **Aplazado (06/12):** una tabla de preferencias por cliente (`client_preference`, #240) no se construye hasta que exista un caso de promociones o fidelización (#238), donde sí es la única prueba de consentimiento; el trabajo hecho queda en la rama `feature/client-preference`.
 - **`service_booking` se borra por cascada con su reserva.** Hoy es la única hija de `booking` sin `ON DELETE CASCADE`; #220 se la añade (`reminder` y `reminder_consent` ya la tienen).
 - Las inscripciones (`reminder_enrollment`) cuelgan del cliente y viven con él.
 - Pendientes de añadir cuando existan: las tablas del almacén de datos (#221, #222). Las que lleven la referencia al cliente (`client.id`) son datos **seudónimos** mientras el cliente exista y se desvinculan al borrarlo (#226): deben constar aquí.
