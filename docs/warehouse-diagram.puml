@@ -1,0 +1,72 @@
+@startuml warehouse-diagram
+title Almacén de datos (booking_dw): diseño #221
+hide circle
+skinparam linetype ortho
+
+package "Esquema operacional" {
+  entity booking
+  entity client
+}
+
+package "booking_dw" {
+  entity fact_booking {
+    * local_id
+    * booking_id
+    --
+    date_id
+    hour
+    service_id
+    worker_id
+    status
+    price
+    duration_min
+    lead_minutes
+    client_ref : seudónimo; anónimo al borrar la ficha
+  }
+  entity fact_booking_service
+  entity dim_local
+  entity dim_service
+  entity dim_worker
+  entity dim_date
+  entity dim_status
+  entity sum_day
+  entity sum_hour
+  entity sum_service_day
+  entity sum_status_day
+  entity sum_capacity_day
+  entity sum_month_clients
+  entity sum_client_month
+  entity sum_hour_extra as "sum_worker_service_month
+sum_service_pair_month
+sum_origin_month
+sum_reminder_day"
+  entity fact_reminder
+  entity dim_client
+}
+
+booking ..> fact_booking : ETL incremental
+client ..> fact_booking : client.id como client_ref
+fact_booking ||--o{ fact_booking_service
+fact_booking }o--|| dim_local
+fact_booking }o--|| dim_service
+fact_booking }o--|| dim_worker
+fact_booking }o--|| dim_date
+fact_booking }o--|| dim_status
+fact_booking ..> sum_day
+fact_booking ..> sum_hour
+fact_booking ..> sum_service_day
+fact_booking ..> sum_status_day
+fact_booking ..> sum_month_clients : congelado al cerrar el mes
+fact_booking ..> sum_client_month
+fact_booking ..> sum_hour_extra
+fact_booking }o--o| dim_client
+fact_reminder }o--|| fact_booking
+fact_reminder ..> sum_hour_extra
+dim_worker ..> sum_capacity_day : horario menos días cerrados
+
+note bottom of sum_day
+  La API /stats lee solo los resúmenes
+  (con caché), nunca fact_booking en bruto
+  salvo "Mejores clientes".
+end note
+@enduml
