@@ -7,9 +7,9 @@ Diagrama: `docs/warehouse-diagram.puml`.
 ## Decisiones del titular (07/12)
 
 - La reserva (`booking`) se borra de la base operacional **18 meses** después de la cita (configurable por local), solo tras copiar y verificar sus hechos en el almacén (#220).
-- La ficha del cliente se **anonimiza** (no se borra) tras **24 meses sin actividad** (#226). Una reserva futura cuenta como actividad.
+- La ficha del cliente (`client`) se **borra** de la base operacional tras **24 meses sin actividad** (#226) y sus estadísticas siguen en el almacén. Una reserva futura cuenta como actividad.
 - Derecho de acceso: tras autenticar al cliente se le envían todos sus datos de la base operacional **y del almacén** (#223).
-- Derecho de supresión: se cancelan sus reservas futuras, se borran sus reservas operacionales (sus hechos ya están en el almacén) y se anonimiza su ficha (#224).
+- Derecho de supresión: se cancelan sus reservas futuras, se borran sus reservas operacionales (sus hechos ya están en el almacén) y se borra su ficha (#224).
 - La base operacional tiene que ser ágil para el día a día: consultar reservas y huecos, registrar reservas y algunas estadísticas en tiempo real. Todo lo histórico va al almacén.
 
 ## Por qué existe
@@ -76,7 +76,7 @@ Semana, mes, año y «total» se obtienen sumando días o meses, nunca recorrien
 - **Idempotente**: `INSERT ... ON DUPLICATE KEY UPDATE` por `(local_id, booking_id)` y reconstrucción de los resúmenes de los días afectados. También lee `reminder` y `reminder_consent`.
 - **Reservas borradas a mano** (`DELETE` en `booking`): reconciliación periódica que detecta los `booking_id` que ya no existen y los corrige en el almacén.
 - **Reservas sin trabajador** (`worker_id` NULL; había 81 en producción): el local se resuelve por el servicio; el trabajador queda como «sin asignar», visible y filtrable.
-- **Cierre de mes y de año**: cuando todas las reservas del periodo están cerradas, se congelan los clientes distintos, nuevos, recurrentes y perdidos. Anonimizar clientes después no cambia el histórico.
+- **Cierre de mes y de año**: cuando todas las reservas del periodo están cerradas, se congelan los clientes distintos, nuevos, recurrentes y perdidos. Borrar clientes después no cambia el histórico.
 - **Aislado como el recordatorio**: contenedor `warehouse-worker` con pool pequeño, `READ COMMITTED` y `max_statement_time` (ver `docs/reminders.md`).
 - **Verificación antes de borrar** (#220): una reserva solo es candidata si su fila en `fact_booking` existe y coincide en estado, importe y hora. Con 18 meses de margen, el ETL va muy por delante del borrado.
 
@@ -85,11 +85,11 @@ Semana, mes, año y «total» se obtienen sumando días o meses, nunca recorrien
 El almacén **nunca** contiene nombre, teléfono, correo ni comentario.
 
 - `client_ref` es `client.id`. Mientras la ficha tenga teléfono, es un **dato seudónimo**, o sea, dato personal: consta en `docs/client-data-map.md` y lo cubren la exportación y la supresión.
-- **Al anonimizar la ficha** (inactividad o petición) se vacían su teléfono y su nombre y queda el número. La referencia sigue ahí, pero ya no lleva a nadie: no se puede saber quién fue. Por eso sirven la retención y los clientes perdidos, y por eso los hechos no se tocan.
-- **Validar con el asesor (#214):** que un número con historial, sin teléfono ni nombre, se considera anónimo. Si no, la alternativa es poner la referencia a NULL al anonimizar (conmutador en configuración); se pierde la retención de los clientes anonimizados, y los meses y años ya cerrados no cambian porque están congelados.
-- **Nombres en «Mejores clientes»:** vienen de `client.name` operacional; una ficha anonimizada sale como «Cliente anonimizado».
+- **Al borrar la ficha** (inactividad o petición) desaparece su teléfono y su nombre. La referencia sigue en el almacén, pero ya no lleva a nadie: no existe ninguna tabla que la una con una persona (los ids no se reutilizan). Por eso sirven la retención y los clientes perdidos, y por eso los hechos no se tocan.
+- **Validar con el asesor (#214):** que un número con historial y sin ficha detrás se considera anónimo. Si no, la alternativa es poner la referencia a NULL al borrar la ficha (conmutador en configuración); se pierde la retención de esos clientes, y los meses y años ya cerrados no cambian porque están congelados.
+- **Nombres en «Mejores clientes»:** vienen de `client.name` operacional; una ficha ya borrada sale como «Cliente anonimizado».
 - **Exportación (#223):** tras autenticar al cliente, se entrega lo de la base operacional (su reserva, ficha, casilla de recordatorios) y lo del almacén que lleve su `client_ref` (`fact_booking`, `fact_booking_service`, `fact_reminder` y sus filas de `sum_client_month`).
-- **Supresión (#224):** 1) se cancelan sus reservas futuras y se esperan los correos de cancelación, que necesitan sus datos de contacto; 2) se comprueba que el ETL copió todas sus reservas; 3) se borran sus reservas operacionales; 4) se anonimiza su ficha. Sus estadísticas quedan en el almacén.
+- **Supresión (#224):** 1) se cancelan sus reservas futuras y se esperan los correos de cancelación, que necesitan sus datos de contacto; 2) se comprueba que el ETL copió todas sus reservas; 3) se borran sus reservas operacionales; 4) se borra su ficha. Sus estadísticas quedan en el almacén.
 - Las consultas de un negocio sobre sus propios datos no aplican k≥5; solo lo harían los agregados entre negocios, si algún día existen.
 - Plazos: `docs/retention.md`.
 
@@ -163,7 +163,7 @@ Todo el dashboard sale de resúmenes y de la caché. Lo más caro son los client
 
 ## Decisiones abiertas
 
-- **Asesor (#214):** que la referencia anonimizada es anónima; los 24 meses de inactividad; que la reserva no es documento contable.
+- **Asesor (#214):** que la referencia sin ficha es anónima; los 24 meses de inactividad; que la reserva no es documento contable.
 - **Histórico del backoffice de más de 18 meses:** confirmar con el dueño que le basta con las estadísticas.
 - **Origen y «no presentado»:** aprobar las dos columnas nuevas y cómo las rellena el frontend.
 - **Rangos máximos** y tamaño de caché: se fijan con datos reales en #222.

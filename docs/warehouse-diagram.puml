@@ -21,7 +21,7 @@ package "booking_dw" {
     price
     duration_min
     lead_minutes
-    client_ref : seudónimo; anónimo al anonimizar la ficha
+    client_ref : seudónimo; anónimo al borrar la ficha
   }
   entity fact_booking_service
   entity dim_local
