@@ -16,7 +16,7 @@ import pytest
 import pytz
 import redis
 
-from tests.integration.services.conftest import TEST_ENV
+from tests.integration.services.conftest import TEST_ENV, WORKER_ENV
 from tests.integration.services.config_integration import (build_app, db_execute, db_query, delete_test_locals, mint_admin_token,
                                                            remove_public_folders)
 from tests.configure_local_base import configure
@@ -25,7 +25,13 @@ pytestmark = pytest.mark.services
 
 ENTRY = 'tests.integration.services.worker_app_reminders.celery'
 LOGS = os.path.join(os.getcwd(), 'tests', 'integration', 'services')
-REMINDER_ENV = {**TEST_ENV, 'FLASK_DEBUG': '1', 'EMAIL_TEST_MODE': 'True', 'REMINDER_ENABLED': 'True',
+def succeeded_count(text, task):
+    """Tareas terminadas con éxito según los logs JSON del worker (`task.finished`, #216): ya no existe la línea `Task x[id] succeeded` de Celery."""
+    return sum(1 for line in text.splitlines()
+               if '"event":"task.finished"' in line and '"state":"SUCCESS"' in line and re.search(rf'"task":"[^"]*{task}"', line))
+
+
+REMINDER_ENV = {**TEST_ENV, **WORKER_ENV, 'FLASK_DEBUG': '1', 'EMAIL_TEST_MODE': 'True', 'REMINDER_ENABLED': 'True',
                 'REMINDER_SETTINGS_CACHE_SECONDS': '1', 'REMINDER_SWEEP_PAUSE_MS': '0'}
 
 
@@ -163,7 +169,7 @@ def test_each_queue_is_consumed_only_by_its_own_worker(app, procs, celery_worker
 
     worker = reminders_worker(procs)
     wait_until(lambda: queue_length() == 0, 30, 'el worker de recordatorios no consumió su cola')
-    wait_until(lambda: len(re.findall(r'send_reminder_task\[.*\] succeeded', worker.text())) == 3, 30,
+    wait_until(lambda: succeeded_count(worker.text(), 'send_reminder_task') == 3, 30,
                'el worker de recordatorios no terminó las 3 tareas:\n' + worker.text()[-1500:])
 
 
@@ -187,7 +193,7 @@ def test_a_saturated_reminders_worker_does_not_delay_the_booking_tasks(app, loca
     from celery_app.tasks import check_booking_status, send_reminder_task
     worker = reminders_worker(procs)
     app.extensions['celery'].send_task('tests.integration.services.worker_app_reminders.slow_reminder', args=(25,), queue='reminders')
-    wait_until(lambda: 'slow_reminder' in worker.text() and 'received' in worker.text(), 20, 'el worker no recibió la tarea lenta')
+    wait_until(lambda: 'slow_reminder started' in worker.text(), 20, 'el worker no recibió la tarea lenta')
     for _ in range(100):
         send_reminder_task.apply_async((987654321,))
     booking_id = create_pending_booking(app, local)
@@ -195,7 +201,7 @@ def test_a_saturated_reminders_worker_does_not_delay_the_booking_tasks(app, loca
     check_booking_status.delay(booking_id)
     finished = wait_until(lambda: booking_status(booking_id) == 'X', 15, 'el worker de emails se retrasó con el de recordatorios saturado')
 
-    assert 'slow_reminder' not in ''.join(re.findall(r'.*succeeded.*', worker.text()))  # sigue ocupado: la comprobación fue concurrente
+    assert succeeded_count(worker.text(), 'slow_reminder') == 0  # sigue ocupado: la comprobación fue concurrente
     assert queue_length() > 0
     assert app.test_client().get('/health').json == {'status': 'ok'}
     assert finished is not None
@@ -239,7 +245,7 @@ def test_two_beats_on_the_same_database_send_a_reminder_once(app, local, procs, 
         assert worker.text().count(f"Reminder '{reminder_id}' sent.") == 1
         for beat in beats:  # los dos beats programaron barridos de verdad
             assert beat.text().count('Sending due task') >= 3
-        sweeps = len(re.findall(r'reminder_sweep\[.*\] succeeded', worker.text()))
+        sweeps = succeeded_count(worker.text(), 'reminder_sweep')
         assert sweeps >= 6, sweeps  # más barridos que beats: todos concurrentes, un solo recordatorio
     finally:
         db_execute("DELETE FROM booking WHERE uuid_log = 'isolation-test'")
