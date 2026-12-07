@@ -57,6 +57,11 @@ EVENTS = {
     'purge.failed': 'Un paso de la purga falló, con traceback; los demás pasos siguen (data: step).',
     'purge.disabled': 'La tarea diaria de purga se omitió porque PURGE_ENABLED está apagado.',
 
+    # Almacén de datos
+    'warehouse.done': 'Una ejecución del ETL del almacén terminó (data: bookings, reminders, batches, days_rebuilt, reconciled_deleted, periods_frozen, backfill, duration_ms).',
+    'warehouse.failed': 'El ETL del almacén falló, con traceback; la siguiente ejecución continúa desde la última marca confirmada.',
+    'warehouse.disabled': 'La tarea del ETL se omitió porque WAREHOUSE_ENABLED está apagado.',
+
     # El propio sistema de logs
     'log.dropped': 'La cola de logs se llenó y se descartaron líneas (data: dropped).',
     'app.exception': 'Excepción capturada y tratada en el código, con su traceback (error.stack).',

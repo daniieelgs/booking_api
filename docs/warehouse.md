@@ -1,6 +1,6 @@
 # Almacén de datos (warehouse)
 
-Diseño del almacén de datos para estadísticas e histórico (#221, programa #212). Es un **diseño**: el esquema y el ETL se construyen en #222 y la API en #246. Cuando se implemente, este documento pasa a describir lo que existe.
+Diseño del almacén de datos para estadísticas e histórico (#221, programa #212). El esquema y el ETL están implementados en #222 (`helpers/WarehouseSchema.py`, `helpers/WarehouseEtl.py`); la API `/stats` es #246. La sección «Implementación y operación» dice qué existe y en qué se aparta del diseño inicial.
 
 Diagrama: `docs/warehouse-diagram.puml`.
 
@@ -44,23 +44,25 @@ Otro esquema, `booking_dw`, en la **misma MariaDB** del primario (los dos servid
 
 El precio y la duración se **congelan al cerrar la reserva** (estado `D`/`X`) con el catálogo vigente en ese momento: un cambio posterior de tarifa no reescribe el histórico. La casilla de recordatorios se copia a `fact_booking` porque `reminder_consent` se borra con su reserva.
 
-**Dimensiones:** `dim_local`, `dim_service` (nombre y precio vigentes, con baja lógica), `dim_worker` (con baja lógica), `dim_date` (día, mes, año, día de semana), `dim_status`, `dim_client` (`client_ref`, `local_id`, primera y última reserva, **sin** nombre ni teléfono).
+**Dimensiones:** `dim_service` y `dim_worker` (nombre y precio vigentes; el nombre del trabajador es del empleado, no del cliente) y `dim_client` (`client_ref`, primera y última reserva activa, **sin** nombre ni teléfono). El local, la fecha y el estado no necesitan tabla propia: `local_id` va en todas las filas, el día, la hora y el día de la semana se guardan en el hecho y el estado es una letra.
 
-**Resúmenes** (lo que lee la API; los mantiene el ETL, no son vistas porque MariaDB no las materializa):
+**Resúmenes** (lo que lee la API; los mantiene el ETL, no son vistas porque MariaDB no las materializa). Casi todos tienen **grano día**: el ETL reconstruye los días afectados por cada lote, lo que lo hace idempotente, y la API agrupa por semana, mes o año al leer (cientos de filas por local y año, no miles). `worker_id = 0` es «sin asignar».
 
 | Tabla | Grano | Métricas |
 |---|---|---|
-| `sum_day` | local, día, trabajador | reservas activas, canceladas, no presentadas, ingresos, minutos reservados, ingresos perdidos |
-| `sum_hour` | local, día de semana, hora | reservas activas, minutos reservados y minutos de apertura (para valles y picos) |
+| `sum_day` | local, día, trabajador | reservas activas, canceladas, ingresos, minutos reservados |
+| `sum_hour` | local, día, hora | reservas activas y minutos (valles y picos; el día de la semana va en la fila) |
 | `sum_service_day` | local, día, servicio | reservas, ingresos, minutos |
-| `sum_worker_service_month` | local, mes, trabajador, servicio | reservas, ingresos (especialidad de cada empleado) |
-| `sum_service_pair_month` | local, mes, servicio A, servicio B | veces reservados juntos |
+| `sum_worker_service_day` | local, día, trabajador, servicio | reservas, ingresos (especialidad de cada empleado) |
+| `sum_service_pair_day` | local, día, servicio A, servicio B | veces reservados juntos |
 | `sum_status_day` | local, día, estado | reservas |
-| `sum_capacity_day` | local, día, trabajador | minutos de apertura (horario menos días cerrados), para la ocupación histórica exacta |
-| `sum_origin_month` | local, mes, origen | reservas, ingresos, cancelaciones |
-| `sum_reminder_day` | local, día, canal, estado | recordatorios enviados; reservas con casilla aceptada y no aceptada |
-| `sum_month_clients` | local, mes | clientes distintos, nuevos, recurrentes y perdidos, **congelados** al cerrar el mes; igual por año |
-| `sum_client_month` | local, mes, `client_ref` | reservas e ingresos del cliente; para clasificaciones («Mejores clientes») |
+| `sum_capacity_day` | local, día, trabajador | minutos de apertura (horario menos días cerrados), para la ocupación exacta |
+| `sum_reminder_day` | local, día, canal, estado | recordatorios |
+| `sum_consent_day` | local, día, consentimiento | reservas con casilla aceptada, no aceptada o sin dato |
+| `sum_client_month` | local, mes, `client_ref` | reservas e ingresos del cliente; para «Mejores clientes» |
+| `sum_period_clients` | local, mes o año | clientes distintos, nuevos y recurrentes, **congelados** al cerrar el periodo |
+
+Los orígenes de la reserva y las ausencias (`sum_origin_*`, estado `N`) se añadirán con #248 y #249: hoy no hay dato que resumir.
 
 Semana, mes, año y «total» se obtienen sumando días o meses, nunca recorriendo `fact_booking`. Los clientes distintos no se suman (un cliente repite entre meses), por eso se congelan por mes y año.
 
@@ -79,6 +81,28 @@ Semana, mes, año y «total» se obtienen sumando días o meses, nunca recorrien
 - **Cierre de mes y de año**: cuando todas las reservas del periodo están cerradas, se congelan los clientes distintos, nuevos, recurrentes y perdidos. Borrar clientes después no cambia el histórico.
 - **Aislado como el recordatorio**: contenedor `warehouse-worker` con pool pequeño, `READ COMMITTED` y `max_statement_time` (ver `docs/reminders.md`).
 - **Verificación antes de borrar** (#220): una reserva solo es candidata si su fila en `fact_booking` existe y coincide en estado, importe y hora. Con 18 meses de margen, el ETL va muy por delante del borrado.
+
+## Implementación y operación (#222)
+
+**Qué hay.** Esquema en SQLAlchemy Core (`helpers/WarehouseSchema.py`) y su SQL versionado (`docs/migrations/warehouse-M1-schema.sql`, generado con `scripts/warehouse_schema_sql.py`; un test comprueba que no divergen). ETL en `helpers/WarehouseEtl.py`, tarea `warehouse_etl` en la cola `warehouse`, worker y beat propios en los dos `docker-compose` (`warehouse-worker`, `warehouse-beat`, `make_celery_warehouse.py`). Un test recorre el esquema y falla si una columna parece un dato personal del cliente, y otro comprueba que ningún valor personal llega al almacén.
+
+**Cómo funciona.**
+- Marca de avance `(datetime_updated, id)` en `etl_state`; cada ejecución reprocesa `WAREHOUSE_OVERLAP_MINUTES` (10) por detrás para no perder una transacción que confirmó tarde. Todo es `upsert` por `(local_id, booking_id)`.
+- **Backfill** la primera vez (sin marca): recorre `booking` por `id`, en lotes de `WAREHOUSE_BATCH`, y continúa donde se quedó si se corta. Al terminar, la marca incremental queda en el máximo de `datetime_updated` visto antes de empezar.
+- Un lote = una transacción en el almacén (hechos, resúmenes y marca juntos): si falla, no queda a medias. Solo se hace `SELECT` en la base operacional, con `max_statement_time`, y hay una pausa entre lotes.
+- **Capacidad:** se calcula con el horario y los trabajadores **actuales** (no hay histórico de horarios); se refresca de hace 7 días a 60 por delante y los días anteriores quedan como se calcularon. El primer ETL la rellena desde la primera reserva.
+- **Congelado:** un mes o año se congela cuando terminó hace más de 7 días y no se vuelve a tocar.
+- **Borrados a mano:** dentro de `WAREHOUSE_RECONCILE_DAYS` (30) una reserva que ya no existe en `booking` se marca cancelada (`source_deleted`). Fuera de esa ventana no se toca: ahí desaparece por la retención (#220) y su hecho **debe** quedarse.
+- **#220** usa `verified_booking_ids(...)`: solo se borra una reserva cuyo hecho esté copiado con el mismo estado y hora.
+
+**Activarlo (dueño, primero en el secundario, fuera del horario de apertura).**
+1. Aplicar `warehouse-M1-schema.sql` (cuenta con DDL) y `warehouse-M2-booking-indexes.sql` en el primario; dar al usuario de la API `GRANT SELECT, INSERT, UPDATE, DELETE ON booking_dw.*` (sin contraseñas en ningún sitio).
+2. `WAREHOUSE_DATABASE_URI` (esquema `booking_dw`) y `WAREHOUSE_ENABLED=True`; reiniciar el beat. Con ambos apagados no se programa nada.
+3. Ensayar antes con `run_etl(dry_run=True)`: cuenta lo pendiente y no escribe.
+4. Vigilar el evento `warehouse.done` (`duration_ms`, `bookings`, `batches`) y `warehouse.failed`; la primera ejecución es el backfill y puede necesitar varias pasadas.
+5. Apagar: `WAREHOUSE_ENABLED=False` y reiniciar el beat. El almacén se puede borrar entero y reconstruir con el backfill.
+
+**Aún no hecho (otras issues).** La API `/stats` (#246); medir con volumen sintético (5 años) antes de fijar los rangos máximos; las entradas del mapa de datos para las tablas con `client_ref` y la exportación de lo del almacén (#223); y el nivel de servicios (MariaDB real) de este ETL: los tests actuales usan SQLite en memoria para los dos motores, así que `ON DUPLICATE KEY UPDATE` y el `max_statement_time` solo se han comprobado compilando, no ejecutando.
 
 ## Privacidad
 

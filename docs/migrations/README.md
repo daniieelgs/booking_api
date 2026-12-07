@@ -48,6 +48,15 @@ Es idempotente (repetirlo no cambia nada), trabaja por lotes con una transacció
 
 Los ficheros usan `IF NOT EXISTS`, así que se pueden reaplicar. La única sentencia que no lo admite es la FK de `booking` (M3): si ya existe, MariaDB devuelve `ERROR 1005 ... errno: 121 "Duplicate key on write or update"`, que se puede ignorar.
 
+## Almacén de datos (#222)
+
+| Fichero | Contenido | Depende de |
+|---|---|---|
+| `warehouse-M1-schema.sql` | esquema `booking_dw` (generado por `scripts/warehouse_schema_sql.py`) | — |
+| `warehouse-M2-booking-indexes.sql` | `booking(datetime_updated, id)` y `booking(worker_id, datetime_init)` | — |
+
+Aditivo. **M2 va en el primario antes de activar el ETL** (el secundario comparte la BD); M1 con una cuenta con DDL y el `GRANT` sobre `booking_dw` para el usuario de la API (ver el encabezado del fichero). Detalle en `docs/warehouse.md`.
+
 ## Cómo se verifican
 
 Escritos contra el esquema de producción (`local.id` es `CHAR(32)`).
