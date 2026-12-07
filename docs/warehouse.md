@@ -14,8 +14,8 @@ Diagrama: `docs/warehouse-diagram.puml`.
 
 Otro esquema, `booking_dw`, en la **misma MariaDB** del primario (los dos servidores ya la comparten). Cuenta, pool y `max_statement_time` propios, y la URI en `WAREHOUSE_DATABASE_URI` (se lee de `globals.py`), de modo que moverlo a otro servidor o a una réplica es un cambio de configuración.
 
-- Cuenta de escritura (solo el ETL): `INSERT/UPDATE/DELETE` sobre `booking_dw` y `SELECT` sobre las tablas operacionales que lee.
-- Cuenta de lectura (la API): solo `SELECT` sobre `booking_dw`, nada del esquema operacional.
+- **Mismo usuario de BD que la API (`booking`)**: se le concede acceso a `booking_dw` (`GRANT` sobre ese esquema), sin cuentas nuevas ni credenciales extra. Consecuencia asumida: la API y el ETL comparten permisos, así que la separación lectura/escritura se garantiza en el código (la API solo hace `SELECT` en `booking_dw`; solo el ETL escribe) y no con permisos de BD. Si más adelante se mueve el almacén a otro servidor o se quiere endurecer, se crean dos cuentas y solo cambia la URI.
+- La API y el ETL usan **conexiones y pools distintos** al almacén, aunque el usuario sea el mismo.
 - Todo cambio de esquema es **aditivo** y va en `docs/migrations/` (BD compartida por dos servidores).
 
 ## Modelo (estrella multi-negocio)
@@ -42,9 +42,19 @@ El precio y la duración se **congelan al cerrar la reserva** (estado `D`/`X`) y
 | `sum_service_day` | local, día, servicio | reservas, ingresos |
 | `sum_status_day` | local, día, estado | reservas |
 | `sum_capacity_day` | local, día, trabajador | minutos de apertura (horario menos días cerrados), para la ocupación histórica exacta |
-| `sum_month_clients` | local, mes | clientes distintos y clientes recurrentes, **congelados** al cerrar el mes |
+| `sum_month_clients` | local, mes | clientes distintos y clientes recurrentes, **congelados** al cerrar el mes; el mismo cálculo se congela por año al cerrarlo |
+| `sum_client_month` | local, mes, `client_ref` | reservas activas e ingresos del cliente en el mes; solo para clasificaciones («Mejores clientes»). Al borrar al cliente se borran sus filas (no afecta a los totales, que están en `sum_day`) |
 
-Semana, mes, año y «total» se obtienen sumando días o meses, nunca recorriendo `fact_booking`. Las **vistas** (`v_*`) solo sirven de interfaz estable y de capa de permisos sobre estas tablas.
+Semana, mes, año y «total» se obtienen sumando días o meses, nunca recorriendo `fact_booking`. Los clientes distintos no se pueden sumar (un cliente repite entre meses), por eso se congelan por mes y por año.
+
+### Vistas e índices
+
+- **Vistas en el almacén:** no mejoran el rendimiento (MariaDB no las materializa). Solo se crean como interfaz estable (`v_*`) sobre los resúmenes, para poder cambiar las tablas sin tocar la API. Lo que acelera son las tablas resumen.
+- **Índices en el almacén:** clave primaria o única de cada resumen empezando por `local_id` + fecha, y en `fact_booking` `(local_id, datetime_init)`, `(local_id, client_ref, datetime_init)` y la única `(local_id, booking_id)`.
+- **Índices nuevos en la base transaccional** (aditivos, SQL en `docs/migrations/`; encaja con #203):
+  - `booking(datetime_updated)`: el ETL lee por esa columna cada pocos minutos; sin índice sería un recorrido completo de la tabla.
+  - `booking(worker_id, datetime_init)`: lo pedía el informe del pico de latencia para las lecturas operacionales de agenda; es independiente de las estadísticas.
+  Todo lo demás sale del almacén y no necesita más índices operacionales. Las **vistas** (`v_*`) solo sirven de interfaz estable y de capa de permisos sobre estas tablas.
 
 ## Cómo se llena (ETL, #222)
 
@@ -88,7 +98,7 @@ Solo datos; el frontend dibuja. Nueva familia `/stats` (blueprint propio), con l
 | Por peluquero | `sum_day` por trabajador |
 | Estados | `sum_status_day` |
 | Días de la semana y horas | `sum_day` por día de semana y `sum_hour` |
-| Mejores clientes (con nombre) | `fact_booking` por `client_ref` del periodo + nombre de `client` |
+| Mejores clientes (con nombre) | `sum_client_month` (los 8 primeros del periodo) + nombre en `client` (ver abajo) |
 | Mejor día | `sum_day` máximo del periodo |
 | Reservas por día trabajado | reservas / días con reservas |
 | Duración media | `sum_day` minutos / reservas |
@@ -96,6 +106,29 @@ Solo datos; el frontend dibuja. Nueva familia `/stats` (blueprint propio), con l
 | % de clientes recurrentes | `sum_month_clients` |
 
 Más allá de la pantalla actual, el modelo permite: tasa de cancelación por servicio o peluquero, ocupación por trabajador, retención de clientes, ingresos por hora punta y evolución interanual.
+
+### Cómo salen los «Mejores clientes» sin datos personales en el almacén
+
+1. La API pide al almacén los 8 `client_ref` con más reservas (a igualdad, más ingresos) del periodo, sumando `sum_client_month`: pocas filas por cliente y mes, con índice `(local_id, mes)`.
+2. Con esos 8 ids hace **una** consulta a la base operacional: `SELECT id, name FROM client WHERE id IN (...) AND local_id = ?` (clave primaria, 8 filas).
+3. Une los resultados en la aplicación. Si el cliente ya no existe, se muestra «Cliente anonimizado» (en la práctica no aparece, porque se borran sus filas de `sum_client_month`).
+
+Son dos consultas pequeñas y no un `JOIN` entre esquemas: así el almacén sigue siendo movible a otro servidor. Se cachea con el resto del dashboard.
+
+### Límites que impone no guardar los datos del cliente
+
+- **Clientes borrados:** sus reservas siguen contando en reservas, ingresos y demás totales, pero dejan de aparecer en «Mejores clientes» y en los clientes distintos de rangos libres (se calculan con la referencia que queda). Los meses y años ya cerrados no cambian porque están congelados.
+- **Clientes distintos y recurrentes en rangos libres** (por ejemplo, del 10 al 25): se calculan sobre `fact_booking`, acotado por rango máximo, y pueden quedarse cortos en los clientes ya borrados. Los periodos naturales (mes y año cerrados) son exactos.
+- **Sin historial por persona:** no hay ficha de un cliente ni búsqueda por nombre o teléfono en el almacén; eso es operacional y solo cubre los últimos 12 meses.
+- **Reservas sin cliente** (sin `client_id`) cuentan en todo, salvo en clientes distintos y mejores clientes.
+- **Nombre:** es el más reciente de `client.name`, no el de cada reserva.
+- **Cohortes y retención de largo plazo** (por ejemplo, cuántos clientes de 2026 vuelven en 2028) quedan limitadas a lo que el cliente conserve activo: más allá de X meses sin actividad no hay identidad con la que enlazar. Sí se pueden hacer con clientes activos.
+
+Todo lo que muestra hoy la pantalla Estadísticas se puede dar con estas limitaciones.
+
+### Velocidad esperada
+
+Todo el dashboard sale de resúmenes (decenas o pocos cientos de filas por petición) y del caché. Los dos puntos más caros son los clientes distintos de un rango libre y los mejores clientes de un periodo largo; por eso existen los congelados y `sum_client_month`. Es una estimación de diseño, no una medición: #222 debe medir con un volumen sintético (por ejemplo, 5 años de un negocio con varios miles de reservas al año) antes de dar el diseño por válido.
 
 ## Protección del servidor
 

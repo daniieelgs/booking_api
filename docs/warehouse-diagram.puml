@@ -35,6 +35,7 @@ package "booking_dw" {
   entity sum_status_day
   entity sum_capacity_day
   entity sum_month_clients
+  entity sum_client_month
 }
 
 booking ..> fact_booking : ETL incremental
@@ -50,6 +51,7 @@ fact_booking ..> sum_hour
 fact_booking ..> sum_service_day
 fact_booking ..> sum_status_day
 fact_booking ..> sum_month_clients : congelado al cerrar el mes
+fact_booking ..> sum_client_month
 dim_worker ..> sum_capacity_day : horario menos días cerrados
 
 note bottom of sum_day
