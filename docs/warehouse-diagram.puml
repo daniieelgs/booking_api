@@ -21,7 +21,7 @@ package "booking_dw" {
     price
     duration_min
     lead_minutes
-    client_ref : seudónimo, NULL al borrar el cliente
+    client_ref : seudónimo; anónimo al anonimizar la ficha
   }
   entity fact_booking_service
   entity dim_local
@@ -36,6 +36,12 @@ package "booking_dw" {
   entity sum_capacity_day
   entity sum_month_clients
   entity sum_client_month
+  entity sum_hour_extra as "sum_worker_service_month
+sum_service_pair_month
+sum_origin_month
+sum_reminder_day"
+  entity fact_reminder
+  entity dim_client
 }
 
 booking ..> fact_booking : ETL incremental
@@ -52,6 +58,10 @@ fact_booking ..> sum_service_day
 fact_booking ..> sum_status_day
 fact_booking ..> sum_month_clients : congelado al cerrar el mes
 fact_booking ..> sum_client_month
+fact_booking ..> sum_hour_extra
+fact_booking }o--o| dim_client
+fact_reminder }o--|| fact_booking
+fact_reminder ..> sum_hour_extra
 dim_worker ..> sum_capacity_day : horario menos días cerrados
 
 note bottom of sum_day
