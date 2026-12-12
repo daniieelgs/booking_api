@@ -19,6 +19,8 @@ def main(argv=None):
     parser.add_argument('--local', default=None, help='id del local (por defecto, el primero con SMTP)')
     args = parser.parse_args(argv)
 
+    # `globals` primero: carga el .env de pruebas (con STAGING_EMAIL_ALLOWLIST) en el entorno, igual que en la API; sin esto la lista llega vacía.
+    import globals  # noqa: F401
     from helpers.StagingGuard import email_allowed, is_staging
     if not is_staging():
         print('Solo se ejecuta con STAGING_MODE: en producción enviaría un email real.', file=sys.stderr)
