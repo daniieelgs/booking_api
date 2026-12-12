@@ -259,7 +259,9 @@ class TestComposeAndScripts(unittest.TestCase):
 
     def test_the_script_refuses_to_run_on_the_primary_and_never_touches_the_primary_ports(self):
         text = (ROOT / 'scripts/staging.sh').read_text(encoding='utf-8')
-        self.assertIn('docker-database-1', text)
+        # El secundario también tiene docker-database-1 (comprobado en el servidor real): no puede ser la señal de "esto es el primario".
+        self.assertIn('docker-backup-1', text)
+        self.assertNotIn("grep -qx 'docker-database-1'", text)
         self.assertNotIn('3307', text)
 
 
