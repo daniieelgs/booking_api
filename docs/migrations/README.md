@@ -57,6 +57,10 @@ Los ficheros usan `IF NOT EXISTS`, así que se pueden reaplicar. La única sente
 
 Aditivo. **M2 va en el primario antes de activar el ETL** (el secundario comparte la BD); M1 con una cuenta con DDL y el `GRANT` sobre `booking_dw` para el usuario de la API (ver el encabezado del fichero). Detalle en `docs/warehouse.md`.
 
+## Orden de aplicación
+
+`order.txt` lista todas las migraciones en el orden en que se aplican; lo usa `scripts/staging.sh` para ensayarlas sobre una réplica de producción (`docs/staging.md`) y `tests/unit/test_staging.py` falla si un `.sql` nuevo no está en la lista.
+
 ## Cómo se verifican
 
 Escritos contra el esquema de producción (`local.id` es `CHAR(32)`).

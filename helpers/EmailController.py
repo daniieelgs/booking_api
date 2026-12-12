@@ -12,6 +12,7 @@ from globals import log_exception
 from globals import DEFAULT_LOCATION_TIME, EMAIL_CANCELLED_PAGE, EMAIL_CONFIRMATION_PAGE, EMAIL_CONFIRMED_PAGE, EMAIL_REMINDER_PAGE, EMAIL_UPDATED_PAGE, KEYWORDS_PAGES, DEBUG, EmailType, get_fqdn_cache, log
 from helpers.DatetimeHelper import longDateEs, naiveToAware, now, relativeDayEs
 from helpers.LogSanitizer import mask_email
+from helpers.StagingGuard import email_allowed
 from helpers.path import generatePagePath
 from helpers.security import decrypt_str
 from models.booking import BookingModel
@@ -29,6 +30,11 @@ def generate_message_id(domain):
     return f"<{int(time.time())}.{get_fqdn_cache()}@{domain}>"
 
 def send_mail(smtp_mail, smtp_user, smtp_passwd, smtp_host, smtp_port, to, subject, domain, content, type, name = None, _uuid = None) -> bool:
+
+    # Modo de pruebas (#252): datos y SMTP reales, pero solo se entrega a la lista permitida. El resto se da por enviado (sin reintentos).
+    if not email_allowed(to):
+        log(f"Staging mode: mail to {mask_email(to)} not delivered (not in STAGING_EMAIL_ALLOWLIST).", uuid=_uuid, event='email.staging_blocked')
+        return True
 
     log(f"Sending mail to {mask_email(to)}...", uuid=_uuid)
     log(f"Host: {smtp_host}:{smtp_port}. Subject: {subject}", uuid=_uuid)

@@ -20,6 +20,8 @@
 #   --network NAME      docker network of the secondary's app stack (default docker_default)
 #   --name NAME         container name                           (default booking-db-promoted)
 #   --plan-only         only show what would be restored and exit (safe, changes nothing)
+#   --existing          do NOT create a container: restore into the already running, EMPTY MariaDB container --name (used by
+#                       scripts/staging.sh, which owns its database container; refuses if the application database has any table)
 #   --yes               do not ask for confirmation
 set -euo pipefail
 
@@ -29,9 +31,9 @@ REPO_ROOT="$(pwd)"
 hostpath() { (cd "$1" && { pwd -W 2>/dev/null || pwd; }); }
 
 AGE_KEY=""; BACKUPS_DIR="/home/dbbackup/incoming"; ENV_FILE="db/.env"; NETWORK="docker_default"
-NAME="booking-db-promoted"; PLAN_ONLY=0; YES=0
+NAME="booking-db-promoted"; PLAN_ONLY=0; YES=0; EXISTING=0
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --age-key)     AGE_KEY="${2:-}"; shift 2 ;;
@@ -40,6 +42,7 @@ while [ $# -gt 0 ]; do
     --network)     NETWORK="${2:-}"; shift 2 ;;
     --name)        NAME="${2:-}"; shift 2 ;;
     --plan-only)   PLAN_ONLY=1; shift ;;
+    --existing)    EXISTING=1; shift ;;
     --yes)         YES=1; shift ;;
     -h|--help)     usage 0 ;;
     *) echo "Unknown option: $1" >&2; usage 2 ;;
@@ -85,11 +88,18 @@ echo
 
 [ "$PLAN_ONLY" = 1 ] && exit 0
 
-if docker container inspect "$NAME" >/dev/null 2>&1; then
-  echo "ERROR: container $NAME already exists. Remove it first (and its volume ${NAME}-data) if you really want to redo the promotion." >&2
-  exit 1
+if [ "$EXISTING" = 1 ]; then
+  [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = "true" ] || { echo "ERROR: --existing needs the container $NAME running" >&2; exit 1; }
+  # Never load a dump over data: the target must have no table in the application database.
+  tables="$(docker exec "$NAME" sh -c 'mysql -h127.0.0.1 --protocol=TCP -uroot -p"$MYSQL_ROOT_PASSWORD" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=\"$MYSQL_DATABASE\""' 2>/dev/null)"     || { echo "ERROR: cannot query $NAME (root password or database not ready)" >&2; exit 1; }
+  [ "$tables" = "0" ] || { echo "ERROR: $NAME already has $tables table(s) in its application database; --existing only restores into an empty one." >&2; exit 1; }
+else
+  if docker container inspect "$NAME" >/dev/null 2>&1; then
+    echo "ERROR: container $NAME already exists. Remove it first (and its volume ${NAME}-data) if you really want to redo the promotion." >&2
+    exit 1
+  fi
+  docker network inspect "$NETWORK" >/dev/null 2>&1 || { echo "ERROR: docker network $NETWORK not found (use --network)" >&2; exit 1; }
 fi
-docker network inspect "$NETWORK" >/dev/null 2>&1 || { echo "ERROR: docker network $NETWORK not found (use --network)" >&2; exit 1; }
 
 if [ "$YES" != 1 ]; then
   read -r -p "Start $NAME and restore this backup into it? [y/N] " answer
@@ -104,6 +114,7 @@ decrypt_stream() {
 
 SQL_NOBINLOG='SET SESSION sql_log_bin=0'
 
+if [ "$EXISTING" != 1 ]; then
 echo "Starting $NAME ..."
 docker run -d --name "$NAME" --restart unless-stopped \
   --network "$NETWORK" --network-alias database-promoted \
@@ -112,6 +123,7 @@ docker run -d --name "$NAME" --restart unless-stopped \
   mariadb:10.5.19 \
   --log-bin=mysql-bin --binlog-format=ROW --binlog-row-image=FULL --server-id=2 --expire-logs-days=7 --sync-binlog=1 \
   >/dev/null
+fi
 
 echo -n "Waiting for the database to accept connections"
 ready=0
@@ -141,6 +153,12 @@ echo
 echo "=== Verification ==="
 docker exec "$NAME" sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE" -t -e "SELECT COUNT(*) AS bookings, MAX(datetime_created) AS newest_booking FROM booking; SELECT COUNT(*) AS locals FROM local;"' \
   || echo "(could not run the verification query; check the data manually)"
+
+if [ "$EXISTING" = 1 ]; then
+  echo
+  echo "=== Database restored into the existing container $NAME ==="
+  exit 0
+fi
 
 cat <<EOF
 

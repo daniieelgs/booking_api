@@ -1,0 +1,65 @@
+# Entorno de pruebas (staging) en el secundario
+
+Ensayo de un despliegue completo (migraciones SQL, código nuevo, purga, ETL, recordatorios) sobre **una réplica de la BD de producción**, sin tocar
+producción. Se levanta en el servidor secundario, se prueba y se borra. Issue #252. Todo lo maneja `scripts/staging.sh`.
+
+## Qué garantiza
+
+| Riesgo | Cómo se evita |
+|---|---|
+| Escribir en la BD real | La BD de pruebas es una **restauración** de la última copia de seguridad que el secundario ya recibe (`docs/db-backups.md`): producción no se consulta ni se conecta. Los contenedores reciben `docker/.env.staging` encima de `/app/.env` (si no, `globals.py`, que carga el `.env` con `override=True`, usaría el del servidor, que apunta al primario) y viven en un proyecto Compose propio (`booking-staging`): otra red, otros volúmenes, sin puertos de BD/Redis publicados. |
+| Que una configuración mal montada acabe apuntando fuera | `STAGING_MODE=1`: si la BD, Redis, el broker de Celery o el almacén no son locales (`database`, `redis`), **ningún proceso arranca** (`helpers/StagingGuard.py`). Además `booking-api.es` resuelve a `127.0.0.1` dentro de los contenedores. |
+| Escribir a clientes reales | Los datos y los ajustes SMTP son los reales, así que `send_mail` solo entrega a `STAGING_EMAIL_ALLOWLIST` (direcciones o `@dominio`); el resto se descarta con el evento `email.staging_blocked`. Sin lista, no sale ningún email. Recordatorios (`REMINDER_ENABLED`), purga (`PURGE_ENABLED`) y la subida de logs a la API de backup van apagados. |
+| Mezclar el entorno de pruebas con el real | Toda respuesta lleva `X-Environment: staging`; logs en `tmpfs`; las imágenes públicas se copian a un volumen propio. |
+| Perder emails o colas pendientes | `up` **solo para la API pública** del secundario (`docker-web-1`): su worker, su beat y su Redis siguen, así que lo que hubiera en cola se entrega igualmente; `up` espera a que las colas se vacíen (`--drain-timeout`). El Redis de pruebas es nuevo y nada lo mezcla con el del secundario. |
+| Ejecutarlo en el primario | `staging.sh` se niega si ve un contenedor `docker-database-1` (la BD de producción). |
+
+## Uso
+
+Desde la raíz del repo en el **secundario**, rama `develop` (o la que se quiera ensayar) ya con `git pull`. La copia cifrada la lee el usuario `dbbackup` y
+la clave privada `age` **no vive en ningún servidor**: tráela tú y bórrala al acabar.
+
+```bash
+scripts/staging.sh check                       # solo mira: imágenes, último dump, estado de la API pública y de las colas
+sudo -E scripts/staging.sh up --age-key /ruta/age_key.txt --allow-email tu@correo.es      # o: DOCKER="sudo docker"
+scripts/staging.sh status
+scripts/staging.sh mailtest --to tu@correo.es  # un email de prueba por el SMTP real de un local
+scripts/staging.sh verify                      # repetir las comprobaciones cuando quieras
+scripts/staging.sh down                        # borra todo lo de pruebas y vuelve a arrancar la API pública
+```
+
+`up` hace, en este orden: aparca `docker-web-1` y espera a que se vacíen las colas → genera `docker/.env.staging*` (el `.env` del servidor sin lo que apunta
+fuera, con contraseñas nuevas al azar) → levanta BD y Redis → restaura el último dump y sus binlogs cerrados (`promote-secondary.sh --existing`; se niega si la
+BD de pruebas no está vacía) → apunta los recuentos → **migra** → levanta API, workers y beats → `verify`. `--sql FILE` sustituye a `--age-key` para cargar un
+volcado en claro (pruebas en local); `--keep-live` no toca la API pública; `--reminders` enciende los recordatorios (solo con una lista de emails permitidos).
+
+Opciones y variables: `scripts/staging.sh --help`. Si algo falla a medias, la API pública puede quedar aparcada: `scripts/staging.sh down` la restablece.
+
+### Acceso
+
+La API escucha en `STAGING_PORT` (5002 por defecto), **sin** reenvío de puertos ni DDNS: `booking-api.ddns.net` no responde mientras dura el ensayo (la API pública
+está parada) y nada de internet llega a pruebas. Desde la red local: `http://booking-api-test.local:5002`. Ese nombre lo resuelves en cada equipo desde el que pruebes
+(`<IP-LAN-del-secundario> booking-api-test.local` en `hosts`, o en el DNS del router), o lo publica el propio secundario con mDNS
+(`avahi-publish -a -R booking-api-test.local <IP>`). Para no exponerla en toda la red: `--port` y `STAGING_BIND=<IP>` en `docker/.env.staging` antes de arrancar.
+
+## Qué comprueba `verify`
+
+- `scripts/smoke_test.sh`: `/health`, `/version` (la de `globals.py`), workers de emails y de recordatorios.
+- Cabecera `X-Environment: staging`.
+- Recuentos **antes y después** de migrar (`booking`, `local`, `worker`, `service`): las migraciones son aditivas, no deben cambiar nada.
+- Las migraciones se aplican **dos veces** (idempotencia), en el orden de `docs/migrations/order.txt`; `tests/unit/test_staging.py` falla si una migración nueva no está en esa lista.
+- Rellenado de clientes, purga y ETL del almacén **en seco** (`--dry-run`), contra los datos reales restaurados: cuántas filas tocarían.
+- Sin `ERROR`/`Traceback` en los logs de los contenedores.
+
+Después se puede ejecutar a mano lo que se quiera (`scripts/warehouse_etl.py --passes 5` para el backfill real del almacén de pruebas, `scripts/purge.py --yes`,
+pruebas de la API con Postman o el frontend apuntado a la URL de pruebas...): es una copia, se borra al final.
+
+## Límites
+
+- **Estado de los datos:** el del último dump más los binlogs ya archivados (hasta ~6 h de retraso respecto al primario). No es una réplica en vivo.
+- **Datos personales:** la BD de pruebas contiene los datos reales de clientes. Es una copia temporal en el mismo servidor que ya guarda el dump cifrado, que se
+  borra con `down` (la clave `age` solo se usa para restaurar; no se deja texto claro en disco). No la dejes montada más de lo necesario.
+- **Imágenes públicas:** se copian del `public/` del secundario; si ese directorio no está al día con el del primario, faltarán imágenes de la galería. No afecta a las pruebas de BD ni de emails.
+- **Servidor web:** igual que el secundario (`flask run`), no Apache + SSL del primario: no ensaya certificados ni `mod_wsgi`.
+- **Reinicio del frontend de respaldo:** mientras dura el ensayo el secundario no hace de respaldo (el frontend verá la URL caída). No lo uses durante una incidencia en el primario.
+- **Tiempos:** una BD en el secundario puede ir más lenta que la del primario; los tiempos de las migraciones son una cota alta, no una medida exacta.
