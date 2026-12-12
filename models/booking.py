@@ -13,6 +13,8 @@ class BookingModel(db.Model):
     __table_args__ = (
         # el barrido de recordatorios filtra por estado y ventana de fecha de la cita
         db.Index('ix_booking_status_datetime_init', 'status_id', 'datetime_init'),
+        db.Index('ix_booking_datetime_updated', 'datetime_updated', 'id'),  # el ETL del almacén lee por aquí (#222)
+        db.Index('ix_booking_worker_datetime_init', 'worker_id', 'datetime_init'),  # agenda de un trabajador por rango
     )
 
     id = db.Column(db.Integer, primary_key=True)

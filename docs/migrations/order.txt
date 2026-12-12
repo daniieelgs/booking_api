@@ -1,0 +1,12 @@
+# Orden de aplicación de las migraciones SQL (una por línea; las que empiezan por # se ignoran).
+# Lo lee scripts/staging.sh y lo vigila tests/unit/test_staging.py: un .sql nuevo en esta carpeta sin línea aquí rompe ese test.
+# Orden = el de los README de cada bloque: purga, recordatorios (M1..M6), almacén (M2 antes que M1). Todas son idempotentes.
+purge-M1-session-token-expiry.sql
+reminders-M1-local-reminder-settings.sql
+reminders-M2-client.sql
+reminders-M3-booking.sql
+reminders-M4-reminder-tables.sql
+reminders-M5-unsubscribe-link.sql
+reminders-M6-excluded-phone.sql
+warehouse-M2-booking-indexes.sql
+warehouse-M1-schema.sql

@@ -52,10 +52,11 @@ class TestBuildRequestMeta(unittest.TestCase):
     def test_uses_the_remote_address_by_default(self):
         self.assertEqual(reports.buildRequestMeta(request())['ip'], '10.0.0.1')
 
-    def test_prefers_the_first_forwarded_address(self):
+    def test_ignores_a_client_supplied_forwarded_address(self):
+        # Regresión #231: la cabecera la manda el cliente; la IP del informe no puede salir de ella
         meta = reports.buildRequestMeta(request({'X-Forwarded-For': '1.2.3.4, 10.0.0.9'}))
 
-        self.assertEqual(meta['ip'], '1.2.3.4')
+        self.assertEqual(meta['ip'], '10.0.0.1')
 
     def test_collects_the_interesting_headers(self):
         meta = reports.buildRequestMeta(request({'User-Agent': 'UA', 'Origin': 'https://a.com', 'Referer': 'https://a.com/x',

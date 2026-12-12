@@ -2,7 +2,6 @@ import os
 import secrets
 import string
 import datetime
-import traceback
 import uuid
 
 import jwt
@@ -10,6 +9,7 @@ import jwt
 from cryptography.fernet import Fernet
 
 
+from globals import log_exception
 from globals import ADMIN_IDENTITY, ADMIN_ROLE, CRYPTO_KEY, DEFAULT_CRYPTO_JWT, JWT_ALGORITHM, LOCAL_ROLE, PASSWORD_SIZE, EXPIRE_TOKEN, EXPIRE_ACCESS, SECRET_JWT
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -51,13 +51,20 @@ def generateTokens(identity, localId, access_token = False, refresh_token = True
        
     user_session_id = UserSessionModel.query.filter_by(user = user_role).first().id
        
-    addAndCommit(*[SessionTokenModel(id = decode_token(token)['token'], jti = decode_token(token)['jti'], local_id = localId, user_session_id = user_session_id, user_id = user_id) for token in saveToken])
+    decoded = [decode_token(token) for token in saveToken]
+    addAndCommit(*[SessionTokenModel(id = d['token'], jti = d['jti'], local_id = localId, user_session_id = user_session_id, user_id = user_id,
+                                     datetime_expires = tokenExpiry(d)) for d in decoded])
     
     if token_fresh and token_refresh: 
         return token_fresh, token_refresh
 
     return token_fresh if token_fresh else token_refresh
  
+def tokenExpiry(decoded):
+    """Caducidad del JWT como UTC naive, o None si el token no caduca (sin `exp`): la purga (#215) nunca borra esos."""
+    exp = decoded.get('exp')
+    return datetime.datetime.fromtimestamp(exp, datetime.timezone.utc).replace(tzinfo = None) if exp is not None else None
+
 def getTokenId(token):
     return decode_token(token)['token']
  
@@ -106,7 +113,7 @@ def check_admin_token(token):
         return id, identity
     
     except Exception as e:
-        traceback.print_exc()
+        log_exception()
         raise e
     
 def check_admin_request(request):

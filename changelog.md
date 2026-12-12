@@ -1,6 +1,10 @@
 
 # Endpoint changelog
 
+- **Todas las respuestas de la API** (logs estructurados, #216) :
+    1. Nueva cabecera de respuesta `X-Request-ID` con el `uuid` del flujo de la petición (expuesta por CORS). Sirve para dar a soporte el identificador exacto de una petición; el servidor siempre lo genera, nunca acepta el del cliente.
+    2. Sin cambios en rutas, cuerpos ni códigos de estado.
+
 - **GET | /health** (recordatorios, #133) :
     1. Sin cambios de contrato (`{"status": "ok|degraded|error|critical"}`, siempre HTTP 200). El estado del worker se calcula solo con los workers de la cola de emails (`priority,default`): el worker de recordatorios (`reminders@host`) no cuenta, ni para dar `ok` si el de emails está caído ni para degradar la API si es él quien cae. Los avisos de recordatorios van al log, no a `/health` (ver `docs/reminders.md`).
 

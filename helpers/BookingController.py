@@ -107,7 +107,7 @@ def getBookings(local_id, datetime_init, datetime_end, status = None, worker_id 
     for booking in bookings:
         if naiveToAware(booking.datetime_end, local.location) < now(local.location) and booking.status != done_status:
             
-            log(f"Setting done status booking '{booking.id}'", uuid=_uuid)
+            log(f"Setting done status booking '{booking.id}'", uuid=_uuid, event='booking.done', booking_id=booking.id)
             
             booking.status = done_status
             try:
@@ -208,7 +208,7 @@ def perform_atomic_booking(redis_connection, local_id, date, exp = MAX_TIMEOUT_W
             
             if str(date) in current_value:
                 pipe.unwatch()
-                log(f"Date {date} already booked.", uuid=uuid)
+                log(f"Date {date} already booked.", uuid=uuid, level='WARNING', event='booking.slot_conflict', local_id=local_id, layer='redis_lock', date=str(date))
                 return False
             
             log(f"Registering booking for local {local_id} on date {date}.", uuid=uuid)
@@ -241,9 +241,10 @@ def waitAndRegisterBooking(local_id, date, max_timeout=MAX_TIMEOUT_WAIT_BOOKING,
         if success:
             log(f"Local {local_id} registered booking for date {date}.", uuid=uuid)
             return uuid
-        log(f"Local {local_id} is overloaded. Retrying in {sleep_time} seconds.", uuid=uuid)
+        log(f"Local {local_id} is overloaded. Retrying in {sleep_time} seconds.", uuid=uuid, level='DEBUG', event='booking.lock_wait', local_id=local_id)
         time.sleep(sleep_time)
 
+    log(f"Local {local_id} stayed overloaded for {max_timeout}s.", uuid=uuid, level='WARNING', event='booking.lock_timeout', local_id=local_id)
     raise LocalOverloadedException(message=f"Local {local_id} is overloaded. Please try again later.")
     
 def unregisterBooking(local_id, date, uuid = None):
@@ -377,6 +378,7 @@ def createOrUpdateBooking(new_booking, local_id: int = None, bookingModel: Booki
             
             if not worker_id:
                 if not force:
+                    log("No worker is free for the requested slot.", level='WARNING', event='booking.slot_conflict', local_id=local_id, layer='database')
                     raise AlredyBookingExceptionException()
                             
                 workers = list(workers)
@@ -488,6 +490,9 @@ def checkTimetableBookings(local_id):
     
     return True
 
+# Evento de log por estado al que pasa una reserva (catálogo en helpers/LogEvents.py)
+STATUS_EVENTS = {CANCELLED_STATUS: 'booking.cancelled', CONFIRMED_STATUS: 'booking.confirmed', PENDING_STATUS: 'booking.pending'}
+
 def cancelBooking(booking: BookingModel, comment = None, session = None, commit = True) -> BookingModel:
     return changeBookingStatus(booking, CANCELLED_STATUS, comment, session = session, commit = commit)
         
@@ -507,6 +512,7 @@ def changeBookingStatus(booking, status_name, comment = None, session = None, co
         booking.status_id = status
         if comment: booking.comment = comment
         addAndCommit(booking, session = session) if commit else addAndFlush(booking, session = session)
+        log(f"Booking status changed to '{status_name}'.", event=STATUS_EVENTS.get(status_name, 'booking.status_changed'), booking_id=booking.id)
         return booking
     except SQLAlchemyError as e:
         rollback()

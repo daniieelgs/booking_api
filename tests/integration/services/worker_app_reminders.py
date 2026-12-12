@@ -8,6 +8,7 @@ import time
 
 from celery import shared_task
 
+from globals import log
 from helpers.ReminderSweep import beat_schedule
 from tests.integration.services.config_integration import build_app
 
@@ -23,5 +24,6 @@ celery.conf.beat_schedule = schedule
 @shared_task(queue='reminders')
 def slow_reminder(seconds):
     """Tarea de prueba que ocupa el worker de recordatorios (simula su saturación)."""
+    log('slow_reminder started')  # marca que lee el test: Celery ya no escribe «received» en los logs JSON (#216)
     time.sleep(seconds)
     return 'done'

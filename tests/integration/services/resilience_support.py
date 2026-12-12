@@ -11,7 +11,7 @@ import redis
 
 from tests.config_test import getUrl
 from tests.configure_local_base import configure
-from tests.integration.services.conftest import TEST_ENV, compose
+from tests.integration.services.conftest import TEST_ENV, WORKER_ENV, compose
 from tests.integration.services.config_integration import (build_app, db_query, delete_test_locals, mint_admin_token,
                                                            redis_client, remove_public_folders)
 
@@ -62,7 +62,7 @@ class Worker:
         self.proc = None
 
     def start(self, timeout=60):
-        env = {**os.environ, **TEST_ENV, 'FLASK_DEBUG': '1', **self.env}
+        env = {**os.environ, **TEST_ENV, **WORKER_ENV, 'FLASK_DEBUG': '1', **self.env}
         self._log = open(self.log_path, 'a')
         self.proc = subprocess.Popen(
             [sys.executable, '-m', 'celery', '-A', self.app_path, 'worker', '-Q', 'priority,default', '--pool=solo',

@@ -12,8 +12,8 @@ from schema import DeleteParams, PublicWorkerListSchema, PublicWorkerSchema, Pub
 from db import addAndCommit, deleteAndCommit, rollback
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy.exc import SQLAlchemyError
-import traceback
 
+from globals import log_exception
 from globals import CONFIRMED_STATUS, DEBUG, PENDING_STATUS
 
 blp = Blueprint('worker', __name__, description='CRUD de trabajadores.')
@@ -101,7 +101,7 @@ class Worker(MethodView):
         try:
             addAndCommit(worker, *work_groups)
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not create the worker.')
             
@@ -210,7 +210,6 @@ class PublicWorkerByID(MethodView):
             workGroupsIds = set([work_group.id for work_group in work_groups])
             workerWorkGroupsIds = set([work_group.id for work_group in worker.work_groups])
             
-            print("work_groups: ", workGroupsIds, "worker.work_groups: ", workerWorkGroupsIds, flush=True)
                     
             if not force and workGroupsIds != workerWorkGroupsIds:
                 bookings = getBookings(get_jwt_identity(), datetime_init=DATETIME_NOW,datetime_end=None, status=[CONFIRMED_STATUS, PENDING_STATUS], worker_id=worker.id)
@@ -228,7 +227,7 @@ class PublicWorkerByID(MethodView):
         
             addAndCommit(worker)
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not update de work group.')
         except LocalNotFoundException as e:
@@ -272,7 +271,7 @@ class PublicWorkerByID(MethodView):
             if force: addAndCommit(*bookings)
             deleteAndCommit(worker)
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not delete the worker.')
         except LocalNotFoundException as e:

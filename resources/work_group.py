@@ -9,9 +9,9 @@ from schema import DeleteParams, PublicWorkGroupWorkerListSchema, PublicWorkGrou
 from db import db, addAndCommit, deleteAndCommit, rollback
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError
-import traceback
 from datetime import datetime
 
+from globals import log_exception
 from globals import CONFIRMED_STATUS, DEBUG, PENDING_STATUS
 
 blp = Blueprint('work_group', __name__, description='CRUD de grupos de trabajo.')
@@ -95,11 +95,11 @@ class WorkGroup(MethodView):
         try:
             addAndCommit(work_group)
         except IntegrityError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(409, message = 'The name is already in use.')
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not create the work group.')
         return work_group
@@ -174,11 +174,11 @@ class WorkGroupByID(MethodView):
         try:
             addAndCommit(work_group)
         except IntegrityError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(409, message = 'The name is already in use.')
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not update de work group.')
         return work_group
@@ -215,7 +215,7 @@ class WorkGroupByID(MethodView):
             
             deleteAndCommit(work_group)
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not delete the work group.')
         except LocalNotFoundException as e:

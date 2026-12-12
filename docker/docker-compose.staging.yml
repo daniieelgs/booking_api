@@ -1,0 +1,98 @@
+# Entorno de PRUEBAS en el servidor secundario (#252, docs/staging.md). Se maneja con scripts/staging.sh; no lo arranques a mano.
+#
+# Proyecto Compose propio (`booking-staging`): red, volúmenes y contenedores propios, sin nada compartido con el stack del secundario ni, por
+# supuesto, con el primario. La BD es una restauración de la última copia de seguridad; Redis, API, workers y beats son nuevos. Nada publica la
+# BD ni Redis; solo la API sale, en STAGING_PORT. Los contenedores no leen el .env del servidor: reciben docker/.env.staging encima de /app/.env
+# (globals.py hace load_dotenv(override=True): sin ese solape ganaría el .env del servidor, que apunta a la BD del primario) y STAGING_MODE
+# hace que el proceso no arranque si algo no es local (helpers/StagingGuard.py).
+x-app: &app
+  image: booking-base
+  restart: unless-stopped
+  environment:
+    - STAGING_MODE=1
+    - TZ=Europe/Madrid
+    - PYTHONDONTWRITEBYTECODE=1
+  # El nombre del primario no resuelve a nada dentro del entorno de pruebas (segunda barrera tras el guard).
+  extra_hosts:
+    - "booking-api.es:127.0.0.1"
+    - "www.booking-api.es:127.0.0.1"
+  volumes:
+    - ..:/app
+    - ./.env.staging:/app/.env:ro
+    # Ni logs ni informes del entorno de pruebas se mezclan con los reales; las imágenes subidas se copian a un volumen (staging.sh).
+    - staging-public:/app/public
+  tmpfs:
+    - /app/private:size=256m
+  depends_on:
+    redis:
+      condition: service_healthy
+    database:
+      condition: service_healthy
+
+services:
+  web:
+    <<: *app
+    image: booking-flask
+    ports:
+      - "${STAGING_BIND:-127.0.0.1}:${STAGING_PORT:-5002}:5000"
+
+  worker:
+    <<: *app
+    command: celery -A make_celery.celery worker --loglevel=info -Q priority,default
+
+  beat:
+    <<: *app
+    command: celery -A make_celery.celery beat --loglevel=info -s /tmp/celerybeat-schedule --pidfile=/tmp/celerybeat.pid
+
+  reminder-worker:
+    <<: *app
+    command: celery -A make_celery.celery worker --loglevel=info -Q reminders -n reminders@%h --concurrency=2 --prefetch-multiplier=1 --max-memory-per-child=262144
+
+  reminder-beat:
+    <<: *app
+    command: celery -A make_celery_reminders.celery beat --loglevel=info -s /tmp/celerybeat-reminders-schedule --pidfile=/tmp/celerybeat-reminders.pid
+
+  warehouse-worker:
+    <<: *app
+    command: celery -A make_celery.celery worker --loglevel=info -Q warehouse -n warehouse@%h --concurrency=1 --prefetch-multiplier=1 --max-memory-per-child=393216
+
+  warehouse-beat:
+    <<: *app
+    command: celery -A make_celery_warehouse.celery beat --loglevel=info -s /tmp/celerybeat-warehouse-schedule --pidfile=/tmp/celerybeat-warehouse.pid
+
+  # Sin `ports` y sin el db/init.sql (el esquema llega con la restauración). Credenciales: docker/.env.staging.db (solo lo ve este contenedor).
+  database:
+    image: mariadb:10.5.19
+    command: --skip-log-bin
+    restart: unless-stopped
+    environment:
+      - TZ=Europe/Madrid
+    env_file:
+      - ./.env.staging.db
+    volumes:
+      - staging-db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h127.0.0.1 --protocol=TCP -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  redis:
+    image: redis:7.2.4-bookworm
+    command: redis-server --requirepass ${REDIS_PASSWORD} --save 60 1 --appendonly yes --appendfsync everysec --loglevel notice --maxmemory 256mb --maxmemory-policy noeviction
+    restart: unless-stopped
+    environment:
+      - TZ=Europe/Madrid
+      - REDISCLI_AUTH=${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - staging-redis:/data
+
+volumes:
+  staging-db:
+  staging-redis:
+  staging-public:

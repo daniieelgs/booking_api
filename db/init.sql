@@ -156,6 +156,8 @@ CREATE TABLE session_token (
     name VARCHAR(30),
     user_id INT,
     datetime_created DATETIME NOT NULL,
+    datetime_expires DATETIME NULL,
+    KEY ix_session_token_datetime_expires (datetime_expires),
     FOREIGN KEY (local_id) REFERENCES local(id) ON DELETE CASCADE,
     FOREIGN KEY (user_session_id) REFERENCES user_session(id)
 );
@@ -277,6 +279,8 @@ CREATE TABLE booking (
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL,
     KEY ix_booking_status_datetime_init (status_id, datetime_init),
+    KEY ix_booking_datetime_updated (datetime_updated, id),
+    KEY ix_booking_worker_datetime_init (worker_id, datetime_init),
     KEY ix_booking_client_id (client_id),
     FOREIGN KEY (status_id) REFERENCES status(id),
     FOREIGN KEY (worker_id) REFERENCES worker(id) ON DELETE CASCADE,

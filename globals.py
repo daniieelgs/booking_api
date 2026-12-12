@@ -3,6 +3,7 @@ from enum import Enum
 import json
 from logging.handlers import TimedRotatingFileHandler
 import socket
+import sys
 import threading
 import traceback
 import uuid
@@ -12,9 +13,12 @@ import os
 
 from flask import Request, Response
 
+from helpers import StagingGuard, StructuredLog
+from helpers.LogSanitizer import describe_request, describe_response
+
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.3.1'
+VERSION = '1.4.4'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -146,6 +150,9 @@ DEFAULT_BACKUP_COUNT_LOG = 3
 DEFAULT_LOGGING_LEVEL = 'INFO'
 DEFAULT_LOGGING_FORMAT = "[%(asctime)s] [%(levelname)s] - %(message)s"
 DEFAULT_LOG_NAME = 'booking_app'
+DEFAULT_LOG_FORMAT = 'json'  # 'json' (servidores) o 'text' (desarrollo)
+DEFAULT_LOG_QUEUE_SIZE = 10000  # líneas en cola antes de descartar (la API nunca se bloquea por el log)
+DEFAULT_LOG_RETENTION_DAYS = 90  # días que se conservan los logs y los informes de error (los purga #215)
 
 DEFAULT_DB_BACKUP_FOLDER = 'private/db/backup.sql'
 
@@ -347,7 +354,46 @@ BACKUP_COUNT_LOG = int(os.getenv('BACKUP_COUNT_LOG', DEFAULT_BACKUP_COUNT_LOG))
 FILENAME_LOG = os.getenv('FILENAME_LOG', DEFAULT_FILENAME_LOG)
 ROTATING_LOG_WHEN = os.getenv('ROTATING_LOG_WHEN', DEFAULT_ROTATING_LOG_WHEN)
 
-LOGGING_FORMAT = os.getenv('LOGGING_FORMAT', DEFAULT_LOGGING_FORMAT)
+LOGGING_FORMAT = os.getenv('LOGGING_FORMAT', DEFAULT_LOGGING_FORMAT)  # obsoleto: lo sustituye LOG_FORMAT (JSON); se mantiene por compatibilidad
+
+# Logs estructurados (#216). Nivel: LOG_LEVEL global y, si existe, LOG_LEVEL_API / LOG_LEVEL_CELERY / LOG_LEVEL_REMINDERS por componente
+# (DEBUG, INFO, WARNING, ERROR, CRITICAL). LOGGING_LEVEL sigue valiendo como valor global por compatibilidad.
+LOG_DIR = os.getenv('LOG_DIR') or (os.path.dirname(os.getenv('FILENAME_LOG', DEFAULT_FILENAME_LOG)) or '.')
+LOG_FORMAT = os.getenv('LOG_FORMAT', DEFAULT_LOG_FORMAT).lower()
+LOG_QUEUE_SIZE = int(os.getenv('LOG_QUEUE_SIZE', DEFAULT_LOG_QUEUE_SIZE))
+LOG_RETENTION_DAYS = int(os.getenv('LOG_RETENTION_DAYS', DEFAULT_LOG_RETENTION_DAYS))
+LOG_STDOUT = os.getenv('LOG_STDOUT', '1') != '0'
+# Propietario y grupo (numéricos) de los ficheros de log, para que personas concretas los lean desde el host (vacío = los del proceso)
+LOG_FILE_UID = int(os.getenv('LOG_FILE_UID')) if os.getenv('LOG_FILE_UID', '').strip() else None
+LOG_FILE_GID = int(os.getenv('LOG_FILE_GID')) if os.getenv('LOG_FILE_GID', '').strip() else None
+
+# Almacén de datos (#221, #222, docs/warehouse.md). Apagado por defecto: sin URI no se ejecuta el ETL. La URI apunta al esquema `booking_dw`
+# (misma MariaDB y mismo usuario que la API; cambiarla basta para moverlo a otro servidor).
+WAREHOUSE_ENABLED = os.getenv('WAREHOUSE_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
+WAREHOUSE_DATABASE_URI = os.getenv('WAREHOUSE_DATABASE_URI', '').strip()
+WAREHOUSE_QUEUE = os.getenv('WAREHOUSE_QUEUE', 'warehouse')  # cola de Celery propia (worker y beat aparte)
+WAREHOUSE_ETL_INTERVAL_S = int(os.getenv('WAREHOUSE_ETL_INTERVAL_S', 300))  # cada cuánto se ejecuta el ETL incremental
+WAREHOUSE_BATCH = int(os.getenv('WAREHOUSE_BATCH', 500))  # reservas por lote (un commit por lote)
+WAREHOUSE_OVERLAP_MINUTES = int(os.getenv('WAREHOUSE_OVERLAP_MINUTES', 10))  # se reprocesa este margen: una transacción lenta no se pierde
+WAREHOUSE_RECONCILE_DAYS = int(os.getenv('WAREHOUSE_RECONCILE_DAYS', 30))  # ventana en la que se detectan reservas borradas a mano
+WAREHOUSE_STATEMENT_TIMEOUT_S = int(os.getenv('WAREHOUSE_STATEMENT_TIMEOUT_S', 30))  # `max_statement_time` de las conexiones del almacén
+WAREHOUSE_PAUSE_MS = int(os.getenv('WAREHOUSE_PAUSE_MS', 100))  # pausa entre lotes para no estorbar a las reservas
+
+# Purga de datos caducados (#215, docs/purge.md). Apagada por defecto: se activa tras ensayarla con --dry-run en el secundario.
+PURGE_ENABLED = os.getenv('PURGE_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
+PURGE_HOUR = int(os.getenv('PURGE_HOUR', 4))  # hora local de la tarea diaria (fuera del horario de reservas)
+PURGE_MINUTE = int(os.getenv('PURGE_MINUTE', 30))
+PURGE_LOG_DAYS = int(os.getenv('PURGE_LOG_DAYS', LOG_RETENTION_DAYS))  # ficheros de log y de informes de error
+PURGE_REPORT_DAYS = int(os.getenv('PURGE_REPORT_DAYS', DEFAULT_LOG_RETENTION_DAYS))  # informes del frontend ya rotados
+PURGE_REMINDER_DAYS = int(os.getenv('PURGE_REMINDER_DAYS', 90))  # recordatorios terminales, contados desde la hora de la cita
+PURGE_TOKEN_GRACE_DAYS = int(os.getenv('PURGE_TOKEN_GRACE_DAYS', 7))  # margen tras la caducidad del token antes de borrar su fila
+PURGE_LEGACY_TOKEN_DAYS = int(os.getenv('PURGE_LEGACY_TOKEN_DAYS', 90))  # tokens de local/worker sin caducidad guardada (anteriores a #215): edad mínima
+PURGE_BATCH = int(os.getenv('PURGE_BATCH', 500))  # filas por DELETE (un commit por lote)
+PURGE_PAUSE_MS = int(os.getenv('PURGE_PAUSE_MS', 200))  # pausa entre lotes para no estorbar a las reservas
+PURGE_MAX_SECONDS = int(os.getenv('PURGE_MAX_SECONDS', 600))  # tope por ejecución; lo que falte se purga en la siguiente
+
+# Proxies inversos de confianza delante de la app (0 = ninguno: la IP es la de la conexión). Ver docs/logging.md
+TRUSTED_PROXIES = int(os.getenv('TRUSTED_PROXIES', '0'))
 
 LOG_NAME = os.getenv('LOG_NAME', DEFAULT_LOG_NAME)
 
@@ -375,6 +421,20 @@ USERNAME_BACKUP_API = os.getenv('USERNAME_BACKUP_API')
 PASSWORD_BACKUP_API = os.getenv('PASSWORD_BACKUP_API')
 
 HOST_BACKUP_API = os.getenv('HOST_BACKUP_API')
+
+#----------------------------------
+
+#---- MODO DE PRUEBAS (#252, docs/staging.md) ------------
+
+# Solo lo enciende docker/docker-compose.staging.yml. Si está encendido y la BD, Redis, el broker o el almacén no son locales, el proceso
+# no arranca (helpers/StagingGuard.py); además send_mail solo entrega a STAGING_EMAIL_ALLOWLIST. Apagado = no hace nada.
+STAGING_MODE = StagingGuard.is_staging()
+
+StagingGuard.enforce({
+    'DATABASE_HOST': DATABASE_HOST, 'DATABASE_URI': DATABASE_URI, 'REDIS_HOST': REDIS_HOST,
+    'CELERY_BROKER_URL': CELERY_BROKER_URL, 'CELERY_RESULT_BACKEND': CELERY_RESULT_BACKEND,
+    'WAREHOUSE_DATABASE_URI': WAREHOUSE_DATABASE_URI, 'HOST_BACKUP_API': HOST_BACKUP_API,
+})
 
 #----------------------------------
 
@@ -432,125 +492,50 @@ def getApp():
     global app
     return app
 
-def setLogger(_logger = None):
+def setLogger():
+    """Configura los logs estructurados del proceso (helpers/StructuredLog.py, docs/logging.md). Idempotente."""
     global logger
-    
-    if not _logger:
-        _logger = logging.getLogger(LOG_NAME)
-        _logger.setLevel(LOGGING_LEVEL)
-        
-        handler = TimedRotatingFileHandler(FILENAME_LOG, when=ROTATING_LOG_WHEN, interval=1, backupCount=BACKUP_COUNT_LOG)
-        formatter = logging.Formatter(LOGGING_FORMAT)
-        handler.setFormatter(formatter)
-        _logger.addHandler(handler)
-    
-    logger = _logger
-    
+
+    service = StructuredLog.detect_service()
+    StructuredLog.configure(
+        service=service,
+        server_name=SERVER_NAME,
+        level=StructuredLog.level_for(service, default=_LOGGING_LEVEL),
+        log_dir=LOG_DIR,
+        fmt=LOG_FORMAT,
+        queue_size=LOG_QUEUE_SIZE,
+        to_stdout=LOG_STDOUT,
+        file_uid=LOG_FILE_UID,
+        file_gid=LOG_FILE_GID,
+    )
+    logger = logging.getLogger(StructuredLog.LOGGER_NAME)
+
 def getLogger():
     global logger
     return logger
 
-cache_log = {}
+def log(message, level='INFO', uuid=None, request:Request = None, response:Response = None, error:Exception=None, save_cache=False, event=None, **fields):
+    """Registra una línea de log estructurada (JSON). Ver docs/logging.md.
 
-def log_parallel(logs:dict):
-    logger = getLogger()
-    
-    for log in logs:
-        
-        level = log.get('level', 'INFO')
-        message = log.get('message', '')
-        
-        error = log.get('error', None)
-        
-        level = level.upper()
-        
-        if logger:
-            if level == 'DEBUG':
-                logger.debug(message)
-            elif level == 'INFO':
-                logger.info(message)
-            elif level == 'WARNING':
-                logger.warning(message)
-                if error: logger.warning(str(error))
-            elif level == 'ERROR':
-                logger.error(message)
-                if error:
-                    try:
-                        logger.error(error, exc_info=True, stack_info=True)
-                    except Exception as e:
-                        logger.error(str(error))
-            
-        # time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        
-
-    
-
-def log(message, level='INFO', uuid=uuid.uuid4().hex, request:Request = None, response:Response = None, error:Exception=None, save_cache=False):
-        
+    - `event`: nombre `dominio.accion[.resultado]` del catálogo (helpers/LogEvents.py); sin él sale como `app.message`.
+    - `uuid`: flujo al que pertenece; si se omite, el del contexto (petición HTTP o tarea de Celery en curso).
+    - `error`: la excepción; el traceback completo va en `error.stack`.
+    - `local_id`, `booking_id`, `client_id`, `task_id`, `retries`, `duration_ms`, `status`, `origin_uuid`: campos de primer nivel;
+      cualquier otro argumento con nombre va en `data`. Nunca pases emails, teléfonos ni credenciales.
+    - `request`/`response`/`save_cache`: se aceptan por compatibilidad; el volcado de peticiones lo hace helpers/RequestLogging.py.
+    """
     try:
-        if request and response:
-            response_data = {
-                'uuid': uuid,
-                'headers': {
-                    'Content-Length': response.content_length,
-                    'Content-Type': request.content_type,
-                    'Host': request.host,
-                },
-                'data': response.json if response.is_json else response.get_data(as_text=True)
-            }
-            
-            message = f'RESPONSE | < [{request.remote_addr}] - \'[{request.method}] {request.path}\' => {response.status_code} - {message}:\n\tDATA : {json.dumps(response_data)} >'
-
-        elif request:
-            
-            data_info = {
-                'headers': {
-                    'Authorization': request.headers.get('Authorization', 'None'),
-                    'Content-Type': request.content_type,
-                    'Host': request.host,
-                },    
-                'json': request.json if request.is_json else {},
-                'form': request.form,
-                'files': request.files,
-                'args': request.args
-            }
-            
-            json_data = {
-                'uuid': uuid,
-                'data': data_info
-            }
-            
-            message = f'REQUEST | < [{request.remote_addr}] - \'[{request.method}] {request.path}\' - {message}:\n\tDATA : {json.dumps(json_data)} >'
-
-        time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        
-        if uuid:
-            message = f"[{uuid}]: {message}"
-            
-            print(f"[{time}] [{level}] - {message}")
-            
-            log_uuid = {"level": level, "message": message, "error": str(error) if error else None, "time": datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
-            
-            if uuid not in cache_log:
-                cache_log[uuid] = [log_uuid]
-            else:
-                cache_log[uuid].append(log_uuid)
-            
-            if not save_cache: return uuid
-                    
-        logs = cache_log.get(uuid, [])
-        
-        thread = threading.Thread(target=log_parallel, args=(logs,))
-        
-        thread.start()
-        
-        cache_log.pop(uuid, None)
-    
+        data = fields.pop('data', None)
+        if request is not None or response is not None:
+            data = dict(data or {})
+            if request is not None: data['request'] = describe_request(request)
+            if response is not None: data['response'] = describe_response(response)
+        StructuredLog.emit(message, level=level, event=event, uuid=uuid, error=error, data=data, **fields)
     except Exception as e:
         print(f"Error logging: {e}")
         traceback.print_exc()
-    
-    return uuid
+
+    return uuid or StructuredLog.current_uuid()
 
 
 class EmailType():
@@ -559,3 +544,12 @@ class EmailType():
     CANCELLED_EMAIL = 2
     UPDATED_EMAIL = 3
     REMINDER_EMAIL = 4
+
+
+def log_exception(message='Exception caught', event='app.exception', uuid=None, **fields):
+    """Registra en ERROR la excepción que se está tratando (dentro de un `except`), con su traceback completo.
+
+    Sustituye a `traceback.print_exc()`: la línea va a los logs estructurados (y a error-*.jsonl) con el flujo en curso.
+    """
+    error = sys.exc_info()[1]
+    return log(message, level='ERROR', uuid=uuid, error=error, event=event, **fields)
