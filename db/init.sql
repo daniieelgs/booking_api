@@ -156,6 +156,8 @@ CREATE TABLE session_token (
     name VARCHAR(30),
     user_id INT,
     datetime_created DATETIME NOT NULL,
+    datetime_expires DATETIME NULL,
+    KEY ix_session_token_datetime_expires (datetime_expires),
     FOREIGN KEY (local_id) REFERENCES local(id) ON DELETE CASCADE,
     FOREIGN KEY (user_session_id) REFERENCES user_session(id)
 );

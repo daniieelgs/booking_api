@@ -27,6 +27,11 @@ TEST_ENV = {
 if RUN:
     os.environ.update(TEST_ENV)
 
+# Los workers que lanzan estos tests escriben sus logs JSON en stdout (que el test lee para saber que arrancaron: «ready.»). El `conftest.py` de la
+# raíz pone LOG_STDOUT=0 en el proceso de pytest para no ensuciar la salida, y los subprocesos lo heredan: sin esto el worker arranca pero su línea
+# «ready.» no llega al fichero y el test falla a los 60 s (regresión de #216 que solo se veía con estos tests).
+WORKER_ENV = {'LOG_STDOUT': '1'}
+
 COMPOSE_FILE = os.path.join(os.getcwd(), 'docker', 'docker-compose.test.yml')
 
 
@@ -62,7 +67,7 @@ def compose(*args, check=True):
 @pytest.fixture(scope='module')
 def celery_worker():
     """Real Celery worker (solo pool) on the same queues as production, against the compose Redis/MariaDB."""
-    env = {**os.environ, **TEST_ENV, 'FLASK_DEBUG': '1'}
+    env = {**os.environ, **TEST_ENV, **WORKER_ENV, 'FLASK_DEBUG': '1'}
     log_path = os.path.join(os.getcwd(), 'tests', 'integration', 'services', 'celery-worker.log')
     log_file = open(log_path, 'w')
     proc = subprocess.Popen(

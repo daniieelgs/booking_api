@@ -102,7 +102,7 @@ Semana, mes, año y «total» se obtienen sumando días o meses, nunca recorrien
 4. Vigilar el evento `warehouse.done` (`duration_ms`, `bookings`, `batches`) y `warehouse.failed`; la primera ejecución es el backfill y puede necesitar varias pasadas.
 5. Apagar: `WAREHOUSE_ENABLED=False` y reiniciar el beat. El almacén se puede borrar entero y reconstruir con el backfill.
 
-**Aún no hecho (otras issues).** La API `/stats` (#246); medir con volumen sintético (5 años) antes de fijar los rangos máximos; las entradas del mapa de datos para las tablas con `client_ref` y la exportación de lo del almacén (#223); y el nivel de servicios (MariaDB real) de este ETL: los tests actuales usan SQLite en memoria para los dos motores, así que `ON DUPLICATE KEY UPDATE` y el `max_statement_time` solo se han comprobado compilando, no ejecutando.
+**Aún no hecho (otras issues).** La API `/stats` (#246); medir con volumen sintético (5 años) antes de fijar los rangos máximos; las entradas del mapa de datos para las tablas con `client_ref` y la exportación de lo del almacén (#223); y medir con volumen sintético. El ETL **sí** está probado contra MariaDB 10.5.19 real (`tests/integration/services/test_warehouse_mariadb.py`): migración M1 aplicada dos veces, `ON DUPLICATE KEY UPDATE`, triggers reales, dos ETL a la vez, `max_statement_time`, `READ COMMITTED` y uso del índice nuevo. Con volumen real y el servidor de producción aún no.
 
 ## Privacidad
 
