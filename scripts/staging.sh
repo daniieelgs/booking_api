@@ -206,7 +206,7 @@ cmd_up() {
   cat <<EOF
 
 === Entorno de pruebas listo ===
-  API:       http://127.0.0.1:$(port) (solo desde este servidor). Con el virtualhost (scripts/staging_apache.sh install): https://booking-api-test.local
+  API:       http://127.0.0.1:$(port) (solo desde este servidor; para el navegador, pon delante tu proxy inverso, docs/staging.md)
   BD:        contenedor ${PROJECT}-database-1 (sin puerto publicado); mysql: scripts/staging.sh status
   Emails:    solo se entregan a: ${allow:-nadie}
   Apagarlo:  scripts/staging.sh down    (borra la BD, Redis y todo lo de pruebas y restablece la API pública)

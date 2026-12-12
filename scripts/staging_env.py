@@ -110,7 +110,7 @@ def main(argv=None):
     parser.add_argument('--db-out', default='docker/.env.staging.db')
     parser.add_argument('--allow-email', default='', help='destinatarios (o @dominio) a los que SÍ se entregan emails, separados por comas')
     parser.add_argument('--port', type=int, default=5002)
-    parser.add_argument('--bind', default='127.0.0.1', help='IP en la que publica la API de pruebas (127.0.0.1: solo la ve el Apache del servidor, scripts/staging_apache.sh)')
+    parser.add_argument('--bind', default='127.0.0.1', help='IP en la que publica la API de pruebas (127.0.0.1: solo la ve el proxy inverso del propio servidor)')
     parser.add_argument('--reminders', action='store_true', help='REMINDER_ENABLED=True (por defecto apagado)')
     parser.add_argument('--force', action='store_true', help='sobrescribe los ficheros de salida (con contraseñas nuevas)')
     args = parser.parse_args(argv)
