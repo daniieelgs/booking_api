@@ -49,7 +49,7 @@ def source_value(source_text, key):
     return ''
 
 
-def build(source_text, allow_emails='', port=5002, bind='0.0.0.0', reminders=False, passwords=None):
+def build(source_text, allow_emails='', port=5002, bind='127.0.0.1', reminders=False, passwords=None):
     """Devuelve (texto de `.env.staging`, texto de `.env.staging.db`). `passwords` permite reutilizar las de una ejecución anterior."""
     passwords = passwords or {}
     root_pw = passwords.get('root') or secrets.token_urlsafe(24)
@@ -67,6 +67,7 @@ def build(source_text, allow_emails='', port=5002, bind='0.0.0.0', reminders=Fal
         'FLASK_ENV=development',
         'FLASK_DEBUG=0',
         'PORT=5000',
+        'TRUSTED_PROXIES=1',  # detrás del Apache del servidor, como el secundario real
         f'DATABASE_NAME={db_name}',
         f'DATABASE_USER={db_user}',
         f'DATABASE_PASS={db_pw}',
@@ -109,7 +110,7 @@ def main(argv=None):
     parser.add_argument('--db-out', default='docker/.env.staging.db')
     parser.add_argument('--allow-email', default='', help='destinatarios (o @dominio) a los que SÍ se entregan emails, separados por comas')
     parser.add_argument('--port', type=int, default=5002)
-    parser.add_argument('--bind', default='0.0.0.0')
+    parser.add_argument('--bind', default='127.0.0.1', help='IP en la que publica la API de pruebas (127.0.0.1: solo la ve el proxy inverso del propio servidor)')
     parser.add_argument('--reminders', action='store_true', help='REMINDER_ENABLED=True (por defecto apagado)')
     parser.add_argument('--force', action='store_true', help='sobrescribe los ficheros de salida (con contraseñas nuevas)')
     args = parser.parse_args(argv)

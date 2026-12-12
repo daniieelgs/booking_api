@@ -159,7 +159,7 @@ class TestEnvBuilder(unittest.TestCase):
         for secret in ('PROD_DB_PASSWORD', 'PROD_REDIS_PASSWORD', 'booking-api.es', 'backup.example'):
             self.assertNotIn(secret, self.app_text)
             self.assertNotIn(secret, self.db_text)
-        for key in ('USERNAME_BACKUP_API', 'HOST_BACKUP_API', 'TRUSTED_PROXIES', 'SSL_CERT_PATH'):
+        for key in ('USERNAME_BACKUP_API', 'HOST_BACKUP_API', 'SSL_CERT_PATH'):
             self.assertNotIn(key, self.app)
 
     def test_keys_and_settings_are_inherited(self):
@@ -248,6 +248,11 @@ class TestComposeAndScripts(unittest.TestCase):
         prod = yaml.safe_load((ROOT / 'docker/docker-compose.prod.yml').read_text(encoding='utf-8'))['services']
         expected = {name for name in prod if name not in ('autoheal', 'backup', 'restore-db')}
         self.assertEqual(set(self.services), expected)
+
+    def test_the_api_is_only_published_on_loopback_by_default(self):
+        self.assertIn('${STAGING_BIND:-127.0.0.1}', self.services['web']['ports'][0])
+        self.assertEqual(parse_env(staging_env.build(SOURCE_ENV)[0])['STAGING_BIND'], '127.0.0.1')
+        self.assertEqual(parse_env(staging_env.build(SOURCE_ENV)[0])['TRUSTED_PROXIES'], '1')
 
     def test_shell_scripts_parse(self):
         bash = shutil.which('bash')

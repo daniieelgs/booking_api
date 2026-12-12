@@ -52,10 +52,10 @@ Al acabar (`down`), borra esa carpeta si no la vas a reutilizar.
 
 ### Acceso
 
-La API escucha en `STAGING_PORT` (5002 por defecto), **sin** reenvío de puertos ni DDNS: `booking-api.ddns.net` no responde mientras dura el ensayo (la API pública
-está parada) y nada de internet llega a pruebas. Desde la red local: `http://booking-api-test.local:5002`. Ese nombre lo resuelves en cada equipo desde el que pruebes
-(`<IP-LAN-del-secundario> booking-api-test.local` en `hosts`, o en el DNS del router), o lo publica el propio secundario con mDNS
-(`avahi-publish -a -R booking-api-test.local <IP>`). Para no exponerla en toda la red: `--port` y `STAGING_BIND=<IP>` en `docker/.env.staging` antes de arrancar.
+La API escucha en `STAGING_PORT` (5002) **solo en `127.0.0.1`**: nada la ve desde fuera del servidor salvo a través del Apache. `booking-api.ddns.net` no
+responde mientras dura el ensayo (la API pública está parada) y no hay reenvío de puertos hacia pruebas.
+
+Para llegar a ella desde el navegador pon delante un proxy inverso con SSL (el Apache del servidor, por ejemplo) que apunte a `127.0.0.1:5002` y un nombre en tu DNS local; esa configuración es propia de cada servidor y no se versiona aquí. La API ya está preparada para ir detrás de un proxy (`TRUSTED_PROXIES=1`). Sin proxy se prueba desde el propio servidor: `curl http://127.0.0.1:5002/health`.
 
 ## Qué comprueba `verify`
 

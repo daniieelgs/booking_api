@@ -34,7 +34,7 @@ services:
     <<: *app
     image: booking-flask
     ports:
-      - "${STAGING_BIND:-0.0.0.0}:${STAGING_PORT:-5002}:5000"
+      - "${STAGING_BIND:-127.0.0.1}:${STAGING_PORT:-5002}:5000"
 
   worker:
     <<: *app
