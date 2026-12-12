@@ -12,7 +12,7 @@ producción. Se levanta en el servidor secundario, se prueba y se borra. Issue #
 | Escribir a clientes reales | Los datos y los ajustes SMTP son los reales, así que `send_mail` solo entrega a `STAGING_EMAIL_ALLOWLIST` (direcciones o `@dominio`); el resto se descarta con el evento `email.staging_blocked`. Sin lista, no sale ningún email. Recordatorios (`REMINDER_ENABLED`), purga (`PURGE_ENABLED`) y la subida de logs a la API de backup van apagados. |
 | Mezclar el entorno de pruebas con el real | Toda respuesta lleva `X-Environment: staging`; logs en `tmpfs`; las imágenes públicas se copian a un volumen propio. |
 | Perder emails o colas pendientes | `up` **solo para la API pública** del secundario (`docker-web-1`): su worker, su beat y su Redis siguen, así que lo que hubiera en cola se entrega igualmente; `up` espera a que las colas se vacíen (`--drain-timeout`). El Redis de pruebas es nuevo y nada lo mezcla con el del secundario. |
-| Ejecutarlo en el primario | `staging.sh` se niega si ve un contenedor `docker-database-1` (la BD de producción). |
+| Ejecutarlo en el primario | `staging.sh` se niega si ve `docker-backup-1` o `docker-autoheal-1`, contenedores que solo existen en el compose del primario (el secundario también tiene un `docker-database-1`, sin uso: no sirve como señal). |
 
 ## Uso
 
@@ -34,6 +34,21 @@ BD de pruebas no está vacía) → apunta los recuentos → **migra** → levant
 volcado en claro (pruebas en local); `--keep-live` no toca la API pública; `--reminders` enciende los recordatorios (solo con una lista de emails permitidos).
 
 Opciones y variables: `scripts/staging.sh --help`. Si algo falla a medias, la API pública puede quedar aparcada: `scripts/staging.sh down` la restablece.
+
+### Desde una copia aparte del repo (recomendado en el secundario)
+
+El `docker-compose` del secundario monta su carpeta del repo (`..:/app`) en los contenedores vivos: un `git checkout` o `git pull` ahí cambia el código bajo
+una API que está sirviendo. Para ensayar sin tocar nada de eso, clona el repo **al lado** y apunta el script al `.env` y al `public/` reales (solo se leen):
+
+```bash
+cd /home/daniieelgs/booking/backend
+git clone --branch develop https://github.com/daniieelgs/booking_api.git booking_api_staging   # o la rama que quieras ensayar
+cd booking_api_staging
+export SOURCE_ENV=/home/daniieelgs/booking/backend/booking_api/.env PUBLIC_SRC=/home/daniieelgs/booking/backend/booking_api/public
+sudo -E scripts/staging.sh up --age-key /ruta/age_key.txt --allow-email tu@correo.es
+```
+
+Al acabar (`down`), borra esa carpeta si no la vas a reutilizar.
 
 ### Acceso
 

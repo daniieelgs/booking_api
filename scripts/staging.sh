@@ -18,7 +18,7 @@
 # Producción no se toca: la BD sale de la copia de seguridad que el secundario ya tiene, y STAGING_MODE impide arrancar con algo no local.
 #
 # Variables: DOCKER (por defecto `docker`; en el secundario puede hacer falta `sudo docker`), LIVE_WEB (docker-web-1), LIVE_REDIS (docker-redis-1),
-# BACKUPS_DIR (/home/dbbackup/incoming).
+# BACKUPS_DIR (/home/dbbackup/incoming), SOURCE_ENV y PUBLIC_SRC (el .env y el public/ del servidor; por defecto los de la raíz del repo).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -32,7 +32,8 @@ COMPOSE_FILE="docker/docker-compose.staging.yml"
 ENV_APP="docker/.env.staging"
 ENV_DB="docker/.env.staging.db"
 STATE_DIR="docker/.staging-state"
-SOURCE_ENV=".env"
+PUBLIC_SRC="${PUBLIC_SRC:-public}"
+SOURCE_ENV="${SOURCE_ENV:-.env}"  # el .env real del servidor; en una copia aparte del repo, pásalo: SOURCE_ENV=/ruta/al/.env
 PYTHON="${PYTHON:-python3}"
 command -v "$PYTHON" >/dev/null 2>&1 || PYTHON=python
 
@@ -54,9 +55,10 @@ confirm() {
 preflight() {
   command -v $DOCKER >/dev/null 2>&1 || die "no encuentro docker (usa DOCKER='sudo docker')"
   $DOCKER info >/dev/null 2>&1 || die "no puedo hablar con el daemon de Docker"
-  # Este script es del secundario. El primario tiene la BD de producción en un contenedor `docker-database-1`: no se sigue.
-  if $DOCKER ps --format '{{.Names}}' | grep -qx 'docker-database-1'; then
-    die "hay un contenedor docker-database-1 en marcha: esto parece el PRIMARIO. El modo de pruebas solo se usa en el secundario."
+  # Este script es del secundario. El primario se reconoce por los contenedores que solo existen en docker-compose.prod.yml (copias de seguridad
+  # y autoheal). No sirve `docker-database-1`: el secundario también lo tiene (el compose de desarrollo levanta una BD local sin uso).
+  if $DOCKER ps --format '{{.Names}}' | grep -Eqx 'docker-backup-1|docker-autoheal-1'; then
+    die "hay contenedores de docker-compose.prod.yml (docker-backup-1 / docker-autoheal-1): esto parece el PRIMARIO. El modo de pruebas solo se usa en el secundario."
   fi
   for image in booking-base booking-flask mariadb:10.5.19 redis:7.2.4-bookworm; do
     $DOCKER image inspect "$image" >/dev/null 2>&1 || die "falta la imagen $image (./build.sh; las de mariadb y redis se descargan solas con 'docker pull')"
@@ -166,8 +168,10 @@ cmd_up() {
   compose up -d --wait database redis
 
   say "Copiando las imágenes públicas a un volumen propio (la API de pruebas no escribe en las reales)"
-  if [ -d public ]; then
-    $DOCKER run --rm -v "${PROJECT}_staging-public":/dst -v "$REPO_ROOT/public":/src:ro booking-base sh -c 'cp -a /src/. /dst/'
+  if [ -d "$PUBLIC_SRC" ]; then
+    $DOCKER run --rm -v "${PROJECT}_staging-public":/dst -v "$(cd "$PUBLIC_SRC" && pwd)":/src:ro booking-base sh -c 'cp -a /src/. /dst/'
+  else
+    echo "   (no veo $PUBLIC_SRC: la API de pruebas arrancará sin imágenes públicas; indica PUBLIC_SRC=/ruta/al/public)"
   fi
 
   local db_container
