@@ -1,0 +1,155 @@
+# API de estadísticas (`/stats`) — contrato (#246)
+
+Contrato de la API que lee **solo del almacén de datos** (`booking_dw`, ver `docs/warehouse.md`) y nunca de `booking`. Este documento se revisa **antes** de implementar: lo que más cuesta cambiar después es la forma de la respuesta. Estado: **propuesta, sin código**.
+
+Reglas generales (de `CLAUDE.md`): solo datos, el frontend dibuja; el `local_id` sale **siempre del token**, nunca de la URL ni del cuerpo; `401` credenciales ausentes o caducadas, `403` sin permiso, `404` el recurso no existe.
+
+## Resumen
+
+| Endpoint | Qué hace |
+|---|---|
+| `GET /stats/dashboard` | La pantalla Estadísticas completa en una petición; el frontend elige las secciones con `include`. |
+| `POST /stats/query` | Una consulta con métricas, agrupaciones y filtros de una lista cerrada. |
+| `GET /stats/catalog` | Qué métricas, agrupaciones, secciones y límites existen y hasta cuándo está sincronizado el almacén. |
+
+Los tres son de solo lectura y no cambian ningún dato. No se usa GraphQL: el frontend elige qué pide con `include` y con la lista blanca de `/stats/query`, y el servidor decide qué calcula y cachea (decisión del dueño, 12/12).
+
+## Permisos
+
+| Quién | Resultado |
+|---|---|
+| Local (`L`, JWT de refresco como el resto del backoffice) | Todo su local. `worker_id` solo **filtra**. |
+| Peluquero (`W`) | `403` (la gestión no le enseña Estadísticas). Abrirlo a «solo sus cifras» es un cambio posterior y aditivo. |
+| Admin (`A`) o sin local | `403`. |
+| Sin token / caducado | `401`. |
+| `worker_id` o `service_id` de otro local | `404` (no existe para ese local), nunca datos del otro. |
+
+## Parámetros comunes del rango
+
+| Parámetro | Valores | Notas |
+|---|---|---|
+| `datetime_init`, `datetime_end` | `YYYY-MM-DD HH:MM:SS`, como `/booking/all` | Los resúmenes son de **grano día**: se usa solo la fecha, ambos extremos incluidos. Si falta `datetime_init` = primera reserva del local; si falta `datetime_end` = hoy + 60 días (la vista «Total» de la gestión). |
+| `bucket` | `day`, `month` | Tramo de la evolución. Por defecto `day` si el rango dura ≤ 62 días y `month` si no. |
+| `worker_id` | entero, opcional | Filtra a un peluquero. `0` = reservas sin asignar. |
+
+Fechas en la hora de pared de la zona del local (`LocalModel.location`), como todo `datetime` de la BD.
+
+## `GET /stats/dashboard`
+
+Parámetros: los comunes, más
+
+| Parámetro | Valores | Notas |
+|---|---|---|
+| `compare` | `none` (por defecto), `previous` | `previous` devuelve también las mismas cifras del periodo anterior. Si el rango es un **mes natural entero** → el mes natural anterior; un **año natural entero** → el año anterior; en otro caso, el rango inmediatamente anterior de igual duración en días. La respuesta dice qué rango usó. «Total» no se compara (`compare` se ignora). |
+| `include` | lista separada por comas | Secciones que se piden y que el servidor calcula. Por defecto: `kpis,series,statuses,weekdays,hours,services,workers,top_clients` (la pantalla actual). Opcionales: `service_pairs`, `reminders`. Una sección desconocida → `422`. |
+
+### Respuesta `200`
+
+Solo aparecen las secciones pedidas. Las cifras son de ejemplo; importa la forma.
+
+```json
+{
+  "range":   { "datetime_init": "2026-01-01", "datetime_end": "2026-12-31", "bucket": "month", "worker_id": null },
+  "freshness": { "warehouse_synced_at": "2026-12-12T17:05:31", "cached": false },
+  "kpis": {
+    "total": 4583, "active": 4190, "cancelled": 393,
+    "revenue": 68950.00, "avg_ticket": 16.46,
+    "booked_minutes": 131400, "booked_minutes_to_date": 124300,
+    "capacity_minutes": 210000, "occupancy": 0.59, "occupancy_to_date": 0.62,
+    "clients": 812, "new_clients": 270, "repeat_clients": 540,
+    "lead_days_avg": 4.2, "avg_duration_minutes": 31.4,
+    "days_with_bookings": 268, "bookings_per_worked_day": 15.6,
+    "best_day": { "date": "2026-06-20", "count": 28 },
+    "first_booking": "2024-01-08"
+  },
+  "compare": {
+    "range": { "datetime_init": "2025-01-01", "datetime_end": "2025-12-31", "rule": "previous_year" },
+    "kpis": { "total": 4100, "active": 3800, "...": "mismas claves que kpis" }
+  },
+  "series":   [ { "key": "2026-01", "count": 371, "cancelled": 30, "revenue": 6105.00, "booked_minutes": 11200 } ],
+  "statuses": { "C": 206, "P": 0, "D": 3984, "X": 393 },
+  "weekdays": [ { "weekday": "MO", "count": 0, "revenue": 0.00 } ],
+  "hours":    [ { "hour": 9, "count": 410, "booked_minutes": 12300 } ],
+  "services": [ { "name": "Corte caballero", "count": 2100, "revenue": 31500.00, "booked_minutes": 63000, "revenue_per_hour": 30.00 } ],
+  "workers":  [ { "id": 1, "name": "Eva", "last_name": "Flores", "count": 3800, "revenue": 61000.00, "booked_minutes": 99000, "occupancy": 0.64 } ],
+  "top_clients": [ { "name": "Marc Soler", "count": 14, "revenue": 220.00, "last_day": "2026-11-28" } ],
+  "service_pairs": [ { "a": "Corte caballero", "b": "Barba", "count": 640 } ],
+  "reminders": { "by_channel": [ { "channel": "email", "sent": 3900, "failed": 12, "unsubscribed": 4 } ],
+                 "consent": { "accepted": 2100, "rejected": 300, "unknown": 1790 } }
+}
+```
+
+### Definiciones (las de la gestión actual, `private/backend-necesidades-gestion.md` §5.3)
+
+- **Activa:** estado distinto de `X`. Todo cuenta solo reservas activas salvo `total`, `cancelled` y `statuses`, que cuentan todas.
+- **Periodo:** una reserva pertenece al rango por `datetime_init`, no por solape.
+- **`revenue`:** suma de precios de los servicios de las activas, con el precio **congelado** al cerrar la reserva. **`avg_ticket`** = ingresos / reservas activas (`0` si no hay).
+- **`occupancy`:** `booked_minutes / capacity_minutes`, con `capacity_minutes` = horario de apertura menos días cerrados, por peluquero (`sum_capacity_day`). `null` si la capacidad es `0`. `occupancy_to_date` usa solo hasta hoy, para año y total.
+- **`clients`, `new_clients`, `repeat_clients`:** clientes distintos por `client_id`. **Las reservas sin cliente enlazado (teléfono inválido o sin local resoluble) cuentan en todo menos aquí**, así que `clients` puede ser menor que el nº de reservas distintas. Meses y años naturales enteros salen de los valores congelados; un rango libre se calcula sobre `fact_booking` acotado.
+- **`series`:** `key` = `YYYY-MM-DD` con `bucket=day` y `YYYY-MM` con `bucket=month`; **se devuelven también los tramos vacíos** (con ceros).
+- **`weekdays`:** siempre los 7, lunes primero, claves `MO TU WE TH FR SA SU`. **`hours`:** solo las horas con reservas, ordenadas.
+- **`services`:** agrupado por **nombre** (el mismo servicio existe una vez por grupo de trabajo), ordenado por `count` y luego por `revenue`. `revenue_per_hour` = ingresos / (minutos / 60).
+- **`workers`:** `id` `0` = sin asignar (`name` `null`). El nombre es del empleado, no del cliente.
+- **`top_clients`:** los 8 con más reservas (a igualdad, más ingresos). El nombre se lee de `client` (`WHERE id IN (...) AND local_id = ?`) **en el momento de la petición**, así que una ficha ya borrada sale como `"Cliente anonimizado"` y **no se devuelve ningún identificador, teléfono ni email**. `last_day` es la fecha (no la hora) de su última reserva activa.
+- **`service_pairs`:** los 10 pares más frecuentes.
+- **`lead_days_avg`:** media de `datetime_init − datetime_created` en días, solo donde la creación es anterior al inicio.
+
+### Rangos y límites (propuesta, a confirmar con datos reales)
+
+| Límite | Valor |
+|---|---|
+| Rango máximo con `bucket=day` | 400 días |
+| Rango máximo con `bucket=month` | 120 meses |
+| `datetime_end < datetime_init` | `422` |
+| Secciones y filas | `top_clients` 8, `service_pairs` 10, el resto sin tope porque son cientos de filas |
+
+## `POST /stats/query`
+
+Para lo que el dashboard no trae. **Nada es texto libre**: métricas, agrupaciones y filtros son valores de una lista cerrada; no hay SQL, expresiones ni nombres de columna del cliente.
+
+```json
+{
+  "datetime_init": "2026-01-01", "datetime_end": "2026-06-30",
+  "metrics":  ["bookings", "revenue", "booked_minutes"],
+  "group_by": ["month", "service"],
+  "filters":  { "worker_id": 3, "status": ["C", "D"] },
+  "order_by": { "metric": "revenue", "direction": "desc" },
+  "limit": 50
+}
+```
+
+Respuesta:
+
+```json
+{ "columns": ["month", "service", "bookings", "revenue", "booked_minutes"],
+  "rows": [ ["2026-01", "Corte caballero", 310, 4650.0, 9300] ],
+  "total_rows": 12, "truncated": false }
+```
+
+| Lista cerrada | Valores |
+|---|---|
+| `metrics` | `bookings`, `cancelled`, `revenue`, `booked_minutes`, `avg_ticket`, `occupancy` |
+| `group_by` (como mucho 2) | `day`, `week`, `month`, `year`, `weekday`, `hour`, `worker`, `service`, `status` |
+| `filters` | `worker_id`, `service_id`, `status` (lista de `C P D X`) |
+
+No toda combinación se puede servir desde un resumen (por ejemplo `hour × service` no existe). Las combinaciones válidas están en `GET /stats/catalog`; una no soportada devuelve `422` con la lista de las válidas en vez de recorrer `fact_booking`. `limit` por defecto 100, máximo 500; `truncated: true` si se cortó.
+
+## `GET /stats/catalog`
+
+Sin parámetros. Devuelve las métricas, agrupaciones, filtros, secciones de `include`, combinaciones válidas de `/stats/query`, los límites de arriba, `first_day` (primera fecha con datos del local) y `warehouse_synced_at`. El frontend lo usa para construir selectores sin tener nada fijado a mano.
+
+## Comportamiento común
+
+- **Frescura:** los datos van como mucho `WAREHOUSE_ETL_INTERVAL_S` (5 min) por detrás; `freshness.warehouse_synced_at` lo dice.
+- **Caché (Redis):** clave = local + petición normalizada + versión del almacén que sube el ETL, así que nunca sirve datos viejos tras una sincronización. *Single-flight*: cien peticiones iguales a la vez calculan una. Cabecera `X-Stats-Cache: HIT|MISS`.
+- **Protección:** conexión y `max_statement_time` propios del almacén; si no responde → `503` genérico, sin tocar `booking`.
+- **Errores:** `401`, `403`, `404`, `422` (validación: fecha, rango, `include`, combinación), `503` (almacén apagado con `WAREHOUSE_ENABLED=False` o inaccesible), `500` genérico con `DEBUG` apagado. El límite por token (`429`) llegará con #204.
+- **Logs:** una línea por petición con el nombre de la ruta, secciones pedidas, duración y acierto de caché; nunca nombres de cliente.
+
+## Decisiones abiertas
+
+1. **`lead_days_avg` y clientes de un rango libre** no están en los resúmenes: hay que leer `fact_booking` acotado por `(local_id, datetime_init)` (unos 12 000 filas en total hoy, milisegundos). Alternativa: guardar la suma de antelaciones en `sum_day` (cambio de esquema y del ETL). **Recomendado:** leer `fact_booking` acotado, sin migración.
+2. **Rangos máximos** de la tabla anterior: fijarlos midiendo en producción antes de cerrar la PR.
+3. **`top_clients`** devuelve `last_day` (fecha) en vez de `last` (fecha y hora) porque el almacén guarda días; ¿le basta a la gestión?
+4. **Rol `W`:** `403` por defecto; abrir «solo sus cifras» queda para más adelante y sería aditivo.
+5. **Estadísticas que dependen de otros issues:** origen de la reserva (#248) y ausencias (#249) se añadirán como métricas y secciones nuevas sin romper este contrato.

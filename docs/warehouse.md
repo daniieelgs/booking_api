@@ -119,7 +119,7 @@ El almacén **nunca** contiene nombre, teléfono, correo ni comentario.
 
 ## API de estadísticas
 
-Solo datos; el frontend dibuja. Familia `/stats` (blueprint propio) con las reglas de `CLAUDE.md`: `401` sin credenciales, `403` sin permiso, `local_id` siempre del token.
+Contrato detallado (parámetros, respuesta, límites, permisos): `docs/stats-api.md`. Solo datos; el frontend dibuja. Familia `/stats` (blueprint propio) con las reglas de `CLAUDE.md`: `401` sin credenciales, `403` sin permiso, `local_id` siempre del token.
 
 - `GET /stats/dashboard?datetime_init&datetime_end&bucket=day|month&worker_id&compare=previous`: el cuadro de mando completo en **una** petición (hoy son 24–39).
 - `POST /stats/query`: consulta flexible con **lista blanca** de métricas, dimensiones y filtros. Sin SQL ni campos libres.
