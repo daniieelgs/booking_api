@@ -13,7 +13,7 @@ import os
 
 from flask import Request, Response
 
-from helpers import StructuredLog
+from helpers import StagingGuard, StructuredLog
 from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
@@ -421,6 +421,20 @@ USERNAME_BACKUP_API = os.getenv('USERNAME_BACKUP_API')
 PASSWORD_BACKUP_API = os.getenv('PASSWORD_BACKUP_API')
 
 HOST_BACKUP_API = os.getenv('HOST_BACKUP_API')
+
+#----------------------------------
+
+#---- MODO DE PRUEBAS (#252, docs/staging.md) ------------
+
+# Solo lo enciende docker/docker-compose.staging.yml. Si está encendido y la BD, Redis, el broker o el almacén no son locales, el proceso
+# no arranca (helpers/StagingGuard.py); además send_mail solo entrega a STAGING_EMAIL_ALLOWLIST. Apagado = no hace nada.
+STAGING_MODE = StagingGuard.is_staging()
+
+StagingGuard.enforce({
+    'DATABASE_HOST': DATABASE_HOST, 'DATABASE_URI': DATABASE_URI, 'REDIS_HOST': REDIS_HOST,
+    'CELERY_BROKER_URL': CELERY_BROKER_URL, 'CELERY_RESULT_BACKEND': CELERY_RESULT_BACKEND,
+    'WAREHOUSE_DATABASE_URI': WAREHOUSE_DATABASE_URI, 'HOST_BACKUP_API': HOST_BACKUP_API,
+})
 
 #----------------------------------
 

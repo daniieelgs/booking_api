@@ -17,7 +17,7 @@ from default_config import DefaultConfig
 from helpers.RequestLogging import register_request_logging
 from globals import log_exception
 from werkzeug.middleware.proxy_fix import ProxyFix
-from globals import LOG_DIR, PURGE_HOUR, PURGE_MINUTE, TRUSTED_PROXIES, API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
+from globals import STAGING_MODE, LOG_DIR, PURGE_HOUR, PURGE_MINUTE, TRUSTED_PROXIES, API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
 from helpers.ReportController import ensureReportsFolder
 from models.session_token import SessionTokenModel
 
@@ -111,6 +111,13 @@ def create_app(config: Config = DefaultConfig()):
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=TRUSTED_PROXIES, x_proto=0, x_host=0, x_port=0, x_prefix=0)
 
     register_request_logging(app)
+
+    if STAGING_MODE:
+        # Que nadie confunda el entorno de pruebas con producción (docs/staging.md): toda respuesta lo declara.
+        @app.after_request
+        def mark_staging(response):
+            response.headers['X-Environment'] = 'staging'
+            return response
         
     app.debug = DEBUG
     app.jinja_env.auto_reload = DEBUG

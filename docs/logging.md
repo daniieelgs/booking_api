@@ -98,6 +98,7 @@ Nombre `dominio.accion[.resultado]`. Un evento nuevo se añade a `helpers/LogEve
 | `booking.lock_timeout` | El local siguió ocupado hasta agotar el tiempo de espera del candado. |
 | `email.enqueued` | Email de reserva encolado en Celery (data: type=confirmed|cancelled|updated). |
 | `email.sent` | El servidor SMTP aceptó el email (data: smtp_host). |
+| `email.staging_blocked` | Modo de pruebas (STAGING_MODE): email no entregado porque el destinatario no está en STAGING_EMAIL_ALLOWLIST. |
 | `email.smtp_failed` | El envío SMTP falló en este intento (con traceback). |
 | `email.retry` | El envío falló y se reintentará (retries, retry_in_s). |
 | `email.failed` | El email no pudo enviarse y se agotaron los reintentos. |

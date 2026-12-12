@@ -42,3 +42,8 @@ docker/secrets/*
 tests/integration/services/celery-*.log
 tests/integration/services/celerybeat-test-*
 tests/integration/services/.exp/
+
+# Entorno de pruebas del secundario (#252): ficheros generados con contraseñas y estado
+docker/.env.staging
+docker/.env.staging.db
+docker/.staging-state/
