@@ -11,6 +11,7 @@ import globals as g
 from app import create_app, db
 from helpers import Purge
 from helpers.Purge import run_purge
+from models.booking import BookingModel
 from models.reminder import ReminderModel
 from models.reminder_catalog import REMINDER_PENDING, REMINDER_SENDING, REMINDER_SENT
 from models.session_token import SessionTokenModel
@@ -52,6 +53,12 @@ class PurgeTestCase(TestCase):
     def ids(self):
         return {t.id for t in SessionTokenModel.query.all()}
 
+    def booking(self, created, end, status=g.CONFIRMED_STATUS):
+        from models.status import StatusModel
+        status_id = StatusModel.query.filter_by(status=status).first().id
+        db.session.add(BookingModel(datetime_init=end - datetime.timedelta(minutes=30), datetime_end=end, status_id=status_id, datetime_created=created))
+        db.session.commit()
+
 
 class TestTokens(PurgeTestCase):
 
@@ -75,8 +82,9 @@ class TestTokens(PurgeTestCase):
         self.token('legacy-user', None, NOW - 200 * DAY, role=g.USER_ROLE)
         self.token('legacy-admin', None, NOW - 200 * DAY, role=g.ADMIN_ROLE, name='soporte')
         result = run_purge(dry_run=False, steps=['tokens'], now=NOW)[0]
-        self.assertEqual(self.ids(), {'legacy-local-recent', 'legacy-user', 'legacy-admin'})
-        self.assertIn('3 sin caducidad conocida que se conservan', result.note)
+        # El de usuario también se va: sin reservas vigentes ningún token de usuario anterior puede estar vivo (ver TestLegacyUserTokens).
+        self.assertEqual(self.ids(), {'legacy-local-recent', 'legacy-admin'})
+        self.assertIn('2 sin caducidad conocida que se conservan', result.note)
 
     def test_deletes_in_batches_until_done(self):
         for i in range(7):
@@ -110,6 +118,68 @@ class TestTokens(PurgeTestCase):
         self.assertEqual(len(rows), 2)
         for row in rows:
             self.assertGreater(row.datetime_expires, datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+
+
+class TestLegacyUserTokens(PurgeTestCase):
+    """Tokens de usuario anteriores a #215 (sin caducidad ni reserva enlazada): se borran solo si es imposible que estén vivos (#261)."""
+
+    def user_token(self, key, created):
+        self.token(key, None, created, role=g.USER_ROLE)
+
+    def test_a_token_older_than_the_oldest_live_booking_is_deleted_and_the_rest_kept(self):
+        self.booking(created=NOW - 100 * DAY, end=NOW + 30 * DAY)             # la reserva vigente más antigua
+        self.booking(created=NOW - 5 * DAY, end=NOW + 3 * DAY)
+        self.user_token('before', NOW - 150 * DAY)                              # anterior a todas las vigentes: muerto
+        self.user_token('margin', NOW - 104 * DAY)                              # dentro del margen de 7 días: se conserva
+        self.user_token('of-live', NOW - 100 * DAY)                             # el de la reserva vigente más antigua
+        self.user_token('recent', NOW - 2 * DAY)
+        result = run_purge(dry_run=False, steps=['tokens'], now=NOW)[0]
+        self.assertEqual(self.ids(), {'margin', 'of-live', 'recent'})
+        self.assertEqual((result.found, result.deleted), (1, 1))
+
+    def test_a_long_lead_booking_protects_every_token_created_after_it(self):
+        # Una cita a 3 años vista (como la #3310 de producción) retiene el corte: nunca se borra un token que pudiera ser suyo.
+        self.booking(created=NOW - 700 * DAY, end=NOW + 400 * DAY)
+        self.user_token('older', NOW - 800 * DAY)
+        self.user_token('could-be-hers', NOW - 600 * DAY)
+        run_purge(dry_run=False, steps=['tokens'], now=NOW)
+        self.assertEqual(self.ids(), {'could-be-hers'})
+
+    def test_finished_bookings_do_not_hold_the_cutoff(self):
+        self.booking(created=NOW - 300 * DAY, end=NOW - 200 * DAY, status=g.DONE_STATUS)
+        self.booking(created=NOW - 10 * DAY, end=NOW + 2 * DAY)
+        self.user_token('of-finished', NOW - 299 * DAY)
+        self.user_token('of-live', NOW - 10 * DAY)
+        run_purge(dry_run=False, steps=['tokens'], now=NOW)
+        self.assertEqual(self.ids(), {'of-live'})
+
+    def test_without_live_bookings_everything_older_than_the_margin_goes(self):
+        self.user_token('old', NOW - 30 * DAY)
+        self.user_token('just-created', NOW - 3 * DAY)
+        run_purge(dry_run=False, steps=['tokens'], now=NOW)
+        self.assertEqual(self.ids(), {'just-created'})
+
+    def test_a_live_booking_without_creation_date_blocks_the_deletion(self):
+        db.session.add(BookingModel(datetime_init=NOW + DAY, datetime_end=NOW + DAY, status_id=1, datetime_created=None))
+        db.session.commit()
+        self.user_token('old', NOW - 500 * DAY)
+        result = run_purge(dry_run=False, steps=['tokens'], now=NOW)[0]
+        self.assertEqual((result.found, result.deleted, self.ids()), (0, 0, {'old'}))
+
+    def test_only_user_tokens_without_name_are_affected(self):
+        self.user_token('user', NOW - 500 * DAY)
+        self.token('admin', None, NOW - 500 * DAY, role=g.ADMIN_ROLE, name='soporte')
+        self.token('with-expiry', NOW + 5 * DAY, NOW - 500 * DAY, role=g.USER_ROLE)
+        run_purge(dry_run=False, steps=['tokens'], now=NOW)
+        self.assertEqual(self.ids(), {'admin', 'with-expiry'})
+
+    def test_dry_run_counts_and_explains_the_cutoff(self):
+        self.booking(created=NOW - 100 * DAY, end=NOW + 30 * DAY)
+        self.user_token('before', NOW - 150 * DAY)
+        result = run_purge(dry_run=True, steps=['tokens'], now=NOW)[0]
+        self.assertEqual((result.found, result.deleted), (1, 0))
+        self.assertIn('tokens de usuario anteriores a 2026-08-', result.note)
+        self.assertEqual(self.ids(), {'before'})
 
 
 class TestReminders(PurgeTestCase):

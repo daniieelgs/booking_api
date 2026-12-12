@@ -11,7 +11,7 @@ Pensada para no estorbar a las reservas (la BD es compartida por los dos servido
 - Los logs de cada paso llevan solo recuentos y duraciones, nunca datos personales ni nombres de clave de Redis con valores.
 
 Qué se purga y desde cuándo está en docs/purge.md. Las filas de `session_token` anteriores a la columna `datetime_expires` tienen caducidad
-desconocida y **no se tocan** (se cuentan en la nota). Las claves de Redis solo se **vigilan**: con `noeviction` y Celery usando claves sin TTL
+desconocida: solo se borran las de local y worker (por edad) y las de usuario creadas antes que la reserva vigente más antigua; el resto se cuenta en la nota. Las claves de Redis solo se **vigilan**: con `noeviction` y Celery usando claves sin TTL
 (colas, `unacked`), borrar a ciegas dejaría sin tareas o sin emails.
 """
 import datetime
@@ -22,7 +22,10 @@ from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional
 
 import globals as g
+from sqlalchemy import func
+
 from db import commit, rollback
+from models.booking import BookingModel
 from models.reminder import ReminderModel
 from models.reminder_catalog import REMINDER_SENT, REMINDER_TERMINAL_SKIPPED
 from models.session_token import SessionTokenModel
@@ -164,10 +167,34 @@ def purge_tokens(now, dry_run, budget=None) -> StepResult:
     result.found += old.found
     result.deleted += old.deleted
     result.note = '; '.join(n for n in (result.note, old.note) if n)
+    # Tokens de usuario anteriores a #215 (uno por reserva, válido hasta que acaba): no guardan a qué reserva pertenecen, así que no se puede saber
+    # cuándo caducaron, pero sí que un token se crea siempre DESPUÉS que su reserva. Uno creado antes que la reserva vigente más antigua no puede
+    # ser de ninguna reserva vigente: su cita ya pasó y su JWT caducó. Es el único corte que nunca toca un token vivo (borrar uno vivo lo bloquea).
+    cutoff = _legacy_user_token_cutoff(now)
+    if cutoff is not None:
+        user_sessions = [row[0] for row in UserSessionModel.query.with_entities(UserSessionModel.id).filter(UserSessionModel.user == g.USER_ROLE).all()]
+        legacy_user = SessionTokenModel.datetime_expires.is_(None) & SessionTokenModel.name.is_(None) & SessionTokenModel.user_session_id.in_(user_sessions) & (SessionTokenModel.datetime_created < cutoff)
+        old_users = _delete_in_batches('tokens', SessionTokenModel, SessionTokenModel.id, legacy_user, dry_run, budget)
+        result.found += old_users.found
+        result.deleted += old_users.deleted
+        result.note = '; '.join(n for n in (result.note, old_users.note, f'tokens de usuario anteriores a {cutoff:%Y-%m-%d} (reserva vigente más antigua menos el margen)') if n)
     unknown = SessionTokenModel.query.filter(SessionTokenModel.datetime_expires.is_(None)).count()
     if unknown:
         result.note = (result.note + '; ' if result.note else '') + f'{unknown} sin caducidad conocida que se conservan'
     return result
+
+
+def _legacy_user_token_cutoff(now):
+    """Fecha anterior a la cual un token de usuario sin caducidad guardada es seguro borrarlo; `None` si no se puede garantizar.
+
+    Una reserva está vigente si su fin es posterior a `now` menos un día (las reservas guardan hora local; el día de margen cubre cualquier zona).
+    Sin reservas vigentes, vale todo lo anterior a ahora menos el margen. Si una reserva vigente no tiene fecha de creación no hay forma de acotar: `None`.
+    """
+    live = BookingModel.datetime_end > now - datetime.timedelta(days=1)
+    if BookingModel.query.filter(live, BookingModel.datetime_created.is_(None)).count():
+        return None
+    oldest = BookingModel.query.with_entities(func.min(BookingModel.datetime_created)).filter(live).scalar()
+    return (oldest or now) - datetime.timedelta(days=g.PURGE_TOKEN_GRACE_DAYS)
 
 
 def purge_reminders(now, dry_run, budget=None) -> StepResult:
