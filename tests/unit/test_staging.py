@@ -159,7 +159,7 @@ class TestEnvBuilder(unittest.TestCase):
         for secret in ('PROD_DB_PASSWORD', 'PROD_REDIS_PASSWORD', 'booking-api.es', 'backup.example'):
             self.assertNotIn(secret, self.app_text)
             self.assertNotIn(secret, self.db_text)
-        for key in ('USERNAME_BACKUP_API', 'HOST_BACKUP_API', 'TRUSTED_PROXIES', 'SSL_CERT_PATH'):
+        for key in ('USERNAME_BACKUP_API', 'HOST_BACKUP_API', 'SSL_CERT_PATH'):
             self.assertNotIn(key, self.app)
 
     def test_keys_and_settings_are_inherited(self):
@@ -249,11 +249,38 @@ class TestComposeAndScripts(unittest.TestCase):
         expected = {name for name in prod if name not in ('autoheal', 'backup', 'restore-db')}
         self.assertEqual(set(self.services), expected)
 
+    def test_the_api_is_only_published_on_loopback_by_default(self):
+        self.assertIn('${STAGING_BIND:-127.0.0.1}', self.services['web']['ports'][0])
+        self.assertEqual(parse_env(staging_env.build(SOURCE_ENV)[0])['STAGING_BIND'], '127.0.0.1')
+        self.assertEqual(parse_env(staging_env.build(SOURCE_ENV)[0])['TRUSTED_PROXIES'], '1')
+
+    def test_the_apache_virtualhost_is_rendered_for_the_staging_name_only(self):
+        bash = shutil.which('bash')
+        if not bash:
+            self.skipTest('sin bash')
+        result = subprocess.run([bash, str(ROOT / 'scripts/staging_apache.sh'), 'render', '--port', '5009'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = result.stdout
+        self.assertIn('ServerName booking-api-test.local', out)
+        self.assertNotIn('ServerName booking-api.ddns.net', out)
+        self.assertIn('ProxyPass / http://127.0.0.1:5009/', out)
+        self.assertIn('SSLEngine on', out)
+        self.assertIn('Redirect permanent / https://booking-api-test.local/', out)
+        self.assertNotIn('@', out.replace('${APACHE_LOG_DIR}', ''), 'queda un marcador sin sustituir')
+        self.assertIn('${APACHE_LOG_DIR}', out, 'Apache debe expandirlo, no el shell')
+
+    def test_the_apache_script_only_touches_its_own_files(self):
+        text = (ROOT / 'scripts/staging_apache.sh').read_text(encoding='utf-8')
+        self.assertIn('apache2ctl configtest', text)
+        self.assertNotIn('a2enmod', text.replace('(actívalo tú: a2enmod', ''))  # no activa módulos
+        self.assertNotIn('booking-api.conf', text)
+        self.assertNotIn('sites-enabled/*', text)
+
     def test_shell_scripts_parse(self):
         bash = shutil.which('bash')
         if not bash:
             self.skipTest('sin bash')
-        for script in ('staging.sh', 'promote-secondary.sh'):
+        for script in ('staging.sh', 'promote-secondary.sh', 'staging_apache.sh'):
             result = subprocess.run([bash, '-n', str(ROOT / 'scripts' / script)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
 

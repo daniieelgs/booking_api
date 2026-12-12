@@ -52,10 +52,23 @@ Al acabar (`down`), borra esa carpeta si no la vas a reutilizar.
 
 ### Acceso
 
-La API escucha en `STAGING_PORT` (5002 por defecto), **sin** reenvío de puertos ni DDNS: `booking-api.ddns.net` no responde mientras dura el ensayo (la API pública
-está parada) y nada de internet llega a pruebas. Desde la red local: `http://booking-api-test.local:5002`. Ese nombre lo resuelves en cada equipo desde el que pruebes
-(`<IP-LAN-del-secundario> booking-api-test.local` en `hosts`, o en el DNS del router), o lo publica el propio secundario con mDNS
-(`avahi-publish -a -R booking-api-test.local <IP>`). Para no exponerla en toda la red: `--port` y `STAGING_BIND=<IP>` en `docker/.env.staging` antes de arrancar.
+La API escucha en `STAGING_PORT` (5002) **solo en `127.0.0.1`**: nada la ve desde fuera del servidor salvo a través del Apache. `booking-api.ddns.net` no
+responde mientras dura el ensayo (la API pública está parada) y no hay reenvío de puertos hacia pruebas.
+
+**Virtualhost con SSL en el Apache del secundario** (`scripts/staging_apache.sh`, una sola vez; sigue valiendo para los ensayos siguientes):
+
+```bash
+scripts/staging_apache.sh render                 # ver el virtualhost que se instalaría (no toca nada)
+sudo scripts/staging_apache.sh install           # booking-api-test.local -> 127.0.0.1:5002, SSL, http -> https
+curl -k --resolve booking-api-test.local:443:127.0.0.1 https://booking-api-test.local/health   # comprobar sin DNS (con el entorno levantado)
+sudo scripts/staging_apache.sh remove [--purge-cert]
+```
+
+Solo crea `sites-available/booking-api-test.local.conf` (y su enlace) y un certificado autofirmado propio; no toca ningún otro virtualhost ni activa módulos, ejecuta
+`apache2ctl configtest` antes de recargar (si falla, deshace y no recarga) y la recarga es graceful. Responde solo al nombre `booking-api-test.local` (ServerName/SNI): los demás
+dominios del servidor no cambian. Con el certificado autofirmado el navegador avisará hasta que lo importes como de confianza; con una CA local, `--cert`/`--key`.
+
+Falta el nombre: añade `booking-api-test.local` → IP del secundario en tu DNS local (o en `hosts` de cada equipo). Mientras no exista, `curl --resolve` lo prueba igual.
 
 ## Qué comprueba `verify`
 
