@@ -381,7 +381,7 @@ def sweep(enqueue: Callable[[int], None], now: Optional[datetime.datetime] = Non
             except Exception:
                 pass  # caduca solo
         stats.seconds = _clock() - started
-        app_globals.log(f'Reminder sweep: {stats.summary()}', uuid=_uuid, level='ERROR' if stats.errors else 'INFO')
+        app_globals.log(f'Reminder sweep: {stats.summary()}', uuid=_uuid, level='ERROR' if stats.errors else 'INFO', event='reminder.sweep')
     return stats
 
 

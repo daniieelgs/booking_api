@@ -1,9 +1,9 @@
-import traceback
 from db import addAndCommit, deleteAndCommit, rollback
 from flask.views import MethodView
 from flask import request
 from flask_smorest import Blueprint, abort
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from globals import log_exception
 from globals import DEBUG
 from helpers.closed import checkClosedDay, getClosedDays
 from helpers.error.ClosedDaysError.BadDatetimesClosedDaysException import BadDatetimesClosedDaysException
@@ -51,7 +51,7 @@ class CloseDays(MethodView):
         except ConflictClosedDaysException as e:
             abort(409, message = str(e))
         except Exception as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could save the closed day.')
             
@@ -89,7 +89,7 @@ class CloseDay(MethodView):
             deleteAndCommit(closedDay)
             return {}
         except Exception as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not delete the closed day.')
     
@@ -127,7 +127,7 @@ class CloseDay(MethodView):
         except ConflictClosedDaysException as e:
             abort(409, message = str(e))
         except Exception as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could save the closed day.')
             

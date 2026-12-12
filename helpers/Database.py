@@ -56,10 +56,8 @@ def export_database(db: DatabaseConnection, output_file, _uuid_log = None):
             text=True,
         )
         log(f"Database {db.name} exported to {output_file}", uuid=_uuid_log)
-        print("La base de datos ha sido exportada exitosamente.")
     except subprocess.CalledProcessError as e:
         log(f"Error exporting database", uuid=_uuid_log, level='ERROR', error=e)
-        print("Error al exportar la base de datos:", e)
     finally:
         del os.environ['MYSQL_PWD']
        
@@ -67,12 +65,12 @@ def import_database(db: DatabaseConnection, input_file):
     os.environ['MYSQL_PWD'] = db.password
     
     try:
-        print("Importando estructura y datos desde el archivo SQL...")
+        log("Importing structure and data from the SQL file.")
         command = f"mysql -u {db.user} -h {db.host} -P {db.port} {db.name} < {input_file}"
         subprocess.run(command, shell=True, check=True)
-        print("Importación completada con éxito.")
+        log("Database import finished.")
     except subprocess.CalledProcessError as e:
-        print("Error al importar la base de datos:", e)
+        log("Error importing the database.", level='ERROR', error=e)
     finally:
         del os.environ['MYSQL_PWD']
     

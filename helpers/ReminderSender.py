@@ -133,7 +133,7 @@ def send_reminder(reminder_id: int, now: Optional[datetime.datetime] = None, _uu
         reason = rc.should_skip(booking_info, client_info, reminder.appointment_start, channel, now_aware, settings)
         if reason:
             rcl.mark_skipped(reminder_id, attempt, reason, now=now)
-            log(f"Reminder '{reminder_id}' skipped: {reason}.", uuid=_uuid)
+            log(f"Reminder '{reminder_id}' skipped: {reason}.", uuid=_uuid, event='reminder.skipped', origin_uuid=booking.uuid_log, booking_id=booking.id, local_id=local_id, reminder_id=reminder_id, reason=str(reason))
             return OUTCOME_SKIPPED + reason
 
         local = db.session.get(LocalModel, local_id)
@@ -146,11 +146,11 @@ def send_reminder(reminder_id: int, now: Optional[datetime.datetime] = None, _uu
     except Exception as e:
         db.session.rollback()
         status = rcl.mark_failed(reminder_id, attempt, now=now)
-        log(f"Reminder '{reminder_id}' failed (attempt {attempt}); status: {status}.", uuid=_uuid, level='WARNING', error=e)
+        log(f"Reminder '{reminder_id}' failed (attempt {attempt}); status: {status}.", uuid=_uuid, level='ERROR' if status == 'abandoned' else 'WARNING', event='reminder.failed', origin_uuid=booking.uuid_log, booking_id=booking.id, local_id=local_id, reminder_id=reminder_id, attempt=attempt, outcome=status, error=e)
         return OUTCOME_ABANDONED if status == 'abandoned' else OUTCOME_FAILED
 
     if not rcl.mark_sent(reminder_id, attempt, now=now):
         log(f"Reminder '{reminder_id}' was sent but its claim had expired; the row was not closed.", uuid=_uuid,
-            level='ERROR')
-    log(f"Reminder '{reminder_id}' sent.", uuid=_uuid)
+            level='ERROR', event='reminder.claim_expired', origin_uuid=booking.uuid_log, booking_id=booking.id, local_id=local_id, reminder_id=reminder_id)
+    log(f"Reminder '{reminder_id}' sent.", uuid=_uuid, event='reminder.sent', origin_uuid=booking.uuid_log, booking_id=booking.id, local_id=local_id, reminder_id=reminder_id, attempt=attempt)
     return OUTCOME_SENT

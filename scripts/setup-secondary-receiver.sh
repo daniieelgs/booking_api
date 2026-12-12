@@ -15,7 +15,7 @@
 # Options:
 #   --pubkey FILE     REQUIRED. Public half of the SSH key the primary will use (backup_ssh_key.pub).
 #   --user NAME       account name (default dbbackup)
-#   --keep-dumps N    dumps to keep (default 3)
+#   --keep-dumps N    dumps to keep (default 35: one dump a day = 35 days, see docs/retention.md)
 #   --reader USER     also lets this existing user READ the incoming directory (needed to run
 #                     promote-secondary.sh without sudo); takes effect after that user logs in again.
 #   --dry-run         only show what would be done
@@ -23,7 +23,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-PUBKEY_FILE=""; ACCOUNT="dbbackup"; KEEP=3; READER=""; DRY=0
+PUBKEY_FILE=""; ACCOUNT="dbbackup"; KEEP=35; READER=""; DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --pubkey)     PUBKEY_FILE="${2:-}"; shift 2 ;;

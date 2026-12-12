@@ -82,7 +82,7 @@ def test_confirmed_booking_is_left_alone_by_the_worker(app, local, celery_worker
     deadline = time.time() + 30
     while time.time() < deadline:
         with open(celery_worker.log_path) as log:
-            if f'[{task.id}] succeeded' in log.read():
+            if any(f'"event":"task.finished"' in line and f'"task_id":"{task.id}"' in line for line in log.read().splitlines()):  # logs JSON (#216)
                 break
         time.sleep(0.5)
     else:

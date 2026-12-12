@@ -10,8 +10,8 @@ from models.local import LocalModel
 from db import db, addAndFlush, addAndCommit, commit, deleteAndFlush, deleteAndCommit, flush, rollback
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy.exc import SQLAlchemyError, OperationalError
-import traceback
 
+from globals import log_exception
 from globals import DEBUG
 from models.timetable import TimetableModel
 from models.weekday import WeekdayModel
@@ -87,7 +87,7 @@ class TimetableDayDelete(MethodView):
         try:
             deleteAndCommit(*timetable)
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not delete the timetable.')
             
@@ -139,7 +139,7 @@ class Timetable(MethodView):
             rollback()
             abort(409, message = str(e))
         except SQLAlchemyError as e:
-            traceback.print_exc()
+            log_exception()
             rollback()
             abort(500, message = str(e) if DEBUG else 'Could not create the timetable.')
         

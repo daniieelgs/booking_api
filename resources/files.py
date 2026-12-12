@@ -1,6 +1,5 @@
 
 import os
-import traceback
 from dotenv import load_dotenv
 from flask import request
 
@@ -11,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 
 from db import commit, addAndCommit, deleteAndFlush, rollback
 
+from globals import log_exception
 from globals import DEBUG, IMAGE_TYPE_GALLERY, IMAGE_TYPE_LOGOS, IMAGES_FOLDER, PARAM_FILE_NAME
 from helpers.ImageController import checkRequestFile
 from helpers.error.ImageError.InvalidExtensionException import InvalidExtensionException
@@ -64,10 +64,10 @@ def saveRequestFile(request, path_generator_callback, generate_url_callback, upd
     except (InvalidExtensionException, InvalidFilenameException, NotFileException) as e:
         abort(400, message=str(e))
     except (IntegrityError, FileExistsError) as e:
-        traceback.print_exc()
+        log_exception()
         abort(409, message='The file already exists')
     except SQLAlchemyError as e:
-        traceback.print_exc()
+        log_exception()
         rollback()
         abort(500, message = str(e) if DEBUG else 'Cannot upload the file')
     
@@ -89,7 +89,7 @@ def deleteFile(local_id, path):
         rollback()
         abort(404, message='The file does not exist.')
     except SQLAlchemyError as e:
-        traceback.print_exc()
+        log_exception()
         rollback()
         abort(500, message = str(e) if DEBUG else 'Cannot delete the fuke')
     

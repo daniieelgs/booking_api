@@ -1,6 +1,7 @@
 from celery import Celery, Task
 
 from globals import CELERY_VISIBILITY_TIMEOUT
+from celery_app import celery_logging  # noqa: F401  (conecta las señales de log: uuid de la petición a la tarea y ciclo de vida)
 
 def make_celery(app):
     class ContextTask(Task):
@@ -30,6 +31,8 @@ def make_celery(app):
         # Acknowledge a task when it FINISHES, not when it starts: if the worker dies in the middle of an email
         # the message stays in Redis and is redelivered (an email is at-least-once, never lost).
         task_acks_late=True,
+        # No dejes que Celery sustituya el logger raíz: los logs de todo el proceso salen por helpers/StructuredLog.py (JSON, redactado)
+        worker_hijack_root_logger=False,
         broker_transport_options=broker_transport_options,
         result_backend_transport_options=redis_socket_options
     )

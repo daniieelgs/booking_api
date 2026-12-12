@@ -1,10 +1,10 @@
-import traceback
 
 import jwt
 from flask.views import MethodView
 from flask_jwt_extended.exceptions import JWTExtendedException
 from flask_smorest import Blueprint, abort
 
+from globals import log_exception
 from globals import DEBUG, SESSION_GET, log
 from helpers.LoggingMiddleware import log_route
 from helpers.ReminderConsentController import block_email, normalize_email, public_reminder_info
@@ -74,7 +74,7 @@ class ReminderUnsubscribe(MethodView):
             log(f"Email of booking '{booking.id}' {'unsubscribed' if created else 'was already unsubscribed'} from reminders.", uuid=_uuid)
         except Exception as e:
             log(f"Error unsubscribing the email of booking '{booking.id}'.", uuid=_uuid, level='ERROR', error=e)
-            traceback.print_exc()
+            log_exception()
             abort(500, message=str(e) if DEBUG else 'Could not unsubscribe.')
 
         return {}

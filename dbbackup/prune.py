@@ -1,7 +1,7 @@
 """Retention rules.
 
 Pure functions plus a tiny stdlib-only CLI so the very same code can run on the
-secondary server (``python3 -m dbbackup.prune --dir ... --keep-dumps 3``), where
+secondary server (``python3 -m dbbackup.prune --dir ... --keep-dumps 35``), where
 retention is enforced by the receiver itself: a compromised primary can never
 delete the copies it already shipped.
 """
@@ -19,6 +19,11 @@ from typing import Iterable, List, Optional, Sequence
 DUMP_RE = re.compile(r'^dump-(\d{8}T\d{6})\.sql\.gz(\.age)?$')
 META_RE = re.compile(r'^dump-(\d{8}T\d{6})\.meta\.json$')
 BINLOG_RE = re.compile(r'^(.+)\.(\d{6})\.gz(\.age)?$')
+
+
+# Un dump diario: 35 dumps = 35 días, el plazo máximo de conservación de las copias (docs/retention.md). Un dato borrado en producción
+# deja de estar en las copias, como mucho, tras este plazo.
+DEFAULT_KEEP_DUMPS = 35
 
 
 def dumps_to_delete(dump_names: Iterable[str], keep: int, protected: Iterable[str] = ()) -> List[str]:
@@ -91,7 +96,7 @@ def prune_remote_dir(directory: Path, keep_dumps: int, dry_run: bool = False, no
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description='Apply backup retention in a receiving directory.')
     ap.add_argument('--dir', required=True)
-    ap.add_argument('--keep-dumps', type=int, default=3)
+    ap.add_argument('--keep-dumps', type=int, default=DEFAULT_KEEP_DUMPS)
     ap.add_argument('--dry-run', action='store_true')
     args = ap.parse_args(argv)
     if args.keep_dumps < 1:
