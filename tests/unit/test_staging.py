@@ -272,3 +272,21 @@ class TestComposeAndScripts(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestScriptsRegressions(unittest.TestCase):
+    """Fallos vistos en el primer ensayo real en el secundario (#259)."""
+
+    def test_the_smoke_test_is_run_with_bash_not_by_its_file_mode(self):
+        text = (ROOT / 'scripts/staging.sh').read_text(encoding='utf-8')
+        self.assertIn('bash ./scripts/smoke_test.sh', text)
+        self.assertNotRegex(text, r'^\s*\./scripts/smoke_test\.sh', 'smoke_test.sh no es ejecutable en git: se llama con bash')
+
+    def test_the_scripts_run_inside_the_container_without_startup_noise_on_stdout(self):
+        text = (ROOT / 'scripts/staging.sh').read_text(encoding='utf-8')
+        for script in ('backfill_clients.py', 'purge.py', 'warehouse_etl.py', 'staging_mailtest.py'):
+            self.assertIn(f'-e LOG_STDOUT=0 web python scripts/{script}', text)
+
+    def test_the_mail_test_loads_the_staging_env_before_checking_the_allowlist(self):
+        text = (ROOT / 'scripts/staging_mailtest.py').read_text(encoding='utf-8')
+        self.assertLess(text.index('import globals'), text.index('email_allowed(args.to)'))

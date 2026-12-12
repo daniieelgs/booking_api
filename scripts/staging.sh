@@ -262,7 +262,7 @@ cmd_verify() {
   say "Smoke test"
   local worker="${PROJECT}-worker-1" rworker="${PROJECT}-reminder-worker-1"
   local expect_rem="off"; [ "$(env_value REMINDER_ENABLED)" = "True" ] && expect_rem="on"
-  ./scripts/smoke_test.sh --url "$url" --expect-version "$version" --worker "$worker" --reminder-worker "$rworker" --expect-reminders "$expect_rem" \
+  bash ./scripts/smoke_test.sh --url "$url" --expect-version "$version" --worker "$worker" --reminder-worker "$rworker" --expect-reminders "$expect_rem" \
     $([ "$DOCKER" != "docker" ] && echo "--sudo") || failed=1
 
   say "La API se declara entorno de pruebas"
@@ -282,9 +282,9 @@ cmd_verify() {
   done
 
   say "Rellenado de clientes, purga y ETL en seco (no escriben)"
-  compose exec -T web python scripts/backfill_clients.py --dry-run | sed 's/^/   /' || failed=1
-  compose exec -T web python scripts/purge.py --dry-run | sed 's/^/   /' || failed=1
-  compose exec -T web python scripts/warehouse_etl.py --dry-run | sed 's/^/   /' || failed=1
+  compose exec -T -e LOG_STDOUT=0 web python scripts/backfill_clients.py --dry-run | sed 's/^/   /' || failed=1
+  compose exec -T -e LOG_STDOUT=0 web python scripts/purge.py --dry-run | sed 's/^/   /' || failed=1
+  compose exec -T -e LOG_STDOUT=0 web python scripts/warehouse_etl.py --dry-run | sed 's/^/   /' || failed=1
 
   say "Errores en los logs de los contenedores de pruebas"
   local errors
@@ -297,7 +297,7 @@ cmd_verify() {
 
 cmd_mailtest() {
   [ "${1:-}" = "--to" ] && [ -n "${2:-}" ] || die "uso: staging.sh mailtest --to a@x.es"
-  compose exec -T web python scripts/staging_mailtest.py --to "$2"
+  compose exec -T -e LOG_STDOUT=0 web python scripts/staging_mailtest.py --to "$2"
 }
 
 cmd_status() {
