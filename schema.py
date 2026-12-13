@@ -1,10 +1,10 @@
-from marshmallow import Schema, ValidationError, fields, validate, pre_load, post_dump
+from marshmallow import Schema, ValidationError, fields, validate, pre_load, post_dump, missing
 
 from marshmallow import Schema, fields
 from email_validator import validate_email, EmailNotValidError
 
 from globals import MIN_TIMEOUT_CONFIRM_BOOKING, TIMEOUT_CONFIRM_BOOKING
-from helpers.security import decrypt_str, encrypt_str
+from helpers.security import decrypt_str, encrypt_str, requestIsOwner
 
 class SmtpSettingsSchema(Schema):
     name = fields.Str(required=True, validate=validate.Length(min=3, max=45))
@@ -279,6 +279,7 @@ class WorkerBookingSchema(PublicBookingSchema):
     uuid_log = fields.Str(required=False, dump_only=True)
     services_ids = fields.List(fields.Int(), required=True, load_only=True)
     worker_id = fields.Int(required=False, load_only=True)
+    origin = fields.Str(dump_only=True, description='Quién creó la reserva: `W` web pública, `S` peluquero, `O` dueña, `A` administrador.')
 
 class BookingPatchSchema(PublicBookingPatchSchema):
     client_name = fields.Str(required=False, validate=validate.Length(min=3, max=45))
@@ -302,10 +303,18 @@ class NewBookingSchema(Schema):
     
 class BookingAdminSchema(BookingSchema):
     new_status = fields.Str(required=True, load_only=True)
+    origin = fields.Str(dump_only=True, description='Quién creó la reserva: `W` web pública, `S` peluquero, `O` dueña, `A` administrador.')
+    created_by = fields.Method('get_created_by', dump_only=True, description='Solo la dueña del local y solo si `origin` es `S`: peluquero que la creó (`id`, `name`, `last_name`). `null` si no la creó un peluquero; no aparece para un peluquero.')
     email_confirm = fields.Bool(required=True, dump_only=True)
     email_confirmed = fields.Bool(required=True, dump_only=True)
     email_cancelled = fields.Bool(required=True, dump_only=True)
     email_updated = fields.Bool(required=True, dump_only=True)    
+    def get_created_by(self, booking):
+        if not requestIsOwner():
+            return missing
+        creation = booking.staff_creation
+        return {'id': creation.worker.id, 'name': creation.worker.name, 'last_name': creation.worker.last_name} if creation else None
+
 class BookingAdminPatchSchema(BookingPatchSchema):
     new_status = fields.Str(required=False, load_only=True)
    
@@ -528,6 +537,7 @@ class StatsDashboardSchema(Schema):
     top_clients = fields.Nested(StatsTopClientSchema, many=True, dump_only=True)
     service_pairs = fields.Nested(StatsServicePairSchema, many=True, dump_only=True)
     reminders = fields.Nested(StatsRemindersSchema, dump_only=True)
+    origins = fields.List(fields.Dict(), dump_only=True, description='Por origen (`W` web, `S` peluquero, `O` dueña, `A` administrador): reservas activas e ingresos.')
 
 
 class StatsQueryFiltersSchema(Schema):

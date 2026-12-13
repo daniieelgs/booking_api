@@ -38,6 +38,7 @@ import jwt
 
 from globals import log_exception
 from globals import ABSENT_STATUS, FINAL_STATUSES, LOCAL_ROLE, ADMIN_IDENTITY, ADMIN_ROLE, CANCELLED_STATUS, DEBUG, CONFIRMED_STATUS, DONE_STATUS, PENDING_STATUS, SERVER_NAME, SESSION_GET, STATUS_LIST_GET, USER_ROLE, WEEK_DAYS, WORK_GROUP_ID_GET, WORKER_ID_GET, WORKER_ROLE, log
+from models.booking_origin import ORIGIN_ADMIN, ORIGIN_OWNER, ORIGIN_WORKER
 from models.local import LocalModel
 from models.service import ServiceModel
 from models.service_booking import ServiceBookingModel
@@ -961,10 +962,12 @@ class BookingSession(MethodView):
     @jwt_required(refresh=True)
     def post(self, params, new_booking, _uuid = None):
         """
-        Crea una nueva reserva identificada por parte del local, identificado por el token de sesión refresco.
+        Crea una nueva reserva identificada por parte del local, identificado por el token de sesión refresco. Queda registrada como creada desde el backoffice
+        (`origin` `S` con el peluquero de la sesión, o `O` si es la dueña); el origen no se puede indicar en el cuerpo.
         """
         
-        workerSession, workerId = isWorkerSession(request, _uuid)
+        role, creatorId = staffSession(request, _uuid)
+        workerSession, workerId = role == WORKER_ROLE, creatorId
                 
         force = 'force' in params and params['force'] and not workerSession
         notify = 'notify' in params and params['notify']
@@ -985,7 +988,8 @@ class BookingSession(MethodView):
             
             new_booking['status'] = CONFIRMED_STATUS
             
-            booking, unregisterFromCache = createOrUpdateBooking(new_booking, local_id, commit=False, force=force, _uuid = _uuid)
+            booking, unregisterFromCache = createOrUpdateBooking(new_booking, local_id, commit=False, force=force, _uuid = _uuid,
+                                                                 origin=ORIGIN_WORKER if workerSession else ORIGIN_OWNER, created_by_worker_id=workerId)
             
             booking.uuid_log = _uuid
             
@@ -1313,6 +1317,7 @@ class BookingAdmin(MethodView):
         booking.worker = worker
         booking.status = status
         booking.server_name = SERVER_NAME
+        booking.origin = ORIGIN_ADMIN
         booking = calculatEndTimeBooking(booking)
         
         try:

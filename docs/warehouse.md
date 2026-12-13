@@ -38,7 +38,7 @@ Otro esquema, `booking_dw`, en la **misma MariaDB** del primario (los dos servid
 
 | Tabla | Grano | Contenido |
 |---|---|---|
-| `fact_booking` | una reserva | `booking_id` (único con `local_id`), `local_id`, `date_id`, `hour`, `worker_id` (o «sin asignar»), `status` (`C/P/D/X`, más `N` no presentado cuando exista), `price`, `duration_min`, `lead_minutes`, `origin`, `reminder_consent` (aceptó, no aceptó, sin dato), `client_ref`, `is_first_booking`, `datetime_init`, `source_updated` |
+| `fact_booking` | una reserva | `booking_id` (único con `local_id`), `local_id`, `date_id`, `hour`, `worker_id` (o «sin asignar»), `status` (`C/P/D/X/N`), `origin` (`W/S/O/A`, #248), `price`, `duration_min`, `lead_minutes`, `reminder_consent` (aceptó, no aceptó, sin dato), `client_ref`, `is_first_booking`, `datetime_init`, `source_updated` |
 | `fact_booking_service` | reserva y servicio | importe y minutos por servicio; de aquí salen los servicios que se reservan juntos |
 | `fact_reminder` | un recordatorio | `local_id`, `booking_id`, fecha, canal, estado (enviado, fallido, baja…) |
 
@@ -59,10 +59,11 @@ El precio y la duración se **congelan al cerrar la reserva** (estado `D`/`X`) c
 | `sum_capacity_day` | local, día, trabajador | minutos de apertura (horario menos días cerrados), para la ocupación exacta |
 | `sum_reminder_day` | local, día, canal, estado | recordatorios |
 | `sum_consent_day` | local, día, consentimiento | reservas con casilla aceptada, no aceptada o sin dato |
+| `sum_origin_day` | local, día, origen | reservas activas e ingresos según quién creó la reserva: `W` web, `S` peluquero, `O` dueña, `A` administrador (#248). El peluquero concreto **no** se copia al almacén |
 | `sum_client_month` | local, mes, `client_ref` | reservas e ingresos del cliente; para «Mejores clientes» |
 | `sum_period_clients` | local, mes o año | clientes distintos, nuevos y recurrentes, **congelados** al cerrar el periodo |
 
-Los orígenes de la reserva y las ausencias (`sum_origin_*`, estado `N`) se añadirán con #248 y #249: hoy no hay dato que resumir.
+El origen de la reserva (#248) y las ausentes (#249, estado `N`) ya se resumen: ver `sum_origin_day` y `sum_status_day`.
 
 Semana, mes, año y «total» se obtienen sumando días o meses, nunca recorriendo `fact_booking`. Los clientes distintos no se suman (un cliente repite entre meses), por eso se congelan por mes y año.
 

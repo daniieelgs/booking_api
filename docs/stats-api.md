@@ -41,7 +41,7 @@ Parámetros: los comunes, más
 | Parámetro | Valores | Notas |
 |---|---|---|
 | `compare` | `none` (por defecto), `previous` | `previous` devuelve también las mismas cifras del periodo anterior. Si el rango es un **mes natural entero** → el mes natural anterior; un **año natural entero** → el año anterior; en otro caso, el rango inmediatamente anterior de igual duración en días. La respuesta dice qué rango usó. «Total» no se compara (`compare` se ignora). |
-| `include` | lista separada por comas | Secciones que se piden y que el servidor calcula. Por defecto: `kpis,series,statuses,weekdays,hours,services,workers,top_clients` (la pantalla actual). Opcionales: `service_pairs`, `reminders`. Una sección desconocida → `422`. |
+| `include` | lista separada por comas | Secciones que se piden y que el servidor calcula. Por defecto: `kpis,series,statuses,weekdays,hours,services,workers,top_clients` (la pantalla actual). Opcionales: `service_pairs`, `reminders`, `origins`. Una sección desconocida → `422`. |
 
 ### Respuesta `200`
 
@@ -93,8 +93,9 @@ Solo aparecen las secciones pedidas. Las cifras son de ejemplo; importa la forma
 - **`workers`:** `id` `0` = sin asignar (`name` `null`). El nombre es del empleado, no del cliente.
 - **`top_clients`:** los 8 con más reservas (a igualdad, más ingresos). Se calcula desde `fact_booking` (por `client_ref`). `client` **no guarda nombre**: el nombre se lee de `booking.client_name` de la última reserva de cada uno de esos 8 clientes (`WHERE client_id IN (...)`, uniendo con `client.local_id` para comprobar la pertenencia). Es la **única lectura de la base operacional** de toda la API y solo ocurre si se pide `top_clients`. Un cliente sin reservas ya borradas por retención sale como `"Cliente anonimizado"` y **no se devuelve ningún identificador, teléfono ni email**. `last_day` es la fecha (no la hora) de su última reserva activa.
 - **`service_pairs`:** los 10 pares más frecuentes.
+- **`origins` (#248):** lista de `{origin, count, revenue}` con las reservas activas e ingresos según quién las creó: `W` web pública, `S` peluquero desde el backoffice, `O` dueña desde el backoffice, `A` administrador. Solo salen los orígenes que aparecen; las reservas anteriores a #248 son todas `W`. Con `worker_id` se calcula sobre `fact_booking`. No incluye *qué* peluquero la creó: ese dato no se copia al almacén.
 - **`reminders`:** `by_channel[].statuses` son los estados de `reminder_status` presentes (el catálogo puede crecer sin cambiar el contrato); `no_show_by_consent` (`accepted`/`rejected`/`unknown` → `bookings`, `no_shows`, `rate`) compara la tasa de ausencias de las citas ya pasadas (confirmadas, hechas o ausentes) según la casilla de recordatorios; `consent` cuenta reservas activas: `unknown` incluye las que no tienen respuesta.
-- **Filtro `worker_id`:** las secciones que no tienen resumen por peluquero (`statuses`, `hours`, `kpis` de clientes, `service_pairs`, `reminders`) se calculan sobre `fact_booking` acotado al rango y al local; sin filtro salen de los resúmenes.
+- **Filtro `worker_id`:** las secciones que no tienen resumen por peluquero (`statuses`, `hours`, `kpis` de clientes, `service_pairs`, `reminders`, `origins`) se calculan sobre `fact_booking` acotado al rango y al local; sin filtro salen de los resúmenes.
 - **Parámetros de query desconocidos** se ignoran (comportamiento estándar de webargs en toda la API); los valores no válidos de los conocidos dan `422`.
 - **`lead_days_avg`:** media de `datetime_init − datetime_created` en días, solo donde la creación es anterior al inicio.
 

@@ -4,6 +4,7 @@ import traceback
 from access import Access
 from default_config import DefaultConfig
 from globals import ABSENT_STATUS, ADMIN_IDENTITY, ADMIN_ROLE, CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, JWT_ALGORITHM, LOCAL_ROLE, PENDING_STATUS, SECRET_JWT, TEST_DATABASE_URI, USER_ROLE, WEEK_DAYS
+from models.booking_origin import BOOKING_ORIGINS, BookingOriginModel
 from models.status import StatusModel
 from models.user_session import UserSessionModel
 from app import db as default_db
@@ -87,6 +88,11 @@ class ConfigTest(DefaultConfig):
             db.session.rollback()
             raise
         
+    def insertOrigins(self, db):
+        for code, description in BOOKING_ORIGINS.items():
+            db.session.add(BookingOriginModel(code=code, description=description))
+        db.session.commit()
+
     def insertWeekdays(self, db):
         
         name_weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -130,6 +136,7 @@ class ConfigTest(DefaultConfig):
         
         self.insertUserSession(db)
         self.insertStatus(db)
+        self.insertOrigins(db)
         self.insertWeekdays(db)
         
         self.createAdminToken(db)

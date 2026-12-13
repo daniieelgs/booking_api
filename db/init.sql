@@ -258,6 +258,18 @@ CREATE TABLE client (
     FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
 );
 
+-- Quién creó la reserva (#248): catálogo cerrado, la clave es el código.
+CREATE TABLE booking_origin (
+    code CHAR(1) NOT NULL,
+    description VARCHAR(60) NOT NULL,
+    PRIMARY KEY (code)
+);
+INSERT INTO booking_origin (code, description) VALUES
+    ('W', 'Cliente desde la web pública'),
+    ('S', 'Peluquero desde el backoffice'),
+    ('O', 'Dueña del local desde el backoffice'),
+    ('A', 'Administrador del sistema');
+
 -- Creación de la tabla 'booking'
 CREATE TABLE booking (
     id INT PRIMARY KEY AUTO_INCREMENT,
@@ -276,6 +288,7 @@ CREATE TABLE booking (
     uuid_log CHAR(36) NOT NULL,
     server_name VARCHAR(100),
     client_id INT NULL,
+    origin CHAR(1) NOT NULL DEFAULT 'W',
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL,
     KEY ix_booking_status_datetime_init (status_id, datetime_init),
@@ -284,7 +297,17 @@ CREATE TABLE booking (
     KEY ix_booking_client_id (client_id),
     FOREIGN KEY (status_id) REFERENCES status(id),
     FOREIGN KEY (worker_id) REFERENCES worker(id) ON DELETE CASCADE,
-    FOREIGN KEY (client_id) REFERENCES client(id) ON DELETE SET NULL
+    FOREIGN KEY (client_id) REFERENCES client(id) ON DELETE SET NULL,
+    FOREIGN KEY (origin) REFERENCES booking_origin(code)
+);
+
+-- Peluquero que creó la reserva desde el backoffice (#248): solo existe para el origen 'S'.
+CREATE TABLE booking_staff_creation (
+    booking_id INT NOT NULL,
+    worker_id INT NOT NULL,
+    PRIMARY KEY (booking_id),
+    FOREIGN KEY (booking_id) REFERENCES booking(id) ON DELETE CASCADE,
+    FOREIGN KEY (worker_id) REFERENCES worker(id) ON DELETE CASCADE
 );
 
 -- Catálogos de dominios cerrados (como `status` y `weekday`): añadir un valor es un INSERT, no un ALTER. La clave es

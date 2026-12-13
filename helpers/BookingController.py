@@ -40,6 +40,8 @@ from models.booking import BookingModel
 from models.local import LocalModel
 from models.service import ServiceModel
 from models.session_token import SessionTokenModel
+from models.booking_origin import ORIGIN_WEB, ORIGIN_WORKER
+from models.booking_staff_creation import BookingStaffCreationModel
 from models.status import StatusModel
 from models.weekday import WeekdayModel
 from models.work_group import WorkGroupModel
@@ -279,7 +281,10 @@ def unregisterBooking(local_id, date, uuid = None):
         
     return value
 
-def createOrUpdateBooking(new_booking, local_id: int = None, bookingModel: BookingModel = None, commit = True, local:LocalModel = None, force = False, _uuid = None):
+def createOrUpdateBooking(new_booking, local_id: int = None, bookingModel: BookingModel = None, commit = True, local:LocalModel = None, force = False, _uuid = None,
+                           origin: str = ORIGIN_WEB, created_by_worker_id: int = None):
+    """Crea o actualiza una reserva. `origin` y `created_by_worker_id` (#248) solo se aplican al **crear**: modificar una reserva nunca cambia quién la creó.
+    Los fija el endpoint según la sesión; jamás vienen del cuerpo de la petición."""
     
     session = None    
             
@@ -405,6 +410,9 @@ def createOrUpdateBooking(new_booking, local_id: int = None, bookingModel: Booki
 
         if is_new_booking:
             booking.server_name = SERVER_NAME
+            booking.origin = origin
+            if origin == ORIGIN_WORKER:
+                booking.staff_creation = BookingStaffCreationModel(worker_id=created_by_worker_id)
         
         booking.uuid_log = uuid
         

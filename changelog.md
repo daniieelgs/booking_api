@@ -1,6 +1,14 @@
 
 # Endpoint changelog
 
+- **POST | api/v1/booking**, **GET | api/v1/booking/{id}**, **GET | api/v1/booking/all** (y `/all/week`, `/all/month`) (origen de la reserva, #248; v1.4.7) :
+    1. Cada reserva guarda **quién la creó** en el nuevo campo `origin`: `W` web pública (por defecto, y todas las reservas existentes), `S` peluquero desde el backoffice, `O` dueña del local desde el backoffice, `A` administrador (`POST /booking/admin`). Lo fija el servidor según la sesión: **no se puede enviar en el cuerpo** de ningún endpoint (un cuerpo con `origin`, `created_by` u `origin_id` da `422`). Modificar una reserva (`PUT`/`PATCH`) no lo cambia nunca.
+    2. `origin` aparece en las respuestas del backoffice (`GET /booking/{id}` y los listados `/booking/all*`, para la dueña y para los peluqueros). **No** aparece en ninguna respuesta pública ni en las del cliente con el token de su reserva, ni en los emails.
+    3. `created_by` (`{id, name, last_name}` del peluquero que la creó, o `null` si no la creó un peluquero) aparece **solo para la dueña** y solo en `GET /booking/{id}` y los listados; un peluquero no recibe el campo.
+    4. `POST /booking` (autenticado): un peluquero crea con origen `S` y queda registrado su id; la dueña, con origen `O`. Una sesión que no es de personal del local (p. ej. el token de un cliente) recibe `403`.
+    5. `GET /stats/dashboard` admite la sección opcional `origins` (`include=origins`): lista de `{origin, count, revenue}` de las reservas activas. Contrato en `docs/stats-api.md`.
+    6. **Migraciones previas obligatorias, en este orden:** `docs/migrations/bookings-M2-origin.sql` (BD operacional) y `docs/migrations/warehouse-M3-origin.sql` (almacén) antes de desplegar el código nuevo.
+
 - **PUT | DELETE | api/v1/booking/absent/{booking_id}** (estado «Ausente», #249; v1.4.6) :
     1. Endpoints nuevos para marcar (`PUT`) o deshacer (`DELETE`) que el cliente no se presentó. Requieren sesión del backoffice: la **dueña del local** (`L`) puede con cualquier reserva de su local y un **peluquero** (`W`) solo con las suyas (`403` si es de otro peluquero o de otro local; `403` también para el token de un cliente; sin token `401`; reserva inexistente `404`).
     2. `PUT` solo se puede hacer cuando la cita **ya ha terminado**, desde `C` confirmada o `D` hecha; si aún no ha terminado devuelve `409`, salvo que la **dueña** (`L`) envíe `?force=true` (un peluquero no puede forzar: el parámetro se ignora). Desde `P` pendiente o `X` cancelada devuelve `409` también con `force`. Repetirlo no cambia nada. No se envía ningún email ni aviso al cliente. Respuesta `200`: `{"id": 1, "status": {"status": "N", "name": "Absent"}}`.

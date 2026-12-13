@@ -32,7 +32,7 @@ from db import db
 from globals import log
 from helpers.DatetimeHelper import now as local_now
 from helpers.WarehouseSchema import (DAY_SUMMARIES, UNASSIGNED_WORKER, dim_client, dim_service, dim_worker, etl_state, fact_booking,
-                                     fact_booking_service, fact_reminder, sum_capacity_day, sum_client_month, sum_consent_day, sum_day,
+                                     fact_booking_service, fact_reminder, sum_capacity_day, sum_client_month, sum_consent_day, sum_day, sum_origin_day,
                                      sum_hour, sum_period_clients, sum_reminder_day, sum_service_day, sum_service_pair_day,
                                      sum_status_day, sum_worker_service_day, warehouse_metadata)
 from models.booking import BookingModel
@@ -220,7 +220,7 @@ class _Catalog:
 def _fetch_bookings_after(cursor_dt, cursor_id, limit):
     """Reservas con `(datetime_updated, id)` posterior al cursor, en orden, sin columnas personales."""
     q = db.session.query(BookingModel.id, BookingModel.datetime_init, BookingModel.datetime_end, BookingModel.status_id, BookingModel.worker_id,
-                         BookingModel.client_id, BookingModel.datetime_created, BookingModel.datetime_updated)
+                         BookingModel.client_id, BookingModel.datetime_created, BookingModel.datetime_updated, BookingModel.origin)
     if cursor_dt is not None:
         q = q.filter(or_(BookingModel.datetime_updated > cursor_dt, and_(BookingModel.datetime_updated == cursor_dt, BookingModel.id > cursor_id)))
     return q.order_by(BookingModel.datetime_updated, BookingModel.id).limit(limit).all()
@@ -228,7 +228,7 @@ def _fetch_bookings_after(cursor_dt, cursor_id, limit):
 
 def _fetch_bookings_by_id(after_id, limit):
     return (db.session.query(BookingModel.id, BookingModel.datetime_init, BookingModel.datetime_end, BookingModel.status_id, BookingModel.worker_id,
-                             BookingModel.client_id, BookingModel.datetime_created, BookingModel.datetime_updated)
+                             BookingModel.client_id, BookingModel.datetime_created, BookingModel.datetime_updated, BookingModel.origin)
             .filter(BookingModel.id > after_id).order_by(BookingModel.id).limit(limit).all())
 
 
@@ -311,7 +311,7 @@ def _process_bookings(conn, catalog: _Catalog, rows, stats: EtlStats):
         facts.append({
             'local_id': local_id, 'booking_id': r.id, 'datetime_init': r.datetime_init, 'datetime_end': r.datetime_end, 'day': day,
             'weekday': _weekday(day), 'hour': r.datetime_init.hour, 'worker_id': r.worker_id, 'status': status, 'price': price,
-            'duration_min': duration, 'lead_minutes': lead, 'reminder_consent': _consent_letter(consent.get(r.id)),
+            'duration_min': duration, 'lead_minutes': lead, 'reminder_consent': _consent_letter(consent.get(r.id)), 'origin': r.origin or 'W',
             'client_ref': r.client_id, 'source_deleted': False, 'source_updated': r.datetime_updated, 'datetime_synced': now,
         })
         days.add((local_id, day))
@@ -370,7 +370,7 @@ def rebuild_days(conn, days: Set[Tuple[str, datetime.date]]) -> int:
 
 def _rebuild_chunk(conn, local_id: str, days: List[datetime.date]):
     facts = conn.execute(select(fact_booking.c.booking_id, fact_booking.c.day, fact_booking.c.hour, fact_booking.c.weekday, fact_booking.c.worker_id,
-                                fact_booking.c.status, fact_booking.c.price, fact_booking.c.duration_min, fact_booking.c.reminder_consent)
+                                fact_booking.c.status, fact_booking.c.price, fact_booking.c.duration_min, fact_booking.c.reminder_consent, fact_booking.c.origin)
                          .where(and_(fact_booking.c.local_id == local_id, fact_booking.c.day.in_(days)))).all()
     by_booking = {f.booking_id: f for f in facts}
     services: Dict[int, List] = defaultdict(list)
@@ -387,6 +387,7 @@ def _rebuild_chunk(conn, local_id: str, days: List[datetime.date]):
     d_ws = defaultdict(lambda: {'bookings': 0, 'revenue': 0.0})
     d_pair = defaultdict(int)
     d_consent = defaultdict(int)
+    d_origin = defaultdict(lambda: {'bookings': 0, 'revenue': 0.0})
 
     for f in facts:
         worker = f.worker_id or UNASSIGNED_WORKER
@@ -405,6 +406,9 @@ def _rebuild_chunk(conn, local_id: str, days: List[datetime.date]):
         h['minutes'] += f.duration_min
         h['weekday'] = f.weekday
         d_consent[(f.day, f.reminder_consent)] += 1
+        o = d_origin[(f.day, f.origin)]
+        o['bookings'] += 1
+        o['revenue'] += float(f.price)
         ids = []
         for s in services.get(f.booking_id, []):
             sv = d_service[(f.day, s.service_id)]
@@ -429,6 +433,7 @@ def _rebuild_chunk(conn, local_id: str, days: List[datetime.date]):
                                                   for (d, w, s), v in d_ws.items()]) if d_ws else None
     conn.execute(insert(sum_service_pair_day), [{**L, 'day': d, 'service_a': a, 'service_b': b, 'bookings': n} for (d, a, b), n in d_pair.items()]) if d_pair else None
     conn.execute(insert(sum_consent_day), [{**L, 'day': d, 'consent': c, 'bookings': n} for (d, c), n in d_consent.items()]) if d_consent else None
+    conn.execute(insert(sum_origin_day), [{**L, 'day': d, 'origin': o, **v, 'revenue': round(v['revenue'], 2)} for (d, o), v in d_origin.items()]) if d_origin else None
 
 
 def rebuild_clients(conn, clients: Set[Tuple[str, int]], months: Set[Tuple[str, datetime.date]]):

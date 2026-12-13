@@ -23,6 +23,7 @@ Cada tabla tiene una regla por tarea: `DELETE` (borrar la fila), `NULL_COLUMNS` 
 | `reminder_consent` | por la reserva (`booking_id`) | — (solo enlaza) | Borrar | Borrar | No aplica |
 | `reminder` | por la reserva (`booking_id`) | — (solo enlaza) | No aplica | Borrar | No aplica |
 | `service_booking` | por la reserva (`booking_id`) | — (solo enlaza) | Borrar | Borrar | No aplica |
+| `booking_staff_creation` | por la reserva (`booking_id`) | — (solo enlaza; el peluquero es personal del local, no cliente) | Borrar | Borrar | No aplica |
 | `blocked_email` | por `email_norm` + `local_id` | `email_norm` | Conservar | Seudonimizar (pendiente) | Conservar |
 | `blocked_phone` | por `phone_norm` + `local_id` | `phone_norm` | Conservar | Seudonimizar (pendiente) | Conservar |
 | `local_reminder_excluded_phone` | por `phone_norm` + `local_id` | `phone_norm` | Conservar | Borrar | No aplica |
