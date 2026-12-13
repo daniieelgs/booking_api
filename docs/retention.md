@@ -18,7 +18,7 @@ Fuente única de los plazos que aplica el sistema (programa de datos #212, decis
 | Ausencia de una reserva (estado `N` «Ausente») | Como la reserva (18 meses); después solo en el almacén, seudonimizada, hasta 24 meses sin visitas | #249 | Pendiente |
 | Origen y creador de una reserva (web, peluquero o dueña; peluquero creador) | Como la reserva (18 meses). En el almacén solo la letra del origen, sin peluquero | #248 | Pendiente |
 | Registro de solicitudes de acceso y supresión (HMAC del identificador, sin datos en claro) | 3 años (propuesta, a validar con el asesor) | #223, #224 | Pendiente |
-| Enlaces de un solo uso de acceso o supresión (solo su hash) | 24 horas; el ZIP de acceso se envía al descargar y no se guarda | #223, #224 | Pendiente |
+| Enlaces de un solo uso de acceso o supresión (solo su hash) | 72 horas por defecto, configurable (`PRIVACY_LINK_TTL_HOURS`); el ZIP de acceso se envía al descargar y no se guarda | #223, #224 | Pendiente |
 | Telemetría técnica agregada (por hora, servidor, local y ruta; sin datos personales) | Años; el detalle fino son los logs (90 días) | #225 | Pendiente |
 
 Las copias de seguridad contienen los datos hasta 35 días después de que se borren en producción: así se declara al cliente que ejerce su derecho de supresión (#224).
