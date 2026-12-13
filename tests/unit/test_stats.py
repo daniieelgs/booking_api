@@ -14,7 +14,7 @@ from models.service import ServiceModel
 from models.work_group import WorkGroupModel
 from models.work_group_worker import WorkGroupWorkerModel
 from models.worker import WorkerModel
-from tests.unit.test_warehouse_etl import A, B, CANCELLED, CONFIRMED, DONE, EtlTestCase
+from tests.unit.test_warehouse_etl import A, ABSENT, B, CANCELLED, CONFIRMED, DONE, EtlTestCase
 
 TODAY = datetime.date(2030, 6, 15)  # el «hoy» del ETL en los tests del almacén
 D = datetime.date
@@ -128,8 +128,8 @@ class TestSections(StatsTestCase):
         self.assertEqual([(p['key'], p['count']) for p in series], [('2030-05', 0), ('2030-06', 5), ('2030-07', 0)])
 
     def test_statuses_include_every_status_even_when_empty(self):
-        self.assertEqual(self.dashboard().statuses(), {'C': 2, 'P': 0, 'D': 3, 'X': 1})
-        self.assertEqual(self.dashboard(worker=self.w1).statuses(), {'C': 1, 'P': 0, 'D': 2, 'X': 1})
+        self.assertEqual(self.dashboard().statuses(), {'C': 2, 'P': 0, 'D': 3, 'X': 1, 'N': 0})
+        self.assertEqual(self.dashboard(worker=self.w1).statuses(), {'C': 1, 'P': 0, 'D': 2, 'X': 1, 'N': 0})
 
     def test_weekdays_are_seven_monday_first_with_active_bookings(self):
         days = self.dashboard().weekdays()
@@ -189,6 +189,58 @@ class TestSections(StatsTestCase):
         self.assertEqual(self.dashboard(worker=0).statuses()['C'], 1)
         self.assertEqual([w['id'] for w in self.dashboard().workers()].count(0), 1)
         self.assertIsNotNone(orphan)
+
+
+class TestAbsences(StatsTestCase):
+    """Ausentes (#249): ni activas ni ingreso; cuentan aparte (`no_shows`, `no_show_rate`, `lost_revenue`) y por casilla de recordatorios."""
+
+    def setUp(self):
+        super().setUp()
+        corte, tinte = self.service[A], self.service2[A]
+        self.n1 = self.book(day=D(2030, 6, 12), hour=14, status=ABSENT, services=[corte], client=self.c1, worker=self.w1)   # 15 €, pasada
+        self.n2 = self.book(day=D(2030, 6, 13), hour=14, status=ABSENT, services=[tinte], client=self.c2, worker=self.w2)   # 40 €, pasada
+        self.etl()
+
+    def test_an_absence_is_not_active_nor_revenue_but_is_in_the_total_and_has_its_own_figures(self):
+        k = self.dashboard().kpis()
+        self.assertEqual((k['active'], k['revenue'], k['cancelled']), (5, 115.0, 1))  # igual que sin las ausencias
+        self.assertEqual((k['total'], k['no_shows'], k['lost_revenue']), (8, 2, 55.0))
+        self.assertEqual(k['no_show_rate'], round(2 / 7, 4))
+
+    def test_the_worker_filter_applies_to_the_absences(self):
+        k = self.dashboard(worker=self.w1).kpis()
+        self.assertEqual((k['no_shows'], k['lost_revenue'], k['no_show_rate']), (1, 15.0, round(1 / 4, 4)))
+        k = self.dashboard(worker=self.w2).kpis()
+        self.assertEqual((k['no_shows'], k['lost_revenue']), (1, 40.0))
+
+    def test_the_statuses_include_the_absent_ones(self):
+        self.assertEqual(self.dashboard().statuses()['N'], 2)
+        self.assertEqual(self.dashboard(worker=self.w2).statuses()['N'], 1)
+
+    def test_a_range_without_absences_has_zero_and_no_rate(self):
+        k = self.dashboard(init=D(2029, 1, 1), end=D(2029, 1, 31)).kpis()
+        self.assertEqual((k['no_shows'], k['lost_revenue'], k['no_show_rate']), (0, 0.0, None))
+        k = self.dashboard(init=D(2030, 6, 1), end=D(2030, 6, 9)).kpis()
+        self.assertEqual((k['no_shows'], k['no_show_rate']), (0, 0.0))
+
+    def test_the_absences_do_not_enter_the_series_the_hours_or_the_services(self):
+        d = self.dashboard()
+        self.assertEqual(sum(p['count'] for p in d.series()), 5)
+        self.assertNotIn(14, [h['hour'] for h in d.hours()])
+        self.assertEqual(sum(s['count'] for s in d.services()), 6)
+
+    def test_the_no_show_rate_is_split_by_the_reminder_checkbox(self):
+        with self.dw.begin() as conn:
+            from helpers.WarehouseSchema import fact_booking
+            conn.execute(fact_booking.update().where(fact_booking.c.booking_id == self.n1).values(reminder_consent='A'))
+        out = self.dashboard().reminders()['no_show_by_consent']
+        self.assertEqual(out['accepted'], {'bookings': 1, 'no_shows': 1, 'rate': 1.0})
+        self.assertEqual(out['rejected'], {'bookings': 0, 'no_shows': 0, 'rate': None})
+        self.assertEqual((out['unknown']['bookings'], out['unknown']['no_shows']), (4, 1))  # b1, b2, b4 (hechas) y n2; las futuras no cuentan
+
+    def test_the_absent_ones_are_not_top_clients_visits(self):
+        # c1 tiene 2 visitas activas (b1, b4) y c2 y c3 una; las ausencias de c1 y c2 no suman
+        self.assertEqual(sorted(c['count'] for c in self.dashboard().top_clients()), [1, 1, 2])
 
 
 class TestIsolationAndPrivacy(StatsTestCase):

@@ -8,7 +8,7 @@ import time
 import pytz
 import redis
 from db import addAndCommit, addAndFlush, beginSession, deleteAndCommit, new_session, rollback
-from globals import CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, MAX_TIMEOUT_WAIT_BOOKING, PENDING_STATUS, SERVER_NAME, USER_ROLE, WEEK_DAYS, is_redis_test_mode, log
+from globals import ABSENT_STATUS, CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, MAX_TIMEOUT_WAIT_BOOKING, PENDING_STATUS, SERVER_NAME, USER_ROLE, WEEK_DAYS, is_redis_test_mode, log
 from helpers.Database import create_redis_connection, delete_key_value_cache, get_key_value_cache, register_key_value_cache
 from helpers.DatetimeHelper import DATETIME_NOW, naiveToAware, now
 from helpers.ReminderConsentController import sync_booking_client
@@ -105,7 +105,8 @@ def getBookings(local_id, datetime_init, datetime_end, status = None, worker_id 
     remove_bookings = []
     
     for booking in bookings:
-        if naiveToAware(booking.datetime_end, local.location) < now(local.location) and booking.status != done_status:
+        # Solo las confirmadas y las pendientes pasan solas a «hecha»: una cancelada o una ausente conservan su estado (#249)
+        if naiveToAware(booking.datetime_end, local.location) < now(local.location) and booking.status.status in (CONFIRMED_STATUS, PENDING_STATUS):
             
             log(f"Setting done status booking '{booking.id}'", uuid=_uuid, event='booking.done', booking_id=booking.id)
             
@@ -502,14 +503,36 @@ def confirmBooking(booking: BookingModel, comment = None, session = None, commit
 def pendingBooking(booking: BookingModel, comment = None, session = None, commit = True) -> BookingModel:
     return changeBookingStatus(booking, PENDING_STATUS, comment, session = session, commit = commit)
 
+def markBookingAbsent(booking: BookingModel, worker_id=None, _uuid=None) -> BookingModel:
+    """Marca la reserva como ausente. Sin comentario ni correo: no se envía nada al cliente (#249)."""
+    changeBookingStatus(booking, ABSENT_STATUS)
+    log("Booking marked as absent.", uuid=_uuid, event='booking.absent_marked', booking_id=booking.id, worker_id=worker_id)
+    return booking
+
+def unmarkBookingAbsent(booking: BookingModel, local_id: str, worker_id=None, _uuid=None) -> BookingModel:
+    """Deshace la ausencia: vuelve a `D` si la cita ya terminó y a `C` si no. Como `N` libera el hueco (los solapes solo miran `C`/`P`), antes de volver
+    a `C` se comprueba que nadie lo haya ocupado; si lo ocupó, `BookingsConflictException`."""
+    local = LocalModel.query.get(local_id)
+    if naiveToAware(booking.datetime_end, local.location) < now(local.location):
+        target = DONE_STATUS
+    else:
+        target = CONFIRMED_STATUS
+        overlapping = [b for b in getBookings(local_id, booking.datetime_init, booking.datetime_end, status=[CONFIRMED_STATUS, PENDING_STATUS],
+                                              worker_id=booking.worker_id, _uuid=_uuid) if b.id != booking.id]
+        if overlapping:
+            raise BookingsConflictException(f'The worker already has another booking at that time [{overlapping[0].id}].')
+    changeBookingStatus(booking, target)
+    log("Absent mark removed.", uuid=_uuid, event='booking.absent_unmarked', booking_id=booking.id, worker_id=worker_id)
+    return booking
+
 def changeBookingStatus(booking, status_name, comment = None, session = None, commit = True) -> BookingModel:
     try:
-        status = StatusModel.query.filter_by(status=status_name).first().id
+        found = StatusModel.query.filter_by(status=status_name).first()
         
-        if not status:
+        if not found:
             raise StatusNotFoundException(f"Status '{status_name}' was not found")
         
-        booking.status_id = status
+        booking.status_id = found.id
         if comment: booking.comment = comment
         addAndCommit(booking, session = session) if commit else addAndFlush(booking, session = session)
         log(f"Booking status changed to '{status_name}'.", event=STATUS_EVENTS.get(status_name, 'booking.status_changed'), booking_id=booking.id)

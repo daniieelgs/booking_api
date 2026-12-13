@@ -29,7 +29,7 @@ from tests.unit.db_support import DbTestCase
 A, B = 'a' * 32, 'b' * 32
 NOW = datetime.datetime(2030, 6, 15, 10, 0)  # «hoy» del ETL
 T0 = datetime.datetime(2030, 6, 1, 9, 0)
-PENDING, CONFIRMED, DONE, CANCELLED = 1, 2, 3, 4
+PENDING, CONFIRMED, DONE, CANCELLED, ABSENT = 1, 2, 3, 4, 5
 
 
 class EtlTestCase(DbTestCase):
@@ -248,6 +248,48 @@ class TestSummaries(EtlTestCase):
         self.assertEqual(stats.reminders, 1)
         self.assertEqual([(r.channel, r.status, r.reminders) for r in self.q(select(sum_reminder_day))], [('email', 'sent', 1)])
         self.assertEqual(self.count(fact_reminder), 1)
+
+
+class TestAbsent(EtlTestCase):
+    """Ausente (#249): ni reserva activa ni ingreso ni visita; sí cuenta en el estado y se guarda con su precio (ingreso perdido)."""
+
+    def test_an_absent_booking_is_not_active_revenue_or_occupancy_but_is_counted_as_a_status(self):
+        day = datetime.date(2030, 6, 20)
+        self.book(day=day, hour=10, minutes=30, status=DONE)
+        self.book(day=day, hour=11, minutes=60, status=ABSENT, services=[self.service2[A]])
+        self.book(day=day, hour=12, status=CANCELLED)
+        self.etl()
+        row = self.q(select(sum_day).where(sum_day.c.day == day))[0]
+        self.assertEqual((row.active, row.cancelled, float(row.revenue), row.minutes), (1, 1, 15.0, 30))
+        self.assertEqual({r.hour: r.bookings for r in self.q(select(sum_hour))}, {10: 1})
+        self.assertEqual({r.status: r.bookings for r in self.q(select(sum_status_day))}, {'D': 1, 'N': 1, 'X': 1})
+        self.assertEqual({r.service_id: r.bookings for r in self.q(select(sum_service_day))}, {self.service[A]: 1})
+
+    def test_the_fact_keeps_the_absence_with_its_frozen_price_for_the_lost_revenue(self):
+        b = self.book(day=datetime.date(2030, 6, 20), status=ABSENT, services=[self.service2[A]])
+        self.etl()
+        f = self.fact(b)
+        self.assertEqual((f.status, float(f.price)), ('N', 40.0))
+
+    def test_a_confirmed_booking_marked_absent_later_leaves_the_activity_and_the_clients(self):
+        c = self.client()
+        b = self.book(day=datetime.date(2030, 6, 20), client=c)
+        self.etl()
+        self.assertEqual(self.q(select(sum_day.c.active))[0][0], 1)
+        self.touch(b, T0 + datetime.timedelta(hours=2), status_id=ABSENT)
+        self.etl()
+        self.assertEqual(sum(r[0] for r in self.q(select(sum_day.c.active))), 0)
+        self.assertEqual(self.q(select(dim_client)), [])  # una ausencia no es una visita
+
+    def test_an_absent_booking_does_not_count_for_the_clients_visits(self):
+        c = self.client()
+        self.book(day=datetime.date(2030, 6, 20), client=c)
+        self.book(day=datetime.date(2030, 6, 25), hour=11, client=c, status=ABSENT)
+        self.etl()
+        d = self.q(select(dim_client))[0]
+        self.assertEqual(d.last_booking_day, datetime.date(2030, 6, 20))
+        m = self.q(select(sum_client_month))[0]
+        self.assertEqual(m.bookings, 1)
 
 
 class TestClients(EtlTestCase):

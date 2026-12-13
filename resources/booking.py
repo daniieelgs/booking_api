@@ -5,7 +5,7 @@ from flask.views import MethodView
 from flask_smorest import Blueprint, abort
 from helpers.error.ClosedDaysError.ClosedDayException import ClosedDayException
 from jwt import ExpiredSignatureError
-from helpers.BookingController import calculatEndTimeBooking, calculateExpireBookingToken, cancelBooking, confirmBooking, createOrUpdateBooking, deserializeBooking, getBookings, getBookingBySession as getBookingBySessionHelper, unregisterBooking
+from helpers.BookingController import markBookingAbsent, unmarkBookingAbsent, calculatEndTimeBooking, calculateExpireBookingToken, cancelBooking, confirmBooking, createOrUpdateBooking, deserializeBooking, getBookings, getBookingBySession as getBookingBySessionHelper, unregisterBooking
 from helpers.BookingEmailController import send_cancelled_mail_async, send_confirmed_mail_async, send_updated_mail_async, start_waiter_booking_status
 from helpers.DataController import getDataRequest, getMonthDataRequest, getWeekDataRequest
 from helpers.DatetimeHelper import now
@@ -37,7 +37,7 @@ from sqlalchemy.exc import SQLAlchemyError, OperationalError
 import jwt
 
 from globals import log_exception
-from globals import ADMIN_IDENTITY, ADMIN_ROLE, CANCELLED_STATUS, DEBUG, CONFIRMED_STATUS, DONE_STATUS, PENDING_STATUS, SERVER_NAME, SESSION_GET, STATUS_LIST_GET, USER_ROLE, WEEK_DAYS, WORK_GROUP_ID_GET, WORKER_ID_GET, WORKER_ROLE, log
+from globals import ABSENT_STATUS, FINAL_STATUSES, LOCAL_ROLE, ADMIN_IDENTITY, ADMIN_ROLE, CANCELLED_STATUS, DEBUG, CONFIRMED_STATUS, DONE_STATUS, PENDING_STATUS, SERVER_NAME, SESSION_GET, STATUS_LIST_GET, USER_ROLE, WEEK_DAYS, WORK_GROUP_ID_GET, WORKER_ID_GET, WORKER_ROLE, log
 from models.local import LocalModel
 from models.service import ServiceModel
 from models.service_booking import ServiceBookingModel
@@ -47,7 +47,8 @@ from models.timetable import TimetableModel
 from models.weekday import WeekdayModel
 from models.worker import WorkerModel
 from helpers.ReminderConsentController import register_booking_reminder_data, sync_booking_client
-from schema import BookingCreateSchema, BookingAdminListSchema, BookingAdminParams, BookingAdminPatchSchema, BookingAdminSchema, BookingAdminWeekParams, BookingListSchema, BookingParams, BookingPatchSchema, BookingSchema, BookingSessionParams, BookingWeekParams, CommentSchema, NewBookingSchema, NotifyParams, PublicBookingListSchema, PublicBookingSchema, StatusSchema, UpdateParams, WorkerBookingSchema
+from helpers.error.BookingError.BookingsConflictException import BookingsConflictException
+from schema import BookingStatusChangeSchema, BookingCreateSchema, BookingAdminListSchema, BookingAdminParams, BookingAdminPatchSchema, BookingAdminSchema, BookingAdminWeekParams, BookingListSchema, BookingParams, BookingPatchSchema, BookingSchema, BookingSessionParams, BookingWeekParams, CommentSchema, NewBookingSchema, NotifyParams, PublicBookingListSchema, PublicBookingSchema, StatusSchema, UpdateParams, WorkerBookingSchema
 
 blp = Blueprint('booking', __name__, description='Control de reservas.')
 
@@ -105,7 +106,7 @@ def getBookingsAsWorker(bookings: list[BookingModel] | BookingModel | None) -> l
     else:
         return []
     
-def isWorkerSession(request, _uuid = None) -> bool:
+def _sessionToken(request, _uuid = None) -> SessionTokenModel:
     token_header = request.headers.get('Authorization')
     token = token_header.split(' ', 1)[1]
     
@@ -117,9 +118,42 @@ def isWorkerSession(request, _uuid = None) -> bool:
         
     id = token_decoded['token']
     
-    token = SessionTokenModel.query.get_or_404(id)
+    return SessionTokenModel.query.get_or_404(id)
+
+def isWorkerSession(request, _uuid = None) -> bool:
+    token = _sessionToken(request, _uuid)
     
     return token.user_session.user == WORKER_ROLE, token.user_id
+
+def staffSession(request, _uuid = None):
+    """`(rol, id del peluquero)` de una sesión del backoffice: `W` peluquero o `L` la dueña del local. Cualquier otro rol (p. ej. un cliente con el token
+    de su reserva) no es personal del local: 403."""
+    token = _sessionToken(request, _uuid)
+    role = token.user_session.user
+    if role not in (WORKER_ROLE, LOCAL_ROLE):
+        log("A non-staff session tried a staff-only action.", uuid=_uuid, level='WARNING')
+        abort(403, message = 'You are not allowed to do this.')
+    return role, (token.user_id if role == WORKER_ROLE else None)
+
+def refuseAbsentChanges(booking, new_status, _uuid = None):
+    """`PUT`/`PATCH` del local no pueden marcar una ausencia (se hace con `PUT absent/{id}`, que valida estado y registra quién) ni tocar una reserva ausente
+    (estado final: se deshace antes con `DELETE absent/{id}`)."""
+    if new_status == ABSENT_STATUS and booking.status.status != ABSENT_STATUS:
+        log(f"Booking '{booking.id}': tried to set the absent status through the update endpoint.", uuid=_uuid, level='WARNING')
+        abort(409, message = 'Use PUT /booking/absent/{id} to mark a booking as absent.')
+    if booking.status.status == ABSENT_STATUS:
+        log(f"Booking '{booking.id}' is absent and cannot be updated.", uuid=_uuid, level='WARNING')
+        abort(409, message = 'The booking is absent. Remove the absent mark first.')
+
+def absentTarget(booking_id, request, _uuid = None):
+    """Reserva a marcar o desmarcar como ausente, tras comprobar quién pide: la dueña puede con cualquiera del local, el peluquero solo con las suyas.
+    Devuelve `(reserva, id del peluquero o None)`."""
+    role, workerId = staffSession(request, _uuid)
+    booking = BookingModel.query.get_or_404(booking_id)
+    if booking.local_id != get_jwt_identity() or (role == WORKER_ROLE and booking.worker_id != workerId):
+        log(f"Unauthorized to change the absent mark of booking '{booking.id}'.", uuid=_uuid, level='WARNING')
+        abort(403, message = f'You are not allowed to change the booking [{booking.id}].')
+    return booking, workerId
 
 @blp.route('/local/<string:local_id>')
 class SeePublicBooking(MethodView):
@@ -577,6 +611,8 @@ class BookingAdmin(MethodView):
             
         booking_data['status'] = booking_data.pop('new_status')
             
+        refuseAbsentChanges(booking, booking_data.get('status'), _uuid)
+
         session = None
                 
         try:
@@ -653,6 +689,8 @@ class BookingAdmin(MethodView):
                         
         booking_data = patchBooking(booking, booking_data, admin = True)
               
+        refuseAbsentChanges(booking, booking_data.get('status'), _uuid)
+
         session = None
                 
         try:
@@ -743,8 +781,8 @@ class BookingSession(MethodView):
         
         log(f"Getting booking '{booking.id}' by session.", uuid=_uuid)
         
-        if booking.status.status == DONE_STATUS:
-            log(f"Booking '{booking.id}' is done.", uuid=_uuid)
+        if booking.status.status in (DONE_STATUS, ABSENT_STATUS):
+            log(f"Booking '{booking.id}' is done or absent.", uuid=_uuid)
             token = SessionTokenModel.query.get_or_404(decodeToken(params[SESSION_GET])['token'])
             try:
                 log(f"Deleting session token '{token.id}'.", uuid=_uuid)
@@ -780,8 +818,8 @@ class BookingSession(MethodView):
 
         status = booking.status.status
 
-        if status == CANCELLED_STATUS or status == DONE_STATUS:
-            log(f"Booking '{booking.id}' is cancelled or done. Status: {status}", uuid=_uuid)
+        if status in FINAL_STATUSES:
+            log(f"Booking '{booking.id}' is cancelled, done or absent. Status: {status}", uuid=_uuid)
             abort(409, message = f"The booking is '{booking.status.name}'.")
 
         session = None
@@ -837,8 +875,8 @@ class BookingSession(MethodView):
         
         status = booking.status.status
 
-        if status == CANCELLED_STATUS or status == DONE_STATUS:
-            log(f"Booking '{booking.id}' is cancelled or done. Status: {status}", uuid=_uuid)
+        if status in FINAL_STATUSES:
+            log(f"Booking '{booking.id}' is cancelled, done or absent. Status: {status}", uuid=_uuid)
             abort(409, message = f"The booking is '{booking.status.name}'.")
                 
         booking_data = patchBooking(booking, booking_data)
@@ -892,8 +930,8 @@ class BookingSession(MethodView):
         
         status = booking.status.status
         
-        if status == DONE_STATUS or status == CANCELLED_STATUS:
-            log(f"Booking '{booking.id}' is done or cancelled. Status: {status}", uuid=_uuid) 
+        if status in FINAL_STATUSES:
+            log(f"Booking '{booking.id}' is done, cancelled or absent. Status: {status}", uuid=_uuid) 
             abort(409, message = f"The booking is '{booking.status.name}'.")
         
         comment = None
@@ -1131,8 +1169,8 @@ class BookingCancelId(MethodView):
             log(f"Unauthorized to cancel booking '{booking.id}'.", uuid=_uuid, level='WARNING')
             abort(403, message = f'You are not allowed to cancel the booking [{booking.id}].')
         
-        if booking.status.status == DONE_STATUS or booking.status.status == CANCELLED_STATUS:
-            log(f"Booking '{booking.id}' is done or cancelled. Status: {booking.status.status}", uuid=_uuid)
+        if booking.status.status in FINAL_STATUSES:
+            log(f"Booking '{booking.id}' is done, cancelled or absent. Status: {booking.status.status}", uuid=_uuid)
             abort(409, message = f"The booking is '{booking.status.name}'.")
         
         comment = None
@@ -1153,6 +1191,61 @@ class BookingCancelId(MethodView):
             log_exception()
             abort(500, message = str(e) if DEBUG else 'Could not delete the booking.')
     
+@blp.route('absent/<int:booking_id>')
+class BookingAbsentId(MethodView):
+
+    @log_route
+    @blp.response(404, description='La reserva no existe.')
+    @blp.response(403, description='No eres personal del local, la reserva es de otro local o (si eres peluquero) de otro peluquero.')
+    @blp.response(409, description='La reserva no está confirmada ni hecha (pendiente o cancelada).')
+    @blp.response(200, BookingStatusChangeSchema)
+    @jwt_required(refresh=True)
+    def put(self, booking_id, _uuid = None):
+        """
+        Marca una reserva como ausente (el cliente no se presentó), en cualquier momento. Solo el peluquero de la reserva o la dueña del local. No se envía
+        nada al cliente. Si ya está ausente, no cambia nada. Se deshace con `DELETE`.
+        """
+        booking, workerId = absentTarget(booking_id, request, _uuid)
+
+        if booking.status.status == ABSENT_STATUS:
+            return booking
+
+        if booking.status.status not in (CONFIRMED_STATUS, DONE_STATUS):
+            log(f"Booking '{booking.id}' cannot be marked absent. Status: {booking.status.status}", uuid=_uuid)
+            abort(409, message = f"The booking is '{booking.status.name}'.")
+
+        try:
+            return markBookingAbsent(booking, worker_id=workerId, _uuid=_uuid)
+        except SQLAlchemyError as e:
+            log(f"Error marking booking '{booking.id}' as absent.", uuid=_uuid, level='ERROR', error=e)
+            log_exception()
+            abort(500, message = str(e) if DEBUG else 'Could not mark the booking as absent.')
+
+    @log_route
+    @blp.response(404, description='La reserva no existe.')
+    @blp.response(403, description='No eres personal del local, la reserva es de otro local o (si eres peluquero) de otro peluquero.')
+    @blp.response(409, description='La reserva no está marcada como ausente, o su hueco ya lo ocupó otra reserva.')
+    @blp.response(200, BookingStatusChangeSchema)
+    @jwt_required(refresh=True)
+    def delete(self, booking_id, _uuid = None):
+        """
+        Deshace la marca de ausente: la reserva vuelve a hecha si su cita ya terminó, o a confirmada si no (y entonces el hueco debe seguir libre).
+        """
+        booking, workerId = absentTarget(booking_id, request, _uuid)
+
+        if booking.status.status != ABSENT_STATUS:
+            abort(409, message = f"The booking is '{booking.status.name}', not absent.")
+
+        try:
+            return unmarkBookingAbsent(booking, get_jwt_identity(), worker_id=workerId, _uuid=_uuid)
+        except BookingsConflictException as e:
+            log(f"Cannot remove the absent mark of booking '{booking.id}': the slot is taken.", uuid=_uuid, level='WARNING', error=e)
+            abort(409, message = str(e))
+        except SQLAlchemyError as e:
+            log(f"Error removing the absent mark of booking '{booking.id}'.", uuid=_uuid, level='ERROR', error=e)
+            log_exception()
+            abort(500, message = str(e) if DEBUG else 'Could not remove the absent mark.')
+
 @blp.route('status')
 class Status(MethodView):
     

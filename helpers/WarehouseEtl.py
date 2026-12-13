@@ -49,8 +49,10 @@ from models.work_group import WorkGroupModel
 from models.work_group_worker import WorkGroupWorkerModel
 from models.worker import WorkerModel
 
-CLOSED_STATUSES = ('D', 'X')  # a partir de aquí precio y duración quedan congelados
+CLOSED_STATUSES = ('D', 'X', 'N')  # a partir de aquí precio y duración quedan congelados
 CANCELLED = 'X'
+ABSENT = 'N'  # «Ausente» (#249): no es actividad ni ingreso; sí cuenta en el estado y en `fact_booking` (ingreso perdido)
+NOT_ACTIVE = (CANCELLED, ABSENT)
 FREEZE_GRACE_DAYS = 7  # un mes o año se congela cuando terminó hace más de estos días
 CAPACITY_AHEAD_DAYS = 60  # la capacidad (horario) se calcula hasta estos días por delante
 CAPACITY_BEHIND_DAYS = 7  # y se refresca estos días por detrás (más atrás es historia y no cambia)
@@ -393,6 +395,8 @@ def _rebuild_chunk(conn, local_id: str, days: List[datetime.date]):
         if f.status == CANCELLED:
             agg['cancelled'] += 1
             continue
+        if f.status == ABSENT:  # cuenta en `sum_status_day` (arriba) y en `fact_booking`, pero no como reserva activa ni ingreso
+            continue
         agg['active'] += 1
         agg['revenue'] += float(f.price)
         agg['minutes'] += f.duration_min
@@ -432,7 +436,7 @@ def rebuild_clients(conn, clients: Set[Tuple[str, int]], months: Set[Tuple[str, 
     for local_id, client_ref in clients:
         first, last = conn.execute(select(func.min(fact_booking.c.day), func.max(fact_booking.c.day))
                                    .where(and_(fact_booking.c.local_id == local_id, fact_booking.c.client_ref == client_ref,
-                                               fact_booking.c.status != CANCELLED))).one()
+                                               fact_booking.c.status.notin_(NOT_ACTIVE)))).one()
         if first is None:
             conn.execute(delete(dim_client).where(and_(dim_client.c.local_id == local_id, dim_client.c.client_ref == client_ref)))
         else:
@@ -442,7 +446,7 @@ def rebuild_clients(conn, clients: Set[Tuple[str, int]], months: Set[Tuple[str, 
         conn.execute(delete(sum_client_month).where(and_(sum_client_month.c.local_id == local_id, sum_client_month.c.month == month)))
         rows = conn.execute(select(fact_booking.c.client_ref, func.count(), func.sum(fact_booking.c.price))
                             .where(and_(fact_booking.c.local_id == local_id, fact_booking.c.day >= month, fact_booking.c.day < end,
-                                        fact_booking.c.status != CANCELLED, fact_booking.c.client_ref.is_not(None)))
+                                        fact_booking.c.status.notin_(NOT_ACTIVE), fact_booking.c.client_ref.is_not(None)))
                             .group_by(fact_booking.c.client_ref)).all()
         if rows:
             conn.execute(insert(sum_client_month), [{'local_id': local_id, 'month': month, 'client_ref': ref, 'bookings': n, 'revenue': round(float(rev or 0), 2)}
@@ -541,7 +545,7 @@ def freeze_closed_periods(conn, today: datetime.date, dry_run=False) -> int:
 def _freeze(conn, local_id, period, start, end, now, dry_run) -> int:
     per_client = conn.execute(select(fact_booking.c.client_ref, func.count())
                               .where(and_(fact_booking.c.local_id == local_id, fact_booking.c.day >= start, fact_booking.c.day < end,
-                                          fact_booking.c.status != CANCELLED, fact_booking.c.client_ref.is_not(None)))
+                                          fact_booking.c.status.notin_(NOT_ACTIVE), fact_booking.c.client_ref.is_not(None)))
                               .group_by(fact_booking.c.client_ref)).all()
     new = 0
     refs = [ref for ref, _ in per_client]

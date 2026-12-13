@@ -231,6 +231,10 @@ class StatusSchema(Schema):
     status = fields.Str(required=True, dump_only=True)
     name = fields.Str(dump_only=True)
     
+class BookingStatusChangeSchema(Schema):
+    id = fields.Int(dump_only=True)
+    status = fields.Nested(StatusSchema(), dump_only=True)
+
 class PublicBookingSchema(Schema):
     id = fields.Int(required=True, dump_only=True)
     datetime_init = fields.DateTime(required=True)
@@ -422,8 +426,11 @@ class StatsFreshnessSchema(Schema):
 
 class StatsKpisSchema(Schema):
     total = fields.Int(dump_only=True)
-    active = fields.Int(dump_only=True, description='Reservas con estado distinto de X.')
+    active = fields.Int(dump_only=True, description='Reservas con estado distinto de X (cancelada) y N (ausente).')
     cancelled = fields.Int(dump_only=True)
+    no_shows = fields.Int(dump_only=True, description='Reservas marcadas como ausentes (estado N).')
+    no_show_rate = fields.Float(dump_only=True, allow_none=True, description='Ausentes / (activas + ausentes). null sin reservas.')
+    lost_revenue = fields.Float(dump_only=True, description='Precio de los servicios de las reservas ausentes.')
     revenue = fields.Float(dump_only=True)
     avg_ticket = fields.Float(dump_only=True)
     booked_minutes = fields.Int(dump_only=True)
@@ -501,6 +508,7 @@ class StatsServicePairSchema(Schema):
 class StatsRemindersSchema(Schema):
     by_channel = fields.List(fields.Dict(), dump_only=True, description='Por canal: total y recuento por estado.')
     consent = fields.Dict(dump_only=True, description='Reservas con la casilla aceptada, no aceptada o sin dato.')
+    no_show_by_consent = fields.Dict(dump_only=True, description='Por casilla (accepted, rejected, unknown): citas pasadas, ausencias y tasa.')
 
 
 class StatsDashboardSchema(Schema):
