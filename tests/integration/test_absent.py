@@ -83,8 +83,8 @@ class AbsentCase(TestCase):
     def worker(self, worker_id, local_id=A):
         return {'Authorization': f'Bearer {generateTokens(local_id, local_id, user_role=g.WORKER_ROLE, user_id=worker_id)}'}
 
-    def put(self, booking_id, headers=None):
-        return self.client.put(f'{URL}/{booking_id}', headers=headers or self.owner())
+    def put(self, booking_id, headers=None, force=False):
+        return self.client.put(f'{URL}/{booking_id}' + ('?force=true' if force else ''), headers=headers or self.owner())
 
     def delete(self, booking_id, headers=None):
         return self.client.delete(f'{URL}/{booking_id}', headers=headers or self.owner())
@@ -141,12 +141,38 @@ class TestPermissions(AbsentCase):
 
 class TestTransitions(AbsentCase):
 
-    def test_confirmed_and_done_can_be_marked_at_any_moment_including_the_future(self):
-        for status, days in (('C', -2), ('D', -2), ('C', 3), ('C', 0)):
+    def test_confirmed_and_done_past_bookings_can_be_marked(self):
+        for status, days in (('C', -2), ('D', -2), ('C', -1)):
             with self.subTest(status=status, days=days):
                 b = self.booking(status, at(days, hour=14))
                 r = self.put(b)
                 self.assertEqual((r.status_code, r.json['status']['status']), (200, 'N'), r.json)
+
+    def test_a_future_booking_is_refused_without_force_and_allowed_to_the_owner_with_it(self):
+        b = self.booking('C', at(3))
+        self.assertEqual(self.put(b).status_code, 409)
+        self.assertEqual(self.put(b, force=False).status_code, 409)
+        self.assertEqual(self.status_of(b), 'C')
+        r = self.put(b, force=True)
+        self.assertEqual((r.status_code, r.json['status']['status']), (200, 'N'), r.json)
+
+    def test_a_booking_that_has_not_ended_yet_counts_as_future(self):
+        now = datetime.datetime.now()
+        running = self.booking('C', now - datetime.timedelta(minutes=5), minutes=60)
+        self.assertEqual(self.put(running).status_code, 409)
+        ended = self.booking('C', now - datetime.timedelta(minutes=90), minutes=60, worker=self.luis)
+        self.assertEqual(self.put(ended).status_code, 200)
+
+    def test_force_is_ignored_for_a_worker(self):
+        b = self.booking('C', at(3))
+        self.assertEqual(self.put(b, self.worker(self.eva), force=True).status_code, 409)
+        self.assertEqual(self.status_of(b), 'C')
+
+    def test_force_does_not_skip_the_other_rules(self):
+        pending, other_local = self.booking('P', at(3)), self.booking('C', at(3))
+        self.assertEqual(self.put(pending, force=True).status_code, 409)
+        self.assertEqual(self.put(other_local, self.owner(B), force=True).status_code, 403)
+        self.assertEqual(self.put(other_local, self.worker(self.luis), force=True).status_code, 403)
 
     def test_pending_and_cancelled_are_refused_with_409(self):
         for status in ('P', 'X'):
@@ -164,13 +190,13 @@ class TestTransitions(AbsentCase):
 
     def test_undoing_a_past_absence_returns_to_done_and_a_future_one_to_confirmed(self):
         past, future = self.booking('C', at(-1)), self.booking('C', at(2))
-        self.put(past), self.put(future)
+        self.put(past), self.put(future, force=True)
         self.assertEqual(self.delete(past).json['status']['status'], 'D')
         self.assertEqual(self.delete(future).json['status']['status'], 'C')
 
     def test_undoing_a_future_absence_is_refused_if_the_slot_was_taken_meanwhile(self):
         b = self.booking('C', at(2))
-        self.put(b)
+        self.put(b, force=True)
         taken = self.booking('C', at(2))  # el hueco quedó libre y lo ocupó otra reserva del mismo peluquero
         r = self.delete(b)
         self.assertEqual(r.status_code, 409, r.json)
@@ -178,7 +204,7 @@ class TestTransitions(AbsentCase):
 
     def test_undoing_is_allowed_when_another_worker_is_at_that_time(self):
         b = self.booking('C', at(2))
-        self.put(b)
+        self.put(b, force=True)
         self.booking('C', at(2), worker=self.luis)
         self.assertEqual(self.delete(b).status_code, 200)
 
@@ -188,7 +214,7 @@ class TestTransitions(AbsentCase):
 
     def test_the_absence_frees_the_slot_for_the_worker(self):
         b = self.booking('C', at(2))
-        self.put(b)
+        self.put(b, force=True)
         db.session.expire_all()
         found = getBookings(A, at(2), at(2) + HOUR, status=['C', 'P'], worker_id=self.eva, lock=False)
         self.assertEqual(found, [])

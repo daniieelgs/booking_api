@@ -358,6 +358,9 @@ class DeleteParams(Schema):
     
 class NotifyParams(Schema):
     notify = fields.Bool(required=False, description='Notifica a los clientes de la acción.')
+class AbsentParams(Schema):
+    force = fields.Bool(required=False, description='Solo la dueña del local: permite marcar como ausente una reserva cuya cita aún no ha terminado. Se ignora para un peluquero.')
+
 class UpdateParams(NotifyParams):
     force = fields.Bool(required=False, description='Fuerza la actualización del item incluso si tiene reservas.')
     

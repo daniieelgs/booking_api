@@ -8,7 +8,7 @@ from jwt import ExpiredSignatureError
 from helpers.BookingController import markBookingAbsent, unmarkBookingAbsent, calculatEndTimeBooking, calculateExpireBookingToken, cancelBooking, confirmBooking, createOrUpdateBooking, deserializeBooking, getBookings, getBookingBySession as getBookingBySessionHelper, unregisterBooking
 from helpers.BookingEmailController import send_cancelled_mail_async, send_confirmed_mail_async, send_updated_mail_async, start_waiter_booking_status
 from helpers.DataController import getDataRequest, getMonthDataRequest, getWeekDataRequest
-from helpers.DatetimeHelper import now
+from helpers.DatetimeHelper import naiveToAware, now
 from helpers.EmailController import send_confirm_booking_mail
 from helpers import StructuredLog
 from helpers.LoggingMiddleware import log_route
@@ -48,7 +48,7 @@ from models.weekday import WeekdayModel
 from models.worker import WorkerModel
 from helpers.ReminderConsentController import register_booking_reminder_data, sync_booking_client
 from helpers.error.BookingError.BookingsConflictException import BookingsConflictException
-from schema import BookingStatusChangeSchema, BookingCreateSchema, BookingAdminListSchema, BookingAdminParams, BookingAdminPatchSchema, BookingAdminSchema, BookingAdminWeekParams, BookingListSchema, BookingParams, BookingPatchSchema, BookingSchema, BookingSessionParams, BookingWeekParams, CommentSchema, NewBookingSchema, NotifyParams, PublicBookingListSchema, PublicBookingSchema, StatusSchema, UpdateParams, WorkerBookingSchema
+from schema import AbsentParams, BookingStatusChangeSchema, BookingCreateSchema, BookingAdminListSchema, BookingAdminParams, BookingAdminPatchSchema, BookingAdminSchema, BookingAdminWeekParams, BookingListSchema, BookingParams, BookingPatchSchema, BookingSchema, BookingSessionParams, BookingWeekParams, CommentSchema, NewBookingSchema, NotifyParams, PublicBookingListSchema, PublicBookingSchema, StatusSchema, UpdateParams, WorkerBookingSchema
 
 blp = Blueprint('booking', __name__, description='Control de reservas.')
 
@@ -1195,20 +1195,28 @@ class BookingCancelId(MethodView):
 class BookingAbsentId(MethodView):
 
     @log_route
+    @blp.arguments(AbsentParams, location='query')
     @blp.response(404, description='La reserva no existe.')
     @blp.response(403, description='No eres personal del local, la reserva es de otro local o (si eres peluquero) de otro peluquero.')
-    @blp.response(409, description='La reserva no está confirmada ni hecha (pendiente o cancelada).')
+    @blp.response(409, description='La reserva no está confirmada ni hecha (pendiente o cancelada), o su cita aún no ha terminado (sin `force`).')
     @blp.response(200, BookingStatusChangeSchema)
     @jwt_required(refresh=True)
-    def put(self, booking_id, _uuid = None):
+    def put(self, params, booking_id, _uuid = None):
         """
-        Marca una reserva como ausente (el cliente no se presentó), en cualquier momento. Solo el peluquero de la reserva o la dueña del local. No se envía
-        nada al cliente. Si ya está ausente, no cambia nada. Se deshace con `DELETE`.
+        Marca una reserva como ausente (el cliente no se presentó). Solo si su cita ya ha terminado; la dueña del local puede marcar también una cita que aún
+        no ha terminado con `force=true` (un peluquero no). Solo el peluquero de la reserva o la dueña del local. No se envía nada al cliente. Si ya está
+        ausente, no cambia nada. Se deshace con `DELETE`.
         """
         booking, workerId = absentTarget(booking_id, request, _uuid)
 
         if booking.status.status == ABSENT_STATUS:
             return booking
+
+        force = bool(params.get('force')) and workerId is None  # como en el resto de endpoints: `force` es solo de la dueña
+        local = LocalModel.query.get(booking.local_id)
+        if not force and naiveToAware(booking.datetime_end, local.location) >= now(local.location):
+            log(f"Booking '{booking.id}' cannot be marked absent yet: the appointment has not ended.", uuid=_uuid)
+            abort(409, message = 'The appointment has not ended yet.')
 
         if booking.status.status not in (CONFIRMED_STATUS, DONE_STATUS):
             log(f"Booking '{booking.id}' cannot be marked absent. Status: {booking.status.status}", uuid=_uuid)
