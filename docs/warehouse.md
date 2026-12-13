@@ -111,7 +111,7 @@ El almacén **nunca** contiene nombre, teléfono, correo ni comentario.
 - `client_ref` es `client.id`. Mientras la ficha tenga teléfono, es un **dato seudónimo**, o sea, dato personal: consta en `docs/client-data-map.md` y lo cubren la exportación y la supresión.
 - **Al borrar la ficha** (inactividad o petición) desaparece su teléfono y su nombre. La referencia sigue en el almacén, pero ya no lleva a nadie: no existe ninguna tabla que la una con una persona (los ids no se reutilizan). Por eso sirven la retención y los clientes perdidos, y por eso los hechos no se tocan.
 - **Validar con el asesor (#214):** que un número con historial y sin ficha detrás se considera anónimo. Si no, la alternativa es poner la referencia a NULL al borrar la ficha (conmutador en configuración); se pierde la retención de esos clientes, y los meses y años ya cerrados no cambian porque están congelados.
-- **Nombres en «Mejores clientes»:** vienen de `client.name` operacional; una ficha ya borrada sale como «Cliente anonimizado».
+- **Nombres en «Mejores clientes»:** `client` no guarda nombre; vienen de `booking.client_name` de la última reserva de cada cliente (lectura operacional de 8 ids como máximo, solo si se pide la sección); sin reservas ya borradas por retención sale «Cliente anonimizado».
 - **Exportación (#223):** tras autenticar al cliente, se entrega lo de la base operacional (su reserva, ficha, casilla de recordatorios) y lo del almacén que lleve su `client_ref` (`fact_booking`, `fact_booking_service`, `fact_reminder` y sus filas de `sum_client_month`).
 - **Supresión (#224):** 1) se cancelan sus reservas futuras y se esperan los correos de cancelación, que necesitan sus datos de contacto; 2) se comprueba que el ETL copió todas sus reservas; 3) se borran sus reservas operacionales; 4) se borra su ficha. Sus estadísticas quedan en el almacén.
 - Las consultas de un negocio sobre sus propios datos no aplican k≥5; solo lo harían los agregados entre negocios, si algún día existen.
@@ -131,7 +131,7 @@ Contrato detallado (parámetros, respuesta, límites, permisos): `docs/stats-api
 | Dato en pantalla | Origen |
 |---|---|
 | Reservas, ingresos, ticket medio, cancelaciones | `sum_day` (ticket = ingresos / reservas) |
-| Clientes distintos | `sum_month_clients` (meses cerrados) y `fact_booking` acotado al mes en curso |
+| Clientes distintos | `sum_period_clients` (meses y años cerrados) y `fact_booking` acotado al mes en curso |
 | Ocupación | minutos reservados de `sum_day` entre minutos de `sum_capacity_day` |
 | Comparación con el periodo anterior | mismo cálculo sobre el rango previo |
 | Evolución por día o mes | `sum_day` agrupado |
@@ -142,7 +142,7 @@ Contrato detallado (parámetros, respuesta, límites, permisos): `docs/stats-api
 | Mejores clientes (con nombre) | `sum_client_month` (los 8 primeros) + nombre en `client` |
 | Mejor día, reservas por día trabajado, duración media | `sum_day` |
 | Antelación media | `fact_booking.lead_minutes` |
-| % de clientes recurrentes | `sum_month_clients` |
+| % de clientes recurrentes | `sum_period_clients` |
 
 **Mejores clientes sin datos personales en el almacén:** la API pide al almacén los 8 `client_ref` con más reservas del periodo (a igualdad, más ingresos) y con esos ids hace **una** consulta a `client` (`WHERE id IN (...) AND local_id = ?`, clave primaria). Une en la aplicación. Son dos consultas pequeñas y no un `JOIN` entre esquemas, para poder mover el almacén.
 
@@ -152,10 +152,10 @@ Contrato detallado (parámetros, respuesta, límites, permisos): `docs/stats-api
 |---|---|---|
 | Horas valle y picos (ofertas, refuerzo de personal) | `sum_hour`: reservas y ocupación por día de semana y hora | Se puede ya |
 | Servicios más rentables | `sum_service_day`: ingresos por minuto y por reserva | Se puede ya |
-| Qué servicios se reservan juntos | `sum_service_pair_month` | Se puede ya |
+| Qué servicios se reservan juntos | `sum_service_pair_day` | Se puede ya |
 | Productividad, ocupación y especialidad por empleado | `sum_day` + `sum_capacity_day` por trabajador; `sum_worker_service_month` | Se puede ya |
-| Ingresos y reservas mes a mes, clientes nuevos y frecuentes | `sum_day`, `sum_month_clients` | Se puede ya |
-| Retención y clientes que dejan de venir | `sum_month_clients` (perdidos) y `dim_client` | Se puede ya (ver validación del asesor) |
+| Ingresos y reservas mes a mes, clientes nuevos y frecuentes | `sum_day`, `sum_period_clients` | Se puede ya |
+| Retención y clientes que dejan de venir | `sum_period_clients` (perdidos) y `dim_client` | Se puede ya (ver validación del asesor) |
 | Recordatorios por canal y cuántos clientes aceptan | `sum_reminder_day`, `fact_booking.reminder_consent` | Se puede ya |
 | Canal que mejor convierte | `sum_origin_month`: reservas por origen | **Falta el dato**: `booking.server_name` es el servidor, no el canal. Hay que registrar el origen de cada reserva (web, backoffice, enlace…). La **conversión** (visitas a reservas) exige el tráfico de la web, que no está en este sistema: se pueden dar reservas e ingresos por origen, no la conversión |
 | Impacto económico de las ausencias; si conviene pedir señal o recordatorios | `sum_day` (no presentadas, ingresos perdidos); comparar la tasa de ausencias con y sin recordatorio aceptado | **Falta el dato**: no existe un estado «no presentado» (hoy `D` = hecha). Hay que añadirlo y que el backoffice lo marque. La señal no se puede evaluar con datos propios hasta que exista |
@@ -167,7 +167,7 @@ Las dos faltas se resuelven con trabajo nuevo y aditivo: una columna `origin` en
 
 - **Sin historial por persona:** no hay ficha ni búsqueda por nombre o teléfono en el almacén; eso es operacional.
 - **Reservas sin cliente** (sin `client_id`) cuentan en todo menos en clientes distintos, nuevos y recurrentes.
-- **Nombre:** el más reciente de `client.name`, no el de cada reserva.
+- **Nombre:** el de la reserva más reciente del cliente (`booking.client_name`), no el de cada reserva.
 - **Rangos libres** de clientes distintos (por ejemplo del 10 al 25) se calculan sobre `fact_booking` acotado; los meses y años cerrados son exactos porque están congelados.
 
 ## Protección del servidor

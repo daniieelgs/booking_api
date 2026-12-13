@@ -74,7 +74,7 @@ Solo aparecen las secciones pedidas. Las cifras son de ejemplo; importa la forma
   "workers":  [ { "id": 1, "name": "Eva", "last_name": "Flores", "count": 3800, "revenue": 61000.00, "booked_minutes": 99000, "occupancy": 0.64 } ],
   "top_clients": [ { "name": "Marc Soler", "count": 14, "revenue": 220.00, "last_day": "2026-11-28" } ],
   "service_pairs": [ { "a": "Corte caballero", "b": "Barba", "count": 640 } ],
-  "reminders": { "by_channel": [ { "channel": "email", "sent": 3900, "failed": 12, "unsubscribed": 4 } ],
+  "reminders": { "by_channel": [ { "channel": "email", "total": 3916, "statuses": { "sent": 3900, "failed": 12, "unsubscribed": 4 } } ],
                  "consent": { "accepted": 2100, "rejected": 300, "unknown": 1790 } }
 }
 ```
@@ -90,8 +90,11 @@ Solo aparecen las secciones pedidas. Las cifras son de ejemplo; importa la forma
 - **`weekdays`:** siempre los 7, lunes primero, claves `MO TU WE TH FR SA SU`. **`hours`:** solo las horas con reservas, ordenadas.
 - **`services`:** agrupado por **nombre** (el mismo servicio existe una vez por grupo de trabajo), ordenado por `count` y luego por `revenue`. `revenue_per_hour` = ingresos / (minutos / 60).
 - **`workers`:** `id` `0` = sin asignar (`name` `null`). El nombre es del empleado, no del cliente.
-- **`top_clients`:** los 8 con más reservas (a igualdad, más ingresos). El nombre se lee de `client` (`WHERE id IN (...) AND local_id = ?`) **en el momento de la petición**, así que una ficha ya borrada sale como `"Cliente anonimizado"` y **no se devuelve ningún identificador, teléfono ni email**. `last_day` es la fecha (no la hora) de su última reserva activa.
+- **`top_clients`:** los 8 con más reservas (a igualdad, más ingresos). Se calcula desde `fact_booking` (por `client_ref`). `client` **no guarda nombre**: el nombre se lee de `booking.client_name` de la última reserva de cada uno de esos 8 clientes (`WHERE client_id IN (...)`, uniendo con `client.local_id` para comprobar la pertenencia). Es la **única lectura de la base operacional** de toda la API y solo ocurre si se pide `top_clients`. Un cliente sin reservas ya borradas por retención sale como `"Cliente anonimizado"` y **no se devuelve ningún identificador, teléfono ni email**. `last_day` es la fecha (no la hora) de su última reserva activa.
 - **`service_pairs`:** los 10 pares más frecuentes.
+- **`reminders`:** `by_channel[].statuses` son los estados de `reminder_status` presentes (el catálogo puede crecer sin cambiar el contrato); `consent` cuenta reservas activas: `unknown` incluye las que no tienen respuesta.
+- **Filtro `worker_id`:** las secciones que no tienen resumen por peluquero (`statuses`, `hours`, `kpis` de clientes, `service_pairs`, `reminders`) se calculan sobre `fact_booking` acotado al rango y al local; sin filtro salen de los resúmenes.
+- **Parámetros de query desconocidos** se ignoran (comportamiento estándar de webargs en toda la API); los valores no válidos de los conocidos dan `422`.
 - **`lead_days_avg`:** media de `datetime_init − datetime_created` en días, solo donde la creación es anterior al inicio.
 
 ### Rangos y límites (propuesta, a confirmar con datos reales)
@@ -123,16 +126,19 @@ Respuesta:
 ```json
 { "columns": ["month", "service", "bookings", "revenue", "booked_minutes"],
   "rows": [ ["2026-01", "Corte caballero", 310, 4650.0, 9300] ],
+  "labels": { "service": { "12": "Corte caballero" } },
+  "range": { "datetime_init": "2026-01-01", "datetime_end": "2026-06-30" },
+  "freshness": { "warehouse_synced_at": "2026-12-13T02:05:00", "cached": false },
   "total_rows": 12, "truncated": false }
 ```
 
 | Lista cerrada | Valores |
 |---|---|
 | `metrics` | `bookings`, `cancelled`, `revenue`, `booked_minutes`, `avg_ticket`, `occupancy` |
-| `group_by` (como mucho 2) | `day`, `week`, `month`, `year`, `weekday`, `hour`, `worker`, `service`, `status` |
+| `group_by` (como mucho 2) | `day`, `week`, `month`, `year`, `weekday`, `hour`, `worker`, `service`, `status` (`week` = lunes de la semana, `YYYY-MM-DD`; solo uno de `day`/`week`/`month`/`year`) |
 | `filters` | `worker_id`, `service_id`, `status` (lista de `C P D X`) |
 
-No toda combinación se puede servir desde un resumen (por ejemplo `hour × service` no existe). Las combinaciones válidas están en `GET /stats/catalog`; una no soportada devuelve `422` con la lista de las válidas en vez de recorrer `fact_booking`. `limit` por defecto 100, máximo 500; `truncated: true` si se cortó.
+No toda combinación se puede servir desde un resumen (por ejemplo `hour × service` no existe). Las combinaciones válidas están en `GET /stats/catalog`; solo se devuelven los grupos con datos (sin tramos vacíos, a diferencia de `series`); `labels` traduce los ids de `worker` y `service` a su nombre. Una combinación no soportada devuelve `422` con la lista de las válidas en vez de recorrer `fact_booking`. `limit` por defecto 100, máximo 500; `truncated: true` si se cortó.
 
 ## `GET /stats/catalog`
 
@@ -141,15 +147,15 @@ Sin parámetros. Devuelve las métricas, agrupaciones, filtros, secciones de `in
 ## Comportamiento común
 
 - **Frescura:** los datos van como mucho `WAREHOUSE_ETL_INTERVAL_S` (5 min) por detrás; `freshness.warehouse_synced_at` lo dice.
-- **Caché (Redis):** clave = local + petición normalizada + versión del almacén que sube el ETL, así que nunca sirve datos viejos tras una sincronización. *Single-flight*: cien peticiones iguales a la vez calculan una. Cabecera `X-Stats-Cache: HIT|MISS`.
+- **Caché (Redis):** clave = local + petición normalizada + versión del almacén que sube el ETL, así que nunca sirve datos viejos tras una sincronización. *Single-flight*: cien peticiones iguales a la vez calculan una. Cabecera `X-Stats-Cache: HIT|MISS|BYPASS` (`BYPASS` = sin caché: Redis caído, `STATS_CACHE_TTL_S=0` o `/stats/catalog`); Redis caído nunca rompe la API. Variables: `STATS_CACHE_TTL_S`, `STATS_LOCK_TTL_S`, `STATS_LOCK_WAIT_S`, `STATS_CACHE_MAX_BYTES` (una respuesta mayor no se cachea: el Redis es el de la cola de emails, con `noeviction`), `STATS_MAX_DAYS`, `STATS_MAX_MONTHS`, `STATS_QUERY_DEFAULT_ROWS`, `STATS_QUERY_MAX_ROWS`.
 - **Protección:** conexión y `max_statement_time` propios del almacén; si no responde → `503` genérico, sin tocar `booking`.
 - **Errores:** `401`, `403`, `404`, `422` (validación: fecha, rango, `include`, combinación), `503` (almacén apagado con `WAREHOUSE_ENABLED=False` o inaccesible), `500` genérico con `DEBUG` apagado. El límite por token (`429`) llegará con #204.
 - **Logs:** una línea por petición con el nombre de la ruta, secciones pedidas, duración y acierto de caché; nunca nombres de cliente.
 
-## Decisiones abiertas
+## Decisiones
 
-1. **`lead_days_avg` y clientes de un rango libre** no están en los resúmenes: hay que leer `fact_booking` acotado por `(local_id, datetime_init)` (unos 12 000 filas en total hoy, milisegundos). Alternativa: guardar la suma de antelaciones en `sum_day` (cambio de esquema y del ETL). **Recomendado:** leer `fact_booking` acotado, sin migración.
-2. **Rangos máximos** de la tabla anterior: fijarlos midiendo en producción antes de cerrar la PR.
-3. **`top_clients`** devuelve `last_day` (fecha) en vez de `last` (fecha y hora) porque el almacén guarda días; ¿le basta a la gestión?
+1. **`lead_days_avg` y clientes de un rango libre** no están en los resúmenes: hay que leer `fact_booking` acotado por `(local_id, datetime_init)` (unos 12 000 filas en total hoy, milisegundos). Alternativa: guardar la suma de antelaciones en `sum_day` (cambio de esquema y del ETL). **Aplicado:** se lee `fact_booking` acotado, sin migración.
+2. **Rangos máximos** de la tabla anterior: configurables por entorno; revisarlos midiendo en producción tras el despliegue.
+3. **`top_clients`** devuelve `last_day` (fecha) en vez de `last` (fecha y hora) porque el almacén guarda días (aprobado).
 4. **Rol `W`:** `403` por defecto; abrir «solo sus cifras» queda para más adelante y sería aditivo.
 5. **Estadísticas que dependen de otros issues:** origen de la reserva (#248) y ausencias (#249) se añadirán como métricas y secciones nuevas sin romper este contrato.
