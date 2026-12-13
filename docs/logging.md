@@ -123,6 +123,8 @@ Nombre `dominio.accion[.resultado]`. Un evento nuevo se añade a `helpers/LogEve
 | `warehouse.done` | Una ejecución del ETL del almacén terminó (data: bookings, reminders, batches, days_rebuilt, reconciled_deleted, periods_frozen, backfill, duration_ms). |
 | `warehouse.failed` | El ETL del almacén falló, con traceback; la siguiente ejecución continúa desde la última marca confirmada. |
 | `warehouse.disabled` | La tarea del ETL se omitió porque WAREHOUSE_ENABLED está apagado. |
+| `stats.served` | Una consulta de estadísticas servida (data: kind=dashboard\|query\|catalog, sections o group_by, cache=HIT\|MISS\|BYPASS, duration_ms). Nunca lleva nombres de cliente. |
+| `stats.unavailable` | El almacén no respondió a una consulta de estadísticas (con traceback); la API contesta 503 sin tocar la BD operacional. |
 | `log.dropped` | La cola de logs se llenó y se descartaron líneas (data: dropped). |
 | `app.exception` | Excepción capturada y tratada en el código, con su traceback (error.stack). |
 | `app.message` | Mensaje sin evento propio (por defecto). |

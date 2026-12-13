@@ -1,6 +1,14 @@
 
 # Endpoint changelog
 
+- **GET | api/v1/stats/dashboard**, **POST | api/v1/stats/query** y **GET | api/v1/stats/catalog** (estadísticas, #246; v1.4.5) :
+    1. Endpoints nuevos, solo lectura, solo para la sesión de **local** (`L`): un peluquero (`W`) o el admin reciben `403`, sin token `401`. Contrato completo en `docs/stats-api.md`.
+    2. `GET /stats/dashboard` (query: `datetime_init`, `datetime_end`, `bucket`, `worker_id`, `compare`, `include`) devuelve en una petición KPIs, evolución, estados, días de la semana, horas, servicios, peluqueros y mejores clientes (más `service_pairs` y `reminders` si se piden en `include`). Solo se calculan las secciones pedidas.
+    3. `POST /stats/query` acepta una **lista cerrada** de `metrics`, `group_by` (máx. 2) y `filters`; una combinación no disponible devuelve `422` con las válidas. `GET /stats/catalog` publica listas, combinaciones, límites, `first_day` y `warehouse_synced_at`.
+    4. `worker_id` o `service_id` de otro local → `404`; fecha, rango, sección o combinación no válidos → `422`; sin `WAREHOUSE_DATABASE_URI` o almacén caído → `503` genérico. Los dos servidores pueden servirla (el secundario lee el almacén del primario); `WAREHOUSE_ENABLED` solo gobierna el ETL.
+    5. Nueva cabecera de respuesta `X-Stats-Cache: HIT|MISS|BYPASS` (expuesta por CORS) y `freshness.warehouse_synced_at` (los datos van como mucho ~5 min por detrás). `top_clients` devuelve solo `name`, `count`, `revenue` y `last_day`: nunca identificadores, teléfonos ni emails.
+    6. Sin cambios en ningún endpoint existente.
+
 - **Todas las respuestas de la API** (logs estructurados, #216) :
     1. Nueva cabecera de respuesta `X-Request-ID` con el `uuid` del flujo de la petición (expuesta por CORS). Sirve para dar a soporte el identificador exacto de una petición; el servidor siempre lo genera, nunca acepta el del cliente.
     2. Sin cambios en rutas, cuerpos ni códigos de estado.

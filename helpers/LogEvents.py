@@ -63,6 +63,10 @@ EVENTS = {
     'warehouse.failed': 'El ETL del almacén falló, con traceback; la siguiente ejecución continúa desde la última marca confirmada.',
     'warehouse.disabled': 'La tarea del ETL se omitió porque WAREHOUSE_ENABLED está apagado.',
 
+    # API de estadísticas (nunca nombres de cliente en estos eventos)
+    'stats.served': 'Una consulta de estadísticas servida (data: kind=dashboard|query|catalog, sections o group_by, cache=HIT|MISS|BYPASS, duration_ms).',
+    'stats.unavailable': 'El almacén no respondió a una consulta de estadísticas (con traceback); la API contesta 503 sin tocar la BD operacional.',
+
     # El propio sistema de logs
     'log.dropped': 'La cola de logs se llenó y se descartaron líneas (data: dropped).',
     'app.exception': 'Excepción capturada y tratada en el código, con su traceback (error.stack).',

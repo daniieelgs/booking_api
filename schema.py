@@ -389,3 +389,172 @@ class HealthSchema(Schema):
 
 class VersionSchema(Schema):
     version = fields.Str(required=True, dump_only=True)
+
+
+# ---- Estadísticas (#246, docs/stats-api.md). Las respuestas se documentan aquí; las construye helpers/Stats.py ----
+from helpers.Stats import BUCKETS as STATS_BUCKETS, COMPARE as STATS_COMPARE, DIMENSIONS as STATS_DIMENSIONS, FILTERS as STATS_FILTERS, METRICS as STATS_METRICS, ORDER_DIRECTIONS as STATS_ORDER_DIRECTIONS, STATUSES as STATS_STATUSES
+
+
+class StatsRangeParams(Schema):
+    datetime_init = fields.Str(required=False, description='Primer día (YYYY-MM-DD o YYYY-MM-DD HH:MM:SS; solo cuenta la fecha). Si falta: la primera reserva del local.')
+    datetime_end = fields.Str(required=False, description='Último día, incluido. Si falta: hoy + 60 días.')
+    bucket = fields.Str(required=False, validate=validate.OneOf(STATS_BUCKETS), description='Tramo de la evolución: day o month. Por defecto day si el rango dura 62 días o menos.')
+    worker_id = fields.Int(required=False, validate=validate.Range(min=0, max=2**31 - 1), description='Filtra a un peluquero (0 = reservas sin asignar).')
+
+
+class StatsDashboardParams(StatsRangeParams):
+    compare = fields.Str(required=False, validate=validate.OneOf(STATS_COMPARE), description='previous: añade las cifras del periodo anterior (mes natural, año natural o rango de igual duración).')
+    include = fields.Str(required=False, description='Secciones que se piden, separadas por comas: kpis, series, statuses, weekdays, hours, services, workers, top_clients, service_pairs, reminders. Por defecto las ocho primeras.')
+
+
+class StatsRangeSchema(Schema):
+    datetime_init = fields.Str(dump_only=True)
+    datetime_end = fields.Str(dump_only=True)
+    bucket = fields.Str(dump_only=True)
+    worker_id = fields.Int(dump_only=True, allow_none=True)
+    rule = fields.Str(dump_only=True)
+
+
+class StatsFreshnessSchema(Schema):
+    warehouse_synced_at = fields.Str(dump_only=True, allow_none=True, description='Última sincronización del almacén (el ETL va como mucho 5 minutos por detrás).')
+    cached = fields.Bool(dump_only=True)
+
+
+class StatsKpisSchema(Schema):
+    total = fields.Int(dump_only=True)
+    active = fields.Int(dump_only=True, description='Reservas con estado distinto de X.')
+    cancelled = fields.Int(dump_only=True)
+    revenue = fields.Float(dump_only=True)
+    avg_ticket = fields.Float(dump_only=True)
+    booked_minutes = fields.Int(dump_only=True)
+    booked_minutes_to_date = fields.Int(dump_only=True)
+    capacity_minutes = fields.Int(dump_only=True)
+    occupancy = fields.Float(dump_only=True, allow_none=True)
+    occupancy_to_date = fields.Float(dump_only=True, allow_none=True)
+    clients = fields.Int(dump_only=True, description='Clientes distintos (las reservas sin cliente enlazado no cuentan aquí).')
+    new_clients = fields.Int(dump_only=True)
+    repeat_clients = fields.Int(dump_only=True)
+    lead_days_avg = fields.Float(dump_only=True, allow_none=True)
+    avg_duration_minutes = fields.Float(dump_only=True, allow_none=True)
+    days_with_bookings = fields.Int(dump_only=True)
+    bookings_per_worked_day = fields.Float(dump_only=True, allow_none=True)
+    best_day = fields.Dict(dump_only=True, allow_none=True)
+    first_booking = fields.Str(dump_only=True, allow_none=True)
+
+
+class StatsCompareSchema(Schema):
+    range = fields.Nested(StatsRangeSchema, dump_only=True)
+    kpis = fields.Nested(StatsKpisSchema, dump_only=True)
+
+
+class StatsSeriesPointSchema(Schema):
+    key = fields.Str(dump_only=True)
+    count = fields.Int(dump_only=True)
+    cancelled = fields.Int(dump_only=True)
+    revenue = fields.Float(dump_only=True)
+    booked_minutes = fields.Int(dump_only=True)
+
+
+class StatsWeekdaySchema(Schema):
+    weekday = fields.Str(dump_only=True)
+    count = fields.Int(dump_only=True)
+    revenue = fields.Float(dump_only=True)
+
+
+class StatsHourSchema(Schema):
+    hour = fields.Int(dump_only=True)
+    count = fields.Int(dump_only=True)
+    booked_minutes = fields.Int(dump_only=True)
+
+
+class StatsServiceSchema(Schema):
+    name = fields.Str(dump_only=True)
+    count = fields.Int(dump_only=True)
+    revenue = fields.Float(dump_only=True)
+    booked_minutes = fields.Int(dump_only=True)
+    revenue_per_hour = fields.Float(dump_only=True, allow_none=True)
+
+
+class StatsWorkerSchema(Schema):
+    id = fields.Int(dump_only=True, description='0 = reservas sin asignar.')
+    name = fields.Str(dump_only=True, allow_none=True)
+    last_name = fields.Str(dump_only=True, allow_none=True)
+    count = fields.Int(dump_only=True)
+    revenue = fields.Float(dump_only=True)
+    booked_minutes = fields.Int(dump_only=True)
+    occupancy = fields.Float(dump_only=True, allow_none=True)
+
+
+class StatsTopClientSchema(Schema):
+    name = fields.Str(dump_only=True, description='Nombre de su reserva más reciente, o «Cliente anonimizado». Nunca teléfono, correo ni identificador.')
+    count = fields.Int(dump_only=True)
+    revenue = fields.Float(dump_only=True)
+    last_day = fields.Str(dump_only=True)
+
+
+class StatsServicePairSchema(Schema):
+    a = fields.Str(dump_only=True)
+    b = fields.Str(dump_only=True)
+    count = fields.Int(dump_only=True)
+
+
+class StatsRemindersSchema(Schema):
+    by_channel = fields.List(fields.Dict(), dump_only=True, description='Por canal: total y recuento por estado.')
+    consent = fields.Dict(dump_only=True, description='Reservas con la casilla aceptada, no aceptada o sin dato.')
+
+
+class StatsDashboardSchema(Schema):
+    range = fields.Nested(StatsRangeSchema, dump_only=True)
+    freshness = fields.Nested(StatsFreshnessSchema, dump_only=True)
+    kpis = fields.Nested(StatsKpisSchema, dump_only=True)
+    compare = fields.Nested(StatsCompareSchema, dump_only=True)
+    series = fields.Nested(StatsSeriesPointSchema, many=True, dump_only=True)
+    statuses = fields.Dict(keys=fields.Str(), values=fields.Int(), dump_only=True)
+    weekdays = fields.Nested(StatsWeekdaySchema, many=True, dump_only=True)
+    hours = fields.Nested(StatsHourSchema, many=True, dump_only=True)
+    services = fields.Nested(StatsServiceSchema, many=True, dump_only=True)
+    workers = fields.Nested(StatsWorkerSchema, many=True, dump_only=True)
+    top_clients = fields.Nested(StatsTopClientSchema, many=True, dump_only=True)
+    service_pairs = fields.Nested(StatsServicePairSchema, many=True, dump_only=True)
+    reminders = fields.Nested(StatsRemindersSchema, dump_only=True)
+
+
+class StatsQueryFiltersSchema(Schema):
+    worker_id = fields.Int(required=False, validate=validate.Range(min=0, max=2**31 - 1))
+    service_id = fields.Int(required=False, validate=validate.Range(min=1, max=2**31 - 1))
+    status = fields.List(fields.Str(validate=validate.OneOf(STATS_STATUSES)), required=False, validate=validate.Length(max=len(STATS_STATUSES)))
+
+
+class StatsOrderSchema(Schema):
+    metric = fields.Str(required=True, validate=validate.OneOf(STATS_METRICS))
+    direction = fields.Str(required=False, validate=validate.OneOf(STATS_ORDER_DIRECTIONS), load_default='asc')
+
+
+class StatsQuerySchema(Schema):
+    datetime_init = fields.Str(required=False)
+    datetime_end = fields.Str(required=False)
+    metrics = fields.List(fields.Str(validate=validate.OneOf(STATS_METRICS)), required=True, validate=validate.Length(min=1, max=len(STATS_METRICS)),
+                          description='Métricas de la lista cerrada: ' + ', '.join(STATS_METRICS) + '.')
+    group_by = fields.List(fields.Str(validate=validate.OneOf(STATS_DIMENSIONS)), required=False, validate=validate.Length(max=2),
+                           description='Hasta 2 agrupaciones de: ' + ', '.join(STATS_DIMENSIONS) + '. No todas las combinaciones existen: ver GET /stats/catalog.')
+    filters = fields.Nested(StatsQueryFiltersSchema, required=False)
+    order_by = fields.Nested(StatsOrderSchema, required=False)
+    limit = fields.Int(required=False, validate=validate.Range(min=1, max=100000))
+
+
+class StatsQueryResultSchema(Schema):
+    range = fields.Nested(StatsRangeSchema, dump_only=True)
+    columns = fields.List(fields.Str(), dump_only=True)
+    rows = fields.List(fields.List(fields.Raw()), dump_only=True)
+    total_rows = fields.Int(dump_only=True)
+    truncated = fields.Bool(dump_only=True)
+    labels = fields.Dict(dump_only=True, description='Nombres de los ids de worker y service que salen en las filas.')
+    freshness = fields.Nested(StatsFreshnessSchema, dump_only=True)
+
+
+class StatsCatalogSchema(Schema):
+    first_day = fields.Str(dump_only=True, allow_none=True)
+    warehouse_synced_at = fields.Str(dump_only=True, allow_none=True)
+    dashboard = fields.Dict(dump_only=True)
+    query = fields.Dict(dump_only=True)
+    limits = fields.Dict(dump_only=True)

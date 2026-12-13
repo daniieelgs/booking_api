@@ -26,7 +26,8 @@ Backend de reservas multi-tenant ("locals" = negocios). Hoy hay un único client
 | Purga de datos caducados: qué se borra, plazos, activar y vigilar | `docs/purge.md` |
 | Plazos de conservación de todos los datos (fuente única) | `docs/retention.md` |
 | Qué tablas guardan datos de un cliente y cómo se borran, exportan o separan | `docs/client-data-map.md` |
-| Diseño del almacén de datos y la API `/stats` | `docs/warehouse.md` |
+| Diseño del almacén de datos | `docs/warehouse.md` |
+| Contrato de la API `/stats` (dashboard, consulta, catálogo) | `docs/stats-api.md` |
 | Ensayar un despliegue sobre una réplica de la BD sin tocar producción | `docs/staging.md` |
 | Incidentes pasados | `docs/lessons-learned.md` |
 | Qué se registra en los logs y qué nunca (credenciales, datos personales) | `docs/logging.md` |
