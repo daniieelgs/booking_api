@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.4.4'
+VERSION = '1.5.0'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -378,6 +378,16 @@ WAREHOUSE_OVERLAP_MINUTES = int(os.getenv('WAREHOUSE_OVERLAP_MINUTES', 10))  # s
 WAREHOUSE_RECONCILE_DAYS = int(os.getenv('WAREHOUSE_RECONCILE_DAYS', 30))  # ventana en la que se detectan reservas borradas a mano
 WAREHOUSE_STATEMENT_TIMEOUT_S = int(os.getenv('WAREHOUSE_STATEMENT_TIMEOUT_S', 30))  # `max_statement_time` de las conexiones del almacén
 WAREHOUSE_PAUSE_MS = int(os.getenv('WAREHOUSE_PAUSE_MS', 100))  # pausa entre lotes para no estorbar a las reservas
+
+# API de estadísticas (#246, docs/stats-api.md): lee solo del almacén. Límites de rango y filas, y caché en Redis (clave con la versión del almacén).
+STATS_MAX_DAYS = int(os.getenv('STATS_MAX_DAYS', 400))  # rango máximo con bucket=day
+STATS_MAX_MONTHS = int(os.getenv('STATS_MAX_MONTHS', 120))  # rango máximo con bucket=month (y en /stats/query sin agrupar por día)
+STATS_QUERY_DEFAULT_ROWS = int(os.getenv('STATS_QUERY_DEFAULT_ROWS', 100))
+STATS_QUERY_MAX_ROWS = int(os.getenv('STATS_QUERY_MAX_ROWS', 500))
+STATS_CACHE_TTL_S = int(os.getenv('STATS_CACHE_TTL_S', 300))  # 0 = sin caché
+STATS_LOCK_TTL_S = int(os.getenv('STATS_LOCK_TTL_S', 30))  # single-flight: cuánto dura el candado del que calcula
+STATS_LOCK_WAIT_S = float(os.getenv('STATS_LOCK_WAIT_S', 5))  # cuánto espera un duplicado antes de calcular por su cuenta
+STATS_CACHE_MAX_BYTES = int(os.getenv('STATS_CACHE_MAX_BYTES', 65536))  # una respuesta mayor no se guarda en Redis (comparte instancia con la cola de emails)
 
 # Purga de datos caducados (#215, docs/purge.md). Apagada por defecto: se activa tras ensayarla con --dry-run en el secundario.
 PURGE_ENABLED = os.getenv('PURGE_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')

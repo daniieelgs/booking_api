@@ -34,6 +34,7 @@ from resources.admin import blp as AdminBlueprint
 from resources.close import blp as ClosedBlueprint
 from resources.report import blp as ReportBlueprint
 from resources.reminder import blp as ReminderBlueprint
+from resources.stats import blp as StatsBlueprint
 from resources.status import blp as StatusBlueprint
 
 from resources.test import blp as TestBlueprint
@@ -104,7 +105,7 @@ def create_app(config: Config = DefaultConfig()):
     log(f"Building app...", uuid=UUID)
             
     app = Flask(__name__, template_folder=TEMPLATE_FOLDER)
-    CORS(app, expose_headers=['X-Request-ID'])
+    CORS(app, expose_headers=['X-Request-ID', 'X-Stats-Cache'])
     # Detrás de un proxy inverso de confianza (secundario), la IP real es la que ese proxy añade a X-Forwarded-For.
     # Solo se confía en las últimas `TRUSTED_PROXIES` entradas: nunca en lo que mande el cliente.
     if TRUSTED_PROXIES > 0:
@@ -296,6 +297,7 @@ def create_app(config: Config = DefaultConfig()):
     api.register_blueprint(ClosedBlueprint, url_prefix=getApiPrefix('close'))
     api.register_blueprint(ReportBlueprint, url_prefix=getApiPrefix('report'))
     api.register_blueprint(ReminderBlueprint, url_prefix=getApiPrefix('reminder'))
+    api.register_blueprint(StatsBlueprint, url_prefix=getApiPrefix('stats'))
     api.register_blueprint(StatusBlueprint, url_prefix='/')
 
     if DEBUG: api.register_blueprint(TestBlueprint, url_prefix=getApiPrefix('test'))
