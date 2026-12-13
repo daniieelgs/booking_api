@@ -50,7 +50,7 @@ El precio y la duración se **congelan al cerrar la reserva** (estado `D`/`X`) c
 
 | Tabla | Grano | Métricas |
 |---|---|---|
-| `sum_day` | local, día, trabajador | reservas activas, canceladas, ingresos, minutos reservados |
+| `sum_day` | local, día, trabajador | reservas activas, canceladas, ingresos, minutos reservados (las ausentes, estado `N`, no son activas ni ingreso: cuentan solo en `sum_status_day` y `fact_booking`, de donde sale el ingreso perdido) |
 | `sum_hour` | local, día, hora | reservas activas y minutos (valles y picos; el día de la semana va en la fila) |
 | `sum_service_day` | local, día, servicio | reservas, ingresos, minutos |
 | `sum_worker_service_day` | local, día, trabajador, servicio | reservas, ingresos (especialidad de cada empleado) |

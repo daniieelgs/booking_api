@@ -1,6 +1,14 @@
 
 # Endpoint changelog
 
+- **PUT | DELETE | api/v1/booking/absent/{booking_id}** (estado «Ausente», #249; v1.4.6) :
+    1. Endpoints nuevos para marcar (`PUT`) o deshacer (`DELETE`) que el cliente no se presentó. Requieren sesión del backoffice: la **dueña del local** (`L`) puede con cualquier reserva de su local y un **peluquero** (`W`) solo con las suyas (`403` si es de otro peluquero o de otro local; `403` también para el token de un cliente; sin token `401`; reserva inexistente `404`).
+    2. `PUT` se puede hacer en cualquier momento (también antes de la cita) desde `C` confirmada o `D` hecha; desde `P` pendiente o `X` cancelada devuelve `409`. Repetirlo no cambia nada. No se envía ningún email ni aviso al cliente. Respuesta `200`: `{"id": 1, "status": {"status": "N", "name": "Absent"}}`.
+    3. `DELETE` devuelve la reserva a `D` si su cita ya terminó o a `C` si no; si aún no ha terminado y otra reserva del mismo peluquero ocupó el hueco, `409`. Si la reserva no está ausente, `409`.
+    4. Nuevo estado `N` (`Absent`) en `GET /booking/status` y en los campos `status` de las reservas. **Es un estado final:** una reserva ausente no se puede cancelar, modificar ni confirmar (`409`, igual que una hecha o cancelada). Los frontends que pintan o filtran por estado deben conocer `N`. `PUT`/`PATCH /booking/{id}` del local rechazan `new_status: "N"` y cualquier cambio sobre una ausente con `409`.
+    5. Corrección: una reserva cancelada pasada ya no se convierte sola en `D` al listar reservas sin filtro de estado; solo las confirmadas y pendientes pasan a hechas.
+    6. `GET /stats/dashboard`: `kpis` añade `no_shows`, `no_show_rate` y `lost_revenue`, `total` incluye las ausentes, `statuses` añade la clave `N` y `reminders` añade `no_show_by_consent`. Las ausentes no cuentan como activas ni como ingreso. **Migración previa obligatoria:** `docs/migrations/bookings-M1-absent-status.sql` (inserta la fila `N` en `status`) en la base de datos compartida antes de desplegar. **No marcar ausencias reales hasta que el primario ejecute también 1.4.6** (un servidor con código anterior no conoce `N`).
+
 - **GET | api/v1/stats/dashboard**, **POST | api/v1/stats/query** y **GET | api/v1/stats/catalog** (estadísticas, #246; v1.4.5) :
     1. Endpoints nuevos, solo lectura, solo para la sesión de **local** (`L`): un peluquero (`W`) o el admin reciben `403`, sin token `401`. Contrato completo en `docs/stats-api.md`.
     2. `GET /stats/dashboard` (query: `datetime_init`, `datetime_end`, `bucket`, `worker_id`, `compare`, `include`) devuelve en una petición KPIs, evolución, estados, días de la semana, horas, servicios, peluqueros y mejores clientes (más `service_pairs` y `reminders` si se piden en `include`). Solo se calculan las secciones pedidas.
