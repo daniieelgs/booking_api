@@ -148,8 +148,9 @@ Sin parámetros. Devuelve las métricas, agrupaciones, filtros, secciones de `in
 
 - **Frescura:** los datos van como mucho `WAREHOUSE_ETL_INTERVAL_S` (5 min) por detrás; `freshness.warehouse_synced_at` lo dice.
 - **Caché (Redis):** clave = local + petición normalizada + versión del almacén que sube el ETL, así que nunca sirve datos viejos tras una sincronización. *Single-flight*: cien peticiones iguales a la vez calculan una. Cabecera `X-Stats-Cache: HIT|MISS|BYPASS` (`BYPASS` = sin caché: Redis caído, `STATS_CACHE_TTL_S=0` o `/stats/catalog`); Redis caído nunca rompe la API. Variables: `STATS_CACHE_TTL_S`, `STATS_LOCK_TTL_S`, `STATS_LOCK_WAIT_S`, `STATS_CACHE_MAX_BYTES` (una respuesta mayor no se cachea: el Redis es el de la cola de emails, con `noeviction`), `STATS_MAX_DAYS`, `STATS_MAX_MONTHS`, `STATS_QUERY_DEFAULT_ROWS`, `STATS_QUERY_MAX_ROWS`.
+- **Qué servidor la sirve:** cualquiera que tenga `WAREHOUSE_DATABASE_URI`. `WAREHOUSE_ENABLED` solo gobierna el ETL, no esta API: el secundario lee el almacén del primario (misma MariaDB, mismo usuario) con `WAREHOUSE_ENABLED` apagado, sin ejecutar un segundo ETL.
 - **Protección:** conexión y `max_statement_time` propios del almacén; si no responde → `503` genérico, sin tocar `booking`.
-- **Errores:** `401`, `403`, `404`, `422` (validación: fecha, rango, `include`, combinación), `503` (almacén apagado con `WAREHOUSE_ENABLED=False` o inaccesible), `500` genérico con `DEBUG` apagado. El límite por token (`429`) llegará con #204.
+- **Errores:** `401`, `403`, `404`, `422` (validación: fecha, rango, `include`, combinación), `503` (sin `WAREHOUSE_DATABASE_URI` o almacén inaccesible), `500` genérico con `DEBUG` apagado. El límite por token (`429`) llegará con #204.
 - **Logs:** una línea por petición con el nombre de la ruta, secciones pedidas, duración y acierto de caché; nunca nombres de cliente.
 
 ## Decisiones

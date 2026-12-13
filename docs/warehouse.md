@@ -100,7 +100,8 @@ Semana, mes, año y «total» se obtienen sumando días o meses, nunca recorrien
 2. `WAREHOUSE_DATABASE_URI` (esquema `booking_dw`) y `WAREHOUSE_ENABLED=True`; reiniciar el beat. Con ambos apagados no se programa nada.
 3. Ensayar antes con `run_etl(dry_run=True)`: cuenta lo pendiente y no escribe.
 4. Vigilar el evento `warehouse.done` (`duration_ms`, `bookings`, `batches`) y `warehouse.failed`; la primera ejecución es el backfill y puede necesitar varias pasadas.
-5. Apagar: `WAREHOUSE_ENABLED=False` y reiniciar el beat. El almacén se puede borrar entero y reconstruir con el backfill.
+5. **Servidor que solo lee (el secundario):** `WAREHOUSE_DATABASE_URI` apuntando al almacén del primario (mismo host y puerto que su `DATABASE_URI`, esquema `booking_dw`) y `WAREHOUSE_ENABLED=False`; así sirve `/stats` sin ejecutar un segundo ETL. Reiniciar `web`.
+6. Apagar: `WAREHOUSE_ENABLED=False` y reiniciar el beat. El almacén se puede borrar entero y reconstruir con el backfill.
 
 **Aún no hecho (otras issues).** La API `/stats` (#246); medir con volumen sintético (5 años) antes de fijar los rangos máximos; las entradas del mapa de datos para las tablas con `client_ref` y la exportación de lo del almacén (#223); y medir con volumen sintético. El ETL **sí** está probado contra MariaDB 10.5.19 real (`tests/integration/services/test_warehouse_mariadb.py`): migración M1 aplicada dos veces, `ON DUPLICATE KEY UPDATE`, triggers reales, dos ETL a la vez, `max_statement_time`, `READ COMMITTED` y uso del índice nuevo. Con volumen real y el servidor de producción aún no.
 

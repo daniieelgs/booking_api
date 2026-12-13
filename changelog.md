@@ -5,7 +5,7 @@
     1. Endpoints nuevos, solo lectura, solo para la sesión de **local** (`L`): un peluquero (`W`) o el admin reciben `403`, sin token `401`. Contrato completo en `docs/stats-api.md`.
     2. `GET /stats/dashboard` (query: `datetime_init`, `datetime_end`, `bucket`, `worker_id`, `compare`, `include`) devuelve en una petición KPIs, evolución, estados, días de la semana, horas, servicios, peluqueros y mejores clientes (más `service_pairs` y `reminders` si se piden en `include`). Solo se calculan las secciones pedidas.
     3. `POST /stats/query` acepta una **lista cerrada** de `metrics`, `group_by` (máx. 2) y `filters`; una combinación no disponible devuelve `422` con las válidas. `GET /stats/catalog` publica listas, combinaciones, límites, `first_day` y `warehouse_synced_at`.
-    4. `worker_id` o `service_id` de otro local → `404`; fecha, rango, sección o combinación no válidos → `422`; almacén apagado (`WAREHOUSE_ENABLED=False`, p. ej. el servidor secundario) o caído → `503` genérico.
+    4. `worker_id` o `service_id` de otro local → `404`; fecha, rango, sección o combinación no válidos → `422`; sin `WAREHOUSE_DATABASE_URI` o almacén caído → `503` genérico. Los dos servidores pueden servirla (el secundario lee el almacén del primario); `WAREHOUSE_ENABLED` solo gobierna el ETL.
     5. Nueva cabecera de respuesta `X-Stats-Cache: HIT|MISS|BYPASS` (expuesta por CORS) y `freshness.warehouse_synced_at` (los datos van como mucho ~5 min por detrás). `top_clients` devuelve solo `name`, `count`, `revenue` y `last_day`: nunca identificadores, teléfonos ni emails.
     6. Sin cambios en ningún endpoint existente.
 

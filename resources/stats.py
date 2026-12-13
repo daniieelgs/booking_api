@@ -55,8 +55,8 @@ def _check_service(local_id, service_id):
 
 
 def _warehouse_engine():
-    if not g.WAREHOUSE_ENABLED:
-        raise StatsUnavailableException()
+    """El almacén se lee con solo tener `WAREHOUSE_DATABASE_URI`. `WAREHOUSE_ENABLED` gobierna únicamente el ETL (quien escribe): así el secundario
+    puede servir estadísticas leyendo el almacén del primario sin ejecutar un segundo ETL."""
     engine = Stats.engine()
     if engine is None:
         raise StatsUnavailableException()

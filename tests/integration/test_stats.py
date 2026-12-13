@@ -78,7 +78,7 @@ class StatsApiCase(TestCase):
         config_test.config(db=db)
         self.dw = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
         create_schema(self.dw)
-        for patcher in (mock.patch.object(Stats, 'engine', return_value=self.dw), mock.patch.object(g, 'WAREHOUSE_ENABLED', True),
+        for patcher in (mock.patch.object(Stats, 'engine', return_value=self.dw), mock.patch.object(g, 'WAREHOUSE_ENABLED', False),  # como el secundario
                         mock.patch.object(Stats, 'today_of', return_value=TODAY), mock.patch.object(g, 'WAREHOUSE_PAUSE_MS', 0)):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -283,14 +283,17 @@ class TestCatalogEndpoint(StatsApiCase):
 
 class TestWarehouseUnavailable(StatsApiCase):
 
-    def test_disabled_warehouse_is_503_and_never_touches_the_data(self):
-        with mock.patch.object(g, 'WAREHOUSE_ENABLED', False):
+    def test_the_etl_switch_does_not_gate_the_api_so_a_server_that_only_reads_the_warehouse_can_serve(self):
+        for enabled in (False, True):
+            with mock.patch.object(g, 'WAREHOUSE_ENABLED', enabled):
+                for r in (self.get('/dashboard', self.token[A], datetime_init='2030-06-01', datetime_end='2030-06-30'), self.get('/catalog', self.token[A]),
+                          self.post('/query', self.token[A], {'metrics': ['bookings']})):
+                    self.assertEqual(r.status_code, 200, enabled)
+
+    def test_no_warehouse_uri_is_503_on_every_endpoint(self):
+        with mock.patch.object(Stats, 'engine', return_value=None):
             for r in (self.get('/dashboard', self.token[A]), self.get('/catalog', self.token[A]), self.post('/query', self.token[A], {'metrics': ['bookings']})):
                 self.assertEqual(r.status_code, 503)
-
-    def test_no_warehouse_uri_is_503(self):
-        with mock.patch.object(Stats, 'engine', return_value=None):
-            self.assertEqual(self.get('/dashboard', self.token[A]).status_code, 503)
 
     def test_a_warehouse_failure_is_503_without_internal_details(self):
         boom = OperationalError('SELECT secret FROM booking_dw.sum_day', {}, Exception('connection to host 10.0.0.9 refused'))
