@@ -14,5 +14,6 @@ Fuente única de los plazos que aplica el sistema (programa de datos #212, decis
 | Copias de seguridad cifradas en el secundario | 35 días | `docs/db-backups.md` | Hecho |
 | Dump y binlogs sin cifrar en el primario | 2 dumps y 7 días (más cortos que el plazo declarado) | `docs/db-backups.md` | Hecho |
 | Baja de recordatorios (correo normalizado, seudonimizado) | Mientras dure la baja: es la garantía de no volver a escribir | #224 | Pendiente |
+| Caché de la API `/stats` en Redis (incluye los nombres de `top_clients`) | 5 minutos (`STATS_CACHE_TTL_S`); en el AOF de Redis hasta el siguiente *rewrite* | #265 | Aceptado (impacto bajo) |
 
 Las copias de seguridad contienen los datos hasta 35 días después de que se borren en producción: así se declara al cliente que ejerce su derecho de supresión (#224).
