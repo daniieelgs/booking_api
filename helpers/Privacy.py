@@ -27,6 +27,7 @@ from helpers import ClientDataMap
 from helpers.PhoneHelper import normalize_phone
 from helpers.Purge import _belongs_to_local
 from helpers.ReminderConsentController import normalize_email
+from globals import log
 from helpers.security import decrypt_str, encrypt_str
 from models.blocked_email import BlockedEmailModel
 from models.blocked_phone import BlockedPhoneModel
@@ -42,6 +43,7 @@ from models.service_booking import ServiceBookingModel
 from models.status import StatusModel
 
 KIND_ACCESS, KIND_ERASURE = 'access', 'erasure'
+LINK_COOLDOWN_MINUTES = 10  # no se envía otro enlace de la misma clase al mismo identificador mientras haya uno reciente: frena los reintentos y el correo masivo
 CHANNEL_EMAIL, CHANNEL_PHONE, CHANNEL_ADMIN = 'email', 'phone', 'admin'
 CHUNK = 500
 
@@ -58,15 +60,23 @@ def utcnow() -> datetime.datetime:
 # Identificador verificado
 # --------------------------------------------------------------------------------------------------------------------
 
+_ASCII_LOWER = {ord(c): ord(c.lower()) for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'}
+
+
+def fold_email(raw) -> str:
+    """Quita espacios y pasa a minúsculas **solo las letras ASCII**. No usa `str.lower()`: este pasa a ASCII algunos caracteres que no lo son (el signo Kelvin `K` da
+    `k`), y con ellos se podría hacer pasar un correo por otro. La igualdad con esta función es la prueba de identidad, nunca la colación de la BD."""
+    return (raw or '').strip().translate(_ASCII_LOWER)
+
+
 def normalize_identifier(email=None, phone=None) -> Tuple[str, str]:
     """`(canal, valor normalizado)`. Exactamente uno de los dos; `ValueError` si falta, sobra o no es utilizable."""
     if bool(email) == bool(phone):
         raise ValueError('Indica un correo o un teléfono, no ambos ni ninguno.')
     if email:
-        value = normalize_email(email)
-        if not value:
+        if not normalize_email(email):
             raise ValueError('El correo no es válido.')
-        return CHANNEL_EMAIL, value
+        return CHANNEL_EMAIL, fold_email(email)
     value = normalize_phone(phone)
     if not value:
         raise ValueError('El teléfono no es un móvil utilizable.')
@@ -110,12 +120,14 @@ def find_subject(local_id: str, channel: str, value: str) -> Subject:
     """Filas que coinciden con el identificador verificado, y solo ellas. Una consulta de solo lectura."""
     subject = Subject(local_id, channel, value)
     if channel == CHANNEL_EMAIL:
-        rows = (BookingModel.query.with_entities(BookingModel.id, BookingModel.client_id)
-                .filter(func.lower(func.trim(BookingModel.client_email)) == value, _belongs_to_local(local_id)).all())
+        # La consulta SQL solo preselecciona (la colación de la BD puede ignorar acentos o mayúsculas); la igualdad exacta se comprueba aquí.
+        rows = [r for r in (BookingModel.query.with_entities(BookingModel.id, BookingModel.client_id, BookingModel.client_email)
+                            .filter(func.lower(func.trim(BookingModel.client_email)) == value, _belongs_to_local(local_id)).all())
+                if fold_email(r[2]) == value]
         subject.booking_ids = [r[0] for r in rows]
         subject.client_ids = {r[1] for r in rows if r[1]}
-        subject.blocked_email_ids = [i for (i,) in BlockedEmailModel.query.with_entities(BlockedEmailModel.id)
-                                     .filter_by(local_id=local_id, email_norm=value).all()]
+        subject.blocked_email_ids = [i for i, stored in BlockedEmailModel.query.with_entities(BlockedEmailModel.id, BlockedEmailModel.email_norm)
+                                     .filter_by(local_id=local_id, email_norm=value).all() if fold_email(stored) == value]
         mine = set(subject.booking_ids)
         shared: Set[int] = set()
         for chunk in _chunks(subject.client_ids):
@@ -330,6 +342,21 @@ def register_request(local_id: str, kind: str, channel: str, value: str, status:
     return row, token
 
 
+def recent_link_exists(local_id: str, kind: str, channel: str, value: str) -> bool:
+    """¿Hay ya un enlace enviado hace menos de `LINK_COOLDOWN_MINUTES` para este identificador? Entonces no se manda otro (reintentos de la tarea, peticiones repetidas)."""
+    since = utcnow() - datetime.timedelta(minutes=LINK_COOLDOWN_MINUTES)
+    return PrivacyRequestModel.query.filter(PrivacyRequestModel.local_id == local_id, PrivacyRequestModel.kind == kind, PrivacyRequestModel.status == 'sent',
+                                            PrivacyRequestModel.identifier_hmac == identifier_hmac(local_id, channel, value),
+                                            PrivacyRequestModel.datetime_created > since).count() > 0
+
+
+def sent_links_today(local_id: str, kind: str, channel: str, value: str) -> int:
+    since = utcnow() - datetime.timedelta(hours=24)
+    return PrivacyRequestModel.query.filter(PrivacyRequestModel.local_id == local_id, PrivacyRequestModel.kind == kind, PrivacyRequestModel.status.in_(('sent', 'completed')),
+                                            PrivacyRequestModel.channel == channel, PrivacyRequestModel.identifier_hmac == identifier_hmac(local_id, channel, value),
+                                            PrivacyRequestModel.datetime_created > since).count()
+
+
 def _live_link(token: str, kind: Optional[str] = None):
     query = PrivacyRequestModel.query.filter(PrivacyRequestModel.token_hash == _token_hash(token), PrivacyRequestModel.status == 'sent',
                                              PrivacyRequestModel.datetime_expires > utcnow())
@@ -351,7 +378,11 @@ def consume_link(token: str, kind: str) -> Optional[Tuple[PrivacyRequestModel, s
     request = _live_link(token, kind).first()
     if request is None or not request.identifier_enc:
         return None
-    value = decrypt_str(request.identifier_enc.encode())
+    try:
+        value = decrypt_str(request.identifier_enc.encode())
+    except Exception as e:  # `CRYPTO_KEY` cambiada: el enlace ya no se puede atender, pero no debe dar un 500
+        log('A privacy link could not be decrypted (was CRYPTO_KEY rotated?).', level='ERROR', event='privacy.link_unreadable', request_id=request.id, error=e)
+        return None
     claimed = (PrivacyRequestModel.query.filter(PrivacyRequestModel.id == request.id, PrivacyRequestModel.token_hash == _token_hash(token))
                .update({'token_hash': None, 'identifier_enc': None, 'status': 'completed', 'datetime_completed': utcnow()}, synchronize_session=False))
     commit()

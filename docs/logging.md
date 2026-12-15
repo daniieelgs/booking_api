@@ -126,6 +126,7 @@ Nombre `dominio.accion[.resultado]`. Un evento nuevo se añade a `helpers/LogEve
 | `privacy.rate_limited` | Solicitud rechazada por el límite de peticiones (data: kind, bucket=privacy-ip\|privacy-id). |
 | `privacy.rate_limit_unavailable` | El limitador no pudo hablar con Redis: se rechaza la solicitud. |
 | `privacy.not_configured` | Las solicitudes públicas están activas pero faltan PRIVACY_HMAC_KEY o PRIVACY_PAGE_URL. |
+| `privacy.link_unreadable` | Un enlace no se pudo descifrar (¿CRYPTO_KEY cambiada?): se trata como inválido (data: request_id). |
 | `privacy.report_delivered` | Se entregó el informe de acceso tras consumir el enlace (data: request_id). |
 | `privacy.report_failed` | Falló la generación del informe; el enlace se devolvió a su estado (data: request_id). |
 | `privacy.admin_report` | Un administrador generó el informe de una persona (data: request_id, via=email\|phone). |

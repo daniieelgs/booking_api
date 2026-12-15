@@ -8,7 +8,7 @@ import globals as g
 from db import commit
 from globals import log
 from helpers.EmailController import mail_local_sender
-from helpers.Privacy import (CHANNEL_EMAIL, KIND_ACCESS, KIND_ERASURE, PrivacyConfigError, find_subject, normalize_identifier, register_request)
+from helpers.Privacy import (KIND_ACCESS, KIND_ERASURE, PrivacyConfigError, find_subject, normalize_identifier, recent_link_exists, register_request, sent_links_today)
 from models.local import LocalModel
 
 SUBJECTS = {KIND_ACCESS: 'Tu solicitud de acceso a tus datos personales', KIND_ERASURE: 'Confirma la eliminación de tus datos personales'}
@@ -37,7 +37,7 @@ def render_email(local_name: str, kind: str, link: str) -> str:
 
 
 def process_link_request(local_id: str, kind: str, email: str, _uuid: Optional[str] = None) -> str:
-    """Busca los datos del correo y, si hay, registra la solicitud y envía el enlace. Devuelve `no_local`, `no_data`, `sent` o `failed`.
+    """Busca los datos del correo y, si hay, registra la solicitud y envía el enlace. Devuelve `no_local`, `recent`, `limited`, `no_data`, `sent` o `failed`.
     Lo que se registra y se loguea no lleva el correo: solo ids y el resultado."""
     if not g.PRIVACY_HMAC_KEY or not g.PRIVACY_PAGE_URL:
         raise PrivacyConfigError('Faltan PRIVACY_HMAC_KEY o PRIVACY_PAGE_URL.')
@@ -46,6 +46,13 @@ def process_link_request(local_id: str, kind: str, email: str, _uuid: Optional[s
     if local is None or not local.local_settings:
         log('Privacy link request for an unknown local; nothing sent.', uuid=_uuid, level='WARNING', event='privacy.request_ignored', local_id=local_id, kind=kind)
         return 'no_local'
+    local_id = local.id  # el id canónico, no el texto recibido (la colación de la BD podría haber aceptado una variante)
+    if recent_link_exists(local_id, kind, channel, value):
+        log('A privacy link was sent recently; not sending another.', uuid=_uuid, event='privacy.request_ignored', local_id=local_id, kind=kind)
+        return 'recent'
+    if sent_links_today(local_id, kind, channel, value) >= g.PRIVACY_RATE_ID_PER_DAY:
+        log('Too many privacy links already sent to this identifier today.', uuid=_uuid, level='WARNING', event='privacy.rate_limited', local_id=local_id, kind=kind, bucket='privacy-id')
+        return 'limited'
     subject = find_subject(local_id, channel, value)
     if not subject.has_data():
         register_request(local_id, kind, channel, value, 'no_data')
@@ -53,7 +60,7 @@ def process_link_request(local_id: str, kind: str, email: str, _uuid: Optional[s
         return 'no_data'
     row, token = register_request(local_id, kind, channel, value, 'sent', with_link=True)
     body = render_email(local.name, kind, link_for(kind, token))
-    sent = mail_local_sender(local.local_settings, email, SUBJECTS[kind], body, 'html', local.name, location_local=local.location, _uuid=_uuid)
+    sent = mail_local_sender(local.local_settings, value, SUBJECTS[kind], body, 'html', local.name, location_local=local.location, _uuid=_uuid)
     if not sent:
         row.status, row.token_hash, row.identifier_enc, row.datetime_expires = 'failed', None, None, None  # un enlace que no salió no debe quedar vivo
         commit()

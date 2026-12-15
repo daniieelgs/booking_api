@@ -21,10 +21,20 @@ ficha `client` tiene reservas de dos personas, no se entrega ni se borra en la s
 5. `POST /privacy/access-request/confirm` `{token}` lo consume (de forma atómica: de dos peticiones simultáneas solo una gana) y devuelve el ZIP. Si la generación falla,
    el enlace se devuelve a su estado para reintentar. Caduca a las `PRIVACY_LINK_TTL_HOURS` (72 por defecto).
 
-Límite de peticiones (Redis, **falla cerrado**: si Redis no responde se rechaza, porque sin límite sería un cañón de correo contra un tercero): `PRIVACY_RATE_IP_PER_HOUR`
-(10) por IP y `PRIVACY_RATE_ID_PER_DAY` (3) por correo; `429` con `Retry-After`. Esto no sustituye a #204 (límites del resto de endpoints públicos).
+**Identidad = igualdad exacta.** La BD solo preselecciona; después se compara en Python con `fold_email` (quita espacios y pasa a minúsculas **solo las letras ASCII**), porque la
+colación de MariaDB suele ignorar acentos (`gmaíl.com` = `gmail.com`) y `str.lower()` convierte el signo Kelvin en una `k`: con eso un atacante podría pedir los datos de otra
+persona y recibir el enlace en su propia dirección. El enlace se envía a la dirección **verificada**, no al texto recibido.
 
-Hoy **solo por correo**. El teléfono (WhatsApp) espera a #132: un `phone` en la solicitud pública da `422`.
+Límites (Redis, **falla cerrado**: si Redis no responde se rechaza, porque sin límite sería un cañón de correo contra un tercero):
+- Por IP: `PRIVACY_RATE_IP_PER_HOUR` (10); `429` con `Retry-After`. Las IPv6 se agrupan por /64. Hay que comprobar `TRUSTED_PROXIES` (`docs/infrastructure.md`): con 0 detrás de
+  un proxy todos comparten una IP; con más saltos de los reales el `X-Forwarded-For` es falsificable.
+- Por correo: **nunca un 429** (lo podría provocar un tercero para impedir que el titular ejerza su derecho, y delataría el correo). Un enfriamiento de 10 minutos
+  (`LINK_COOLDOWN_MINUTES`, también frena los reintentos de la tarea) y un tope de `PRIVACY_RATE_ID_PER_DAY` (3) enlaces enviados al día; pasado el tope no se envía nada y la
+  respuesta sigue siendo la misma `202`. Los enlaces ya enviados siguen valiendo 72 h, así que el titular siempre tiene uno vivo.
+Esto no sustituye a #204 (límites del resto de endpoints públicos).
+
+Hoy **solo por correo**. El teléfono (WhatsApp) espera a #132: un `phone` en la solicitud pública da `422`. Antes de abrir ese canal hay que aplicar al teléfono la misma regla de «ficha compartida
+entre dos personas» que ya rige para el correo (hoy el endpoint de administrador por teléfono entrega todas las reservas de esa ficha, incluidas las de quien comparte el número, #172).
 
 ## Qué contiene el ZIP
 
@@ -45,7 +55,7 @@ Una fila por solicitud (también las que no tenían datos y las del administrado
 `identifier_hmac` (HMAC-SHA256 con `PRIVACY_HMAC_KEY`). **Nunca guarda el correo ni el teléfono en claro.** Mientras el enlace está vivo, el identificador va además
 **cifrado** (Fernet, `CRYPTO_KEY`) en `identifier_enc`, porque al confirmar hay que saber de quién son los datos; se pone a NULL al consumirse, fallar o caducar (la purga
 diaria, paso `tokens`, limpia los caducados y los marca `expired`). El correo viaja en los argumentos de la tarea de Celery hasta que se ejecuta (el broker es privado; Celery no guarda
-resultados) y los logs no lo llevan (solo ids y resultado, `docs/logging.md`). Cambiar `PRIVACY_HMAC_KEY` no rompe nada, pero el HMAC de las solicitudes anteriores deja de coincidir.
+resultados) y los logs no lo llevan (solo ids y resultado, `docs/logging.md`; las señales de Celery registran el nombre de la tarea, no sus argumentos). Cambiar `PRIVACY_HMAC_KEY` no rompe nada, pero el HMAC de las solicitudes anteriores deja de coincidir.
 
 ## Activar (por orden)
 

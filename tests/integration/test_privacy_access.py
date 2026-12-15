@@ -166,14 +166,53 @@ class TestPublicRequest(PrivacyCase):
                 self.assertEqual(self.ask().status_code, 503)
         self.assertEqual(self.sent.call_count, 0)
 
-    def test_the_rate_limit_by_address_answers_429_with_retry_after(self):
-        with mock.patch.object(g, 'PRIVACY_RATE_ID_PER_DAY', 2):
-            codes = [self.ask().status_code for _ in range(3)]
-            blocked = self.ask()
-        self.assertEqual(codes, [202, 202, 429])
-        self.assertEqual(blocked.status_code, 429)
-        self.assertGreater(int(blocked.headers['Retry-After']), 0)
-        self.assertEqual(self.ask('otro@example.com').status_code, 202)  # otro correo tiene su propia cuenta
+    def test_the_address_limit_is_silent_and_the_answer_stays_the_same(self):
+        self.add_booking()
+        with mock.patch.object(Privacy, 'LINK_COOLDOWN_MINUTES', 0), mock.patch.object(g, 'PRIVACY_RATE_ID_PER_DAY', 2):
+            answers = [self.ask() for _ in range(4)]
+        self.assertEqual({(r.status_code, json.dumps(r.json)) for r in answers}, {(202, json.dumps(answers[0].json))})  # nunca un 429 por correo
+        self.assertEqual(self.sent.call_count, 2)  # pero solo salieron los del cupo diario
+
+    def test_repeated_requests_within_the_cooldown_send_one_link(self):
+        self.add_booking()
+        for _ in range(3):
+            self.assertEqual(self.ask().status_code, 202)
+        self.assertEqual(self.sent.call_count, 1)
+
+    def test_a_task_retry_does_not_duplicate_the_link(self):
+        from helpers.PrivacyDelivery import process_link_request
+        self.add_booking()
+        self.assertEqual(process_link_request(self.local_id, KIND_ACCESS, EMAIL), 'sent')
+        self.assertEqual(process_link_request(self.local_id, KIND_ACCESS, EMAIL), 'recent')
+        self.assertEqual(self.sent.call_count, 1)
+
+    def test_a_retry_after_a_failed_send_does_send(self):
+        from helpers.PrivacyDelivery import process_link_request
+        self.add_booking()
+        self.sent.return_value = False
+        self.assertEqual(process_link_request(self.local_id, KIND_ACCESS, EMAIL), 'failed')
+        self.sent.return_value = True
+        self.assertEqual(process_link_request(self.local_id, KIND_ACCESS, EMAIL), 'sent')
+
+    def test_the_link_goes_to_the_verified_address_not_to_the_raw_text(self):
+        self.add_booking()
+        self.ask('MARIA@Example.COM')
+        self.assertEqual(self.sent.call_args[0][1], EMAIL)
+
+    def test_an_address_that_only_looks_alike_gets_nothing(self):
+        self.add_booking(email='kim@example.com')
+        for lookalike in ('Kim@example.com', 'kim@exámple.com', 'kim@example.com x'):
+            with self.subTest(lookalike=lookalike):
+                self.ask(lookalike)
+        self.assertEqual(self.sent.call_count, 0)
+        self.assertEqual(Privacy.fold_email('KIM@Example.com'), 'Kim@example.com')  # el signo Kelvin no se convierte en una `k` ASCII
+        self.assertEqual(Privacy.fold_email('  Kim@Example.COM '), 'kim@example.com')
+
+    def test_the_ip_key_groups_ipv6_by_64(self):
+        from resources.privacy import _ip_key
+        self.assertEqual(_ip_key('2001:db8:1:2::1'), _ip_key('2001:db8:1:2:ffff::9'))
+        self.assertNotEqual(_ip_key('2001:db8:1:2::1'), _ip_key('2001:db8:1:3::1'))
+        self.assertEqual(_ip_key('203.0.113.7'), '203.0.113.7')
 
     def test_the_rate_limit_by_ip_applies_across_addresses(self):
         with mock.patch.object(g, 'PRIVACY_RATE_IP_PER_HOUR', 2):
@@ -281,6 +320,19 @@ class TestOneTimeLink(PrivacyCase):
         with mock.patch('resources.privacy.report_zip', side_effect=RuntimeError('boom')):
             self.assertEqual(self.confirm(token).status_code, 500)
         self.assertEqual(self.status(token).status_code, 200)
+        self.assertEqual(self.confirm(token).status_code, 200)
+
+    def test_a_link_that_cannot_be_decrypted_is_just_invalid(self):
+        token = self.request_link()
+        with mock.patch('helpers.Privacy.decrypt_str', side_effect=ValueError('bad key')):
+            self.assertEqual(self.confirm(token).status_code, 404)
+        self.assertEqual(self.status(token).status_code, 200)  # sigue vivo
+
+    def test_a_database_failure_while_building_the_report_still_gives_the_link_back(self):
+        from sqlalchemy.exc import OperationalError
+        token = self.request_link()
+        with mock.patch('resources.privacy.report_zip', side_effect=OperationalError('select', {}, Exception('db gone'))):
+            self.assertEqual(self.confirm(token).status_code, 500)
         self.assertEqual(self.confirm(token).status_code, 200)
 
     def test_the_purge_clears_the_identifier_of_expired_links(self):

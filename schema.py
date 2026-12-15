@@ -593,7 +593,7 @@ class StatsCatalogSchema(Schema):
 class PrivacyLinkRequestSchema(Schema):
     """Solicitud pública de acceso o supresión (#223, #224). Solo por correo hasta que exista el canal de WhatsApp (#132)."""
     local_id = fields.Str(required=True, validate=validate.Length(min=1, max=32), description='Local al que se piden los datos.')
-    email = fields.Str(required=False, validate=validate.Length(max=70), description='Correo al que se enviará el enlace de un solo uso.')
+    email = fields.Str(required=False, validate=[validate.Length(max=70), validate.Email()], description='Correo al que se enviará el enlace de un solo uso.')
     phone = fields.Str(required=False, validate=validate.Length(max=20), description='Reservado para el canal de WhatsApp: hoy se rechaza con 422.')
     website = fields.Str(required=False, load_default='', validate=validate.Length(max=200), description='Campo trampa: debe ir vacío (lo rellenan los bots).')
 
@@ -613,6 +613,6 @@ class PrivacyLinkStatusSchema(Schema):
 
 class PrivacyAdminSubjectSchema(Schema):
     local_id = fields.Str(required=True, validate=validate.Length(min=1, max=32))
-    email = fields.Str(required=False, validate=validate.Length(max=70))
+    email = fields.Str(required=False, validate=[validate.Length(max=70), validate.Email()])
     phone = fields.Str(required=False, validate=validate.Length(max=20))
 

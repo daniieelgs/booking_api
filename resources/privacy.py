@@ -1,3 +1,5 @@
+import ipaddress
+
 import jwt
 from flask import Response, request
 from flask.views import MethodView
@@ -5,6 +7,7 @@ from flask_smorest import Blueprint, abort
 
 import globals as g
 from globals import DEBUG, is_email_test_mode, log
+from db import rollback
 from helpers import RateLimit
 from helpers.error.SecurityError.AdminTokenIdentityException import AdminTokenIdentityException
 from helpers.error.SecurityError.AdminTokenRoleException import AdminTokenRoleException
@@ -39,6 +42,15 @@ def _enqueue(local_id, kind, email, _uuid):
     return send_privacy_link.delay(local_id, kind, email, _uuid=_uuid)
 
 
+def _ip_key(ip):
+    """IPv4 tal cual; IPv6 agrupada por /64 (un atacante con un bloque /64 tiene miles de millones de direcciones)."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip or '-'
+    return str(ipaddress.ip_network(f'{address}/64', strict=False)) if address.version == 6 else str(address)
+
+
 def request_link(kind, body, _uuid):
     """Lógica común de las solicitudes públicas: la respuesta es **la misma** exista o no el dato, y no depende de cuánto tarde el correo."""
     _require_public()
@@ -54,13 +66,16 @@ def request_link(kind, body, _uuid):
     if not g.PRIVACY_HMAC_KEY or not g.PRIVACY_PAGE_URL:
         log('Privacy requests are enabled but PRIVACY_HMAC_KEY or PRIVACY_PAGE_URL is missing.', uuid=_uuid, level='ERROR', event='privacy.not_configured')
         abort(503, message='Este servicio no está disponible ahora mismo.')
-    for bucket, key, limit, window in (('privacy-ip', request.remote_addr or '-', g.PRIVACY_RATE_IP_PER_HOUR, 3600),
-                                       ('privacy-id', f'{body["local_id"]}|{value}', g.PRIVACY_RATE_ID_PER_DAY, 86400)):
-        verdict = RateLimit.hit(bucket, key, limit, window)
-        if not verdict.allowed:
-            log('Privacy request rate-limited.', uuid=_uuid, level='WARNING', event='privacy.rate_limited', kind=kind, bucket=bucket)
-            abort(503 if verdict.unavailable else 429, message='Demasiadas solicitudes. Inténtalo más tarde.', headers={'Retry-After': str(verdict.retry_after)})
-    _enqueue(body['local_id'], kind, body['email'], _uuid)
+    # Por IP se rechaza con 429. Por correo **no**: un 429 lo podría provocar un tercero para impedir que el titular ejerza su derecho, y delataría el correo. El límite
+    # por correo (sin el local, para que no se evada variándolo) se aplica en silencio: pasado el cupo no se encola nada y la respuesta sigue siendo la misma 202.
+    verdict = RateLimit.hit('privacy-ip', _ip_key(request.remote_addr), g.PRIVACY_RATE_IP_PER_HOUR, 3600)
+    if not verdict.allowed:
+        log('Privacy request rate-limited.', uuid=_uuid, level='WARNING', event='privacy.rate_limited', kind=kind, bucket='privacy-ip')
+        abort(503 if verdict.unavailable else 429, message='Demasiadas solicitudes. Inténtalo más tarde.', headers={'Retry-After': str(verdict.retry_after)})
+    if not RateLimit.hit('privacy-id', f'{kind}|{value}', g.PRIVACY_RATE_ID_PER_DAY * 4, 86400).allowed:  # tope de encolado; el de envíos reales está en la tarea
+        log('Privacy request over the per-address cap; not queued.', uuid=_uuid, level='WARNING', event='privacy.rate_limited', kind=kind, bucket='privacy-id')
+        return ACCEPTED
+    _enqueue(body['local_id'], kind, value, _uuid)
     log('Privacy request accepted.', uuid=_uuid, event='privacy.request_accepted', kind=kind, local_id=body['local_id'])
     return ACCEPTED
 
@@ -123,7 +138,11 @@ class AccessConfirm(MethodView):
             settings = local.local_settings if local else None
             data = report_zip(find_subject(row.local_id, row.channel, value), local.name if local else '', (settings.email_contact if settings else '') or '')
         except Exception as e:
-            release_link(row, body['token'], value)
+            rollback()  # si el fallo fue de BD, la sesión queda inservible hasta entonces
+            try:
+                release_link(row, body['token'], value)
+            except Exception as release_error:
+                log('The privacy link could not be released.', uuid=_uuid, level='ERROR', event='privacy.report_failed', request_id=row.id, error=release_error)
             log('The privacy report failed; the link was released.', uuid=_uuid, level='ERROR', event='privacy.report_failed', local_id=row.local_id, request_id=row.id, error=e)
             abort(500, message=str(e) if DEBUG else 'No se pudo generar el informe. Inténtalo de nuevo.')
         log('Privacy report delivered.', uuid=_uuid, event='privacy.report_delivered', local_id=row.local_id, request_id=row.id)
