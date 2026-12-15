@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.4.7'
+VERSION = '1.4.8'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -405,6 +405,11 @@ PURGE_LEGACY_TOKEN_DAYS = int(os.getenv('PURGE_LEGACY_TOKEN_DAYS', 90))  # token
 PURGE_BATCH = int(os.getenv('PURGE_BATCH', 500))  # filas por DELETE (un commit por lote)
 PURGE_PAUSE_MS = int(os.getenv('PURGE_PAUSE_MS', 200))  # pausa entre lotes para no estorbar a las reservas
 PURGE_MAX_SECONDS = int(os.getenv('PURGE_MAX_SECONDS', 600))  # tope por ejecución; lo que falte se purga en la siguiente
+# Borrado de reservas antiguas (#220). Interruptor propio y apagado: borra datos de clientes, se activa a mano tras ensayar con `--dry-run`.
+PURGE_BOOKINGS_ENABLED = os.getenv('PURGE_BOOKINGS_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
+RETENTION_BOOKING_MONTHS = int(os.getenv('RETENTION_BOOKING_MONTHS', 18))  # meses desde la cita hasta borrar la reserva (decisión del 13/12/2026)
+RETENTION_BOOKING_MONTHS_MIN = int(os.getenv('RETENTION_BOOKING_MONTHS_MIN', 6))  # rango en el que un local puede cambiar su plazo
+RETENTION_BOOKING_MONTHS_MAX = int(os.getenv('RETENTION_BOOKING_MONTHS_MAX', 36))
 
 # Proxies inversos de confianza delante de la app (0 = ninguno: la IP es la de la conexión). Ver docs/logging.md
 TRUSTED_PROXIES = int(os.getenv('TRUSTED_PROXIES', '0'))

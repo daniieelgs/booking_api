@@ -310,6 +310,15 @@ CREATE TABLE booking_staff_creation (
     FOREIGN KEY (worker_id) REFERENCES worker(id) ON DELETE CASCADE
 );
 
+-- Plazo de conservación propio de un local (#220). Sin fila = el valor por defecto del código (18 meses). El código lo acota a un rango.
+CREATE TABLE local_retention_settings (
+    local_id CHAR(32) NOT NULL,
+    booking_pii_months INT NOT NULL DEFAULT 18,
+    PRIMARY KEY (local_id),
+    CONSTRAINT ck_local_retention_booking_months CHECK (booking_pii_months > 0),
+    FOREIGN KEY (local_id) REFERENCES local(id) ON DELETE CASCADE
+);
+
 -- Catálogos de dominios cerrados (como `status` y `weekday`): añadir un valor es un INSERT, no un ALTER. La clave es
 -- el código, así que las consultas no necesitan JOIN.
 CREATE TABLE reminder_channel (
