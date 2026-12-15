@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.4.8'
+VERSION = '1.5.0'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -410,6 +410,14 @@ PURGE_BOOKINGS_ENABLED = os.getenv('PURGE_BOOKINGS_ENABLED', '0').strip().lower(
 RETENTION_BOOKING_MONTHS = int(os.getenv('RETENTION_BOOKING_MONTHS', 18))  # meses desde la cita hasta borrar la reserva (decisión del 13/12/2026)
 RETENTION_BOOKING_MONTHS_MIN = int(os.getenv('RETENTION_BOOKING_MONTHS_MIN', 6))  # rango en el que un local puede cambiar su plazo
 RETENTION_BOOKING_MONTHS_MAX = int(os.getenv('RETENTION_BOOKING_MONTHS_MAX', 36))
+
+# Derechos de acceso y supresión (#223, #224, docs/privacy-requests.md). Los endpoints públicos van apagados hasta que el frontend tenga el formulario; los de administrador no dependen de esto.
+PRIVACY_PUBLIC_ENABLED = os.getenv('PRIVACY_PUBLIC_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
+PRIVACY_LINK_TTL_HOURS = int(os.getenv('PRIVACY_LINK_TTL_HOURS', 72))  # vida del enlace de un solo uso (decisión del 13/12/2026)
+PRIVACY_HMAC_KEY = os.getenv('PRIVACY_HMAC_KEY', '')  # clave del HMAC del identificador en el registro de solicitudes; sin ella no se registra ni se envía nada
+PRIVACY_PAGE_URL = os.getenv('PRIVACY_PAGE_URL', '')  # página del frontend que recibe el enlace (`?token=...`); sin ella no se envía nada
+PRIVACY_RATE_IP_PER_HOUR = int(os.getenv('PRIVACY_RATE_IP_PER_HOUR', 10))  # solicitudes públicas por IP y hora
+PRIVACY_RATE_ID_PER_DAY = int(os.getenv('PRIVACY_RATE_ID_PER_DAY', 3))  # solicitudes por correo (o teléfono) y día, para no usar la API como cañón de correo
 
 # Proxies inversos de confianza delante de la app (0 = ninguno: la IP es la de la conexión). Ver docs/logging.md
 TRUSTED_PROXIES = int(os.getenv('TRUSTED_PROXIES', '0'))

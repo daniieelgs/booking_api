@@ -33,6 +33,7 @@ from models.service_booking import ServiceBookingModel
 from models.status import StatusModel
 from models.work_group import WorkGroupModel
 from models.work_group_worker import WorkGroupWorkerModel
+from models.privacy_request import PrivacyRequestModel
 from models.reminder import ReminderModel
 from models.reminder_catalog import REMINDER_SENT, REMINDER_TERMINAL_SKIPPED
 from models.session_token import SessionTokenModel
@@ -186,6 +187,13 @@ def purge_tokens(now, dry_run, budget=None) -> StepResult:
         result.found += old_users.found
         result.deleted += old_users.deleted
         result.note = '; '.join(n for n in (result.note, old_users.note, f'tokens de usuario anteriores a {cutoff:%Y-%m-%d} (reserva vigente más antigua menos el margen)') if n)
+    expired_links = PrivacyRequestModel.query.filter(PrivacyRequestModel.status == 'sent', PrivacyRequestModel.datetime_expires < now)
+    found = expired_links.count()
+    result.found += found
+    if found and not dry_run:  # el enlace caducado ya no sirve: se borra el identificador cifrado y el hash del token, y la solicitud queda como `expired`
+        expired_links.update({'status': 'expired', 'token_hash': None, 'identifier_enc': None}, synchronize_session=False)
+        commit()
+        result.deleted += found
     unknown = SessionTokenModel.query.filter(SessionTokenModel.datetime_expires.is_(None)).count()
     if unknown:
         result.note = (result.note + '; ' if result.note else '') + f'{unknown} sin caducidad conocida que se conservan'

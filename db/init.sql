@@ -319,6 +319,29 @@ CREATE TABLE local_retention_settings (
     FOREIGN KEY (local_id) REFERENCES local(id) ON DELETE CASCADE
 );
 
+-- Registro de solicitudes de acceso y supresión (#223, #224): sin correo ni teléfono, solo el HMAC del identificador y el hash del token del enlace.
+CREATE TABLE privacy_request (
+    id INT NOT NULL AUTO_INCREMENT,
+    local_id CHAR(32) NOT NULL,
+    kind VARCHAR(10) NOT NULL,
+    channel VARCHAR(10) NOT NULL,
+    identifier_hmac CHAR(64) NOT NULL,
+    token_hash CHAR(64) NULL,
+    identifier_enc TEXT NULL,
+    status VARCHAR(10) NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    datetime_expires DATETIME NULL,
+    datetime_completed DATETIME NULL,
+    admin_token_id INT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_privacy_request_token (token_hash),
+    KEY ix_privacy_request_identifier (local_id, identifier_hmac),
+    CONSTRAINT ck_privacy_request_kind CHECK (kind IN ('access', 'erasure')),
+    CONSTRAINT ck_privacy_request_channel CHECK (channel IN ('email', 'phone', 'admin')),
+    CONSTRAINT ck_privacy_request_status CHECK (status IN ('sent', 'no_data', 'completed', 'failed', 'expired')),
+    FOREIGN KEY (local_id) REFERENCES local(id) ON DELETE CASCADE
+);
+
 -- Catálogos de dominios cerrados (como `status` y `weekday`): añadir un valor es un INSERT, no un ALTER. La clave es
 -- el código, así que las consultas no necesitan JOIN.
 CREATE TABLE reminder_channel (

@@ -1,0 +1,367 @@
+"""Derechos de acceso y supresión (#223, #224): identidad verificada, búsqueda de los datos de una persona, informe y registro de solicitudes.
+
+Principio de todo el módulo: los datos solo se entregan (o borran) por el **mismo canal que se indicó** y **solo los que coinciden con el identificador
+verificado**. Las identidades no se unen sin prueba: otro correo u otro teléfono es otra solicitud, y un teléfono compartido (#172) no arrastra los datos de
+quien lo comparte. Qué tablas y columnas hay en cada informe sale de `helpers/ClientDataMap.py` (única fuente); un test falla si una tabla exportable no tiene
+aquí cómo localizar sus filas.
+
+Nada de lo que se calcula aquí se escribe en disco: el ZIP se genera en memoria al descargarlo. El correo y el teléfono nunca se guardan: el registro de
+solicitudes (`privacy_request`) lleva solo un HMAC del identificador y el hash del token del enlace.
+"""
+import csv
+import datetime
+import hashlib
+import hmac
+import io
+import json
+import secrets
+import zipfile
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, List, Optional, Set, Tuple
+
+from sqlalchemy import func
+
+import globals as g
+from db import addAndCommit, commit
+from helpers import ClientDataMap
+from helpers.PhoneHelper import normalize_phone
+from helpers.Purge import _belongs_to_local
+from helpers.ReminderConsentController import normalize_email
+from helpers.security import decrypt_str, encrypt_str
+from models.blocked_email import BlockedEmailModel
+from models.blocked_phone import BlockedPhoneModel
+from models.booking import BookingModel
+from models.client import ClientModel
+from models.excluded_phone import ExcludedPhoneModel
+from models.privacy_request import PrivacyRequestModel
+from models.reminder import ReminderModel
+from models.reminder_consent import ReminderConsentModel
+from models.reminder_enrollment import ReminderEnrollmentModel
+from models.service import ServiceModel
+from models.service_booking import ServiceBookingModel
+from models.status import StatusModel
+
+KIND_ACCESS, KIND_ERASURE = 'access', 'erasure'
+CHANNEL_EMAIL, CHANNEL_PHONE, CHANNEL_ADMIN = 'email', 'phone', 'admin'
+CHUNK = 500
+
+
+class PrivacyConfigError(Exception):
+    """Falta `PRIVACY_HMAC_KEY` o `PRIVACY_PAGE_URL`: no se registra ni se envía nada."""
+
+
+def utcnow() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Identificador verificado
+# --------------------------------------------------------------------------------------------------------------------
+
+def normalize_identifier(email=None, phone=None) -> Tuple[str, str]:
+    """`(canal, valor normalizado)`. Exactamente uno de los dos; `ValueError` si falta, sobra o no es utilizable."""
+    if bool(email) == bool(phone):
+        raise ValueError('Indica un correo o un teléfono, no ambos ni ninguno.')
+    if email:
+        value = normalize_email(email)
+        if not value:
+            raise ValueError('El correo no es válido.')
+        return CHANNEL_EMAIL, value
+    value = normalize_phone(phone)
+    if not value:
+        raise ValueError('El teléfono no es un móvil utilizable.')
+    return CHANNEL_PHONE, value
+
+
+def identifier_hmac(local_id: str, channel: str, value: str) -> str:
+    """HMAC-SHA256 del identificador acotado al local y al canal. Es lo único del identificador que se guarda."""
+    if not g.PRIVACY_HMAC_KEY:
+        raise PrivacyConfigError('PRIVACY_HMAC_KEY no está configurada.')
+    message = f'{local_id}\x1f{channel}\x1f{value}'.encode('utf-8')
+    return hmac.new(g.PRIVACY_HMAC_KEY.encode('utf-8'), message, hashlib.sha256).hexdigest()
+
+
+def _chunks(values: Iterable, size: int = CHUNK):
+    values = list(values)
+    for i in range(0, len(values), size):
+        yield values[i:i + size]
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Quién es la persona: qué filas son suyas
+# --------------------------------------------------------------------------------------------------------------------
+
+@dataclass
+class Subject:
+    local_id: str
+    channel: str
+    value: str
+    booking_ids: List[int] = field(default_factory=list)
+    client_ids: Set[int] = field(default_factory=set)            # clientes enlazados desde sus reservas
+    exclusive_client_ids: Set[int] = field(default_factory=set)  # los que no tienen ninguna reserva de otra persona
+    phones: Set[str] = field(default_factory=set)                # teléfonos que son solo suyos
+    blocked_email_ids: List[int] = field(default_factory=list)
+
+    def has_data(self) -> bool:
+        return bool(self.booking_ids or self.blocked_email_ids or self.exclusive_client_ids)
+
+
+def find_subject(local_id: str, channel: str, value: str) -> Subject:
+    """Filas que coinciden con el identificador verificado, y solo ellas. Una consulta de solo lectura."""
+    subject = Subject(local_id, channel, value)
+    if channel == CHANNEL_EMAIL:
+        rows = (BookingModel.query.with_entities(BookingModel.id, BookingModel.client_id)
+                .filter(func.lower(func.trim(BookingModel.client_email)) == value, _belongs_to_local(local_id)).all())
+        subject.booking_ids = [r[0] for r in rows]
+        subject.client_ids = {r[1] for r in rows if r[1]}
+        subject.blocked_email_ids = [i for (i,) in BlockedEmailModel.query.with_entities(BlockedEmailModel.id)
+                                     .filter_by(local_id=local_id, email_norm=value).all()]
+        mine = set(subject.booking_ids)
+        shared: Set[int] = set()
+        for chunk in _chunks(subject.client_ids):
+            others = BookingModel.query.with_entities(BookingModel.client_id, BookingModel.id).filter(BookingModel.client_id.in_(chunk)).all()
+            shared |= {client for client, booking in others if booking not in mine}
+        subject.exclusive_client_ids = subject.client_ids - shared
+        for chunk in _chunks(subject.exclusive_client_ids):
+            subject.phones |= {p for (p,) in ClientModel.query.with_entities(ClientModel.phone_norm).filter(ClientModel.id.in_(chunk)).all()}
+        return subject
+
+    client = ClientModel.query.filter_by(local_id=local_id, phone_norm=value).first()
+    ids: Set[int] = set()
+    if client:
+        subject.client_ids = subject.exclusive_client_ids = {client.id}
+        ids |= {i for (i,) in BookingModel.query.with_entities(BookingModel.id).filter(BookingModel.client_id == client.id, _belongs_to_local(local_id)).all()}
+    legacy = (BookingModel.query.with_entities(BookingModel.id, BookingModel.client_tlf)
+              .filter(BookingModel.client_id.is_(None), BookingModel.client_tlf.isnot(None), _belongs_to_local(local_id)).all())
+    ids |= {i for i, tlf in legacy if normalize_phone(tlf) == value}
+    subject.booking_ids = sorted(ids)
+    subject.phones = {value}
+    return subject
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Informe: una función por tabla del mapa de datos
+# --------------------------------------------------------------------------------------------------------------------
+
+def _plain(value):
+    return value.isoformat(sep=' ') if isinstance(value, (datetime.datetime, datetime.date)) else value
+
+
+def _rows(model, columns: Iterable[str], where) -> List[dict]:
+    columns = list(columns)
+    query = model.query.with_entities(*[getattr(model, c) for c in columns]).filter(where)
+    return [{c: _plain(v) for c, v in zip(columns, row)} for row in query.order_by(getattr(model, columns[0])).all()]
+
+
+def _by_ids(model, column, ids, columns) -> List[dict]:
+    out: List[dict] = []
+    for chunk in _chunks(ids):
+        out += _rows(model, columns, getattr(model, column).in_(chunk))
+    return out
+
+
+def _booking(subject: Subject, columns) -> List[dict]:
+    rows = _by_ids(BookingModel, 'id', subject.booking_ids, ['id', *columns])
+    statuses = {i: s for i, s in StatusModel.query.with_entities(StatusModel.id, StatusModel.status).all()}
+    status_by_booking = {}
+    for chunk in _chunks(subject.booking_ids):
+        status_by_booking.update({i: statuses.get(s) for i, s in BookingModel.query.with_entities(BookingModel.id, BookingModel.status_id).filter(BookingModel.id.in_(chunk)).all()})
+    services = _services_by_booking(subject.booking_ids)
+    for row in rows:
+        row['status'] = status_by_booking.get(row['id'])
+        row['services'] = services.get(row['id'], [])
+    return rows
+
+
+def _services_by_booking(booking_ids) -> Dict[int, List[str]]:
+    out: Dict[int, List[str]] = {}
+    for chunk in _chunks(booking_ids):
+        for booking_id, name in (ServiceBookingModel.query.join(ServiceModel, ServiceModel.id == ServiceBookingModel.service_id)
+                                 .with_entities(ServiceBookingModel.booking_id, ServiceModel.name).filter(ServiceBookingModel.booking_id.in_(chunk)).all()):
+            out.setdefault(booking_id, []).append(name)
+    return out
+
+
+def _by_booking(model):
+    return lambda subject, columns: _by_ids(model, 'booking_id', subject.booking_ids, ['id', *columns])
+
+
+def _service_booking(subject: Subject, columns) -> List[dict]:
+    return _by_ids(ServiceBookingModel, 'booking_id', subject.booking_ids, ['booking_id', *columns])
+
+
+def _client(subject: Subject, columns) -> List[dict]:
+    return _by_ids(ClientModel, 'id', subject.exclusive_client_ids, ['id', *columns])
+
+
+def _enrollment(subject: Subject, columns) -> List[dict]:
+    return _by_ids(ReminderEnrollmentModel, 'client_id', subject.exclusive_client_ids, ['id', *columns])
+
+
+def _blocked_email(subject: Subject, columns) -> List[dict]:
+    return _by_ids(BlockedEmailModel, 'id', subject.blocked_email_ids, ['id', *columns])
+
+
+def _by_phone(model):
+    def rows(subject: Subject, columns) -> List[dict]:
+        if not subject.phones:
+            return []
+        return _rows(model, ['id', *columns], (model.local_id == subject.local_id) & model.phone_norm.in_(subject.phones))
+    return rows
+
+
+# tabla del mapa de datos -> cómo localiza sus filas para esta persona. Un test comprueba que cubre todas las tablas exportables.
+RESOLVERS = {
+    'booking': _booking,
+    'client': _client,
+    'reminder_enrollment': _enrollment,
+    'reminder_consent': _by_booking(ReminderConsentModel),
+    'reminder': _by_booking(ReminderModel),
+    'service_booking': _service_booking,
+    'blocked_email': _blocked_email,
+    'blocked_phone': _by_phone(BlockedPhoneModel),
+    'local_reminder_excluded_phone': _by_phone(ExcludedPhoneModel),
+}
+
+
+def build_report(subject: Subject) -> Dict[str, List[dict]]:
+    """`{tabla: [filas]}` con las columnas de `export` del mapa de datos, solo las filas de esta persona."""
+    report: Dict[str, List[dict]] = {}
+    for entry in ClientDataMap.exportable():
+        report[entry.table] = RESOLVERS[entry.table](subject, entry.export)
+    return report
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# ZIP en memoria
+# --------------------------------------------------------------------------------------------------------------------
+
+_FORMULA_START = ('=', '+', '-', '@', '\t', '\r')
+
+
+def _csv_cell(value):
+    """Un nombre o comentario lo escribe un tercero: si empieza como una fórmula, una hoja de cálculo la ejecutaría al abrir el CSV."""
+    if isinstance(value, list):
+        value = '; '.join(str(v) for v in value)
+    if isinstance(value, str) and value.startswith(_FORMULA_START):
+        return "'" + value
+    return '' if value is None else value
+
+
+def _csv(rows: List[dict]) -> str:
+    if not rows:
+        return ''
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=list(rows[0].keys()), lineterminator='\r\n')
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({k: _csv_cell(v) for k, v in row.items()})
+    return out.getvalue()
+
+
+def _readable(subject: Subject, report: Dict[str, List[dict]], controller: str, contact: str) -> str:
+    counts = '\n'.join(f'  - {entry.description} ({len(report.get(entry.table, []))} registro(s); fichero {entry.table}.csv)' for entry in ClientDataMap.exportable())
+    identifier = 'correo electrónico' if subject.channel == CHANNEL_EMAIL else 'teléfono'
+    return f'''INFORME DE DATOS PERSONALES (derecho de acceso, art. 15 RGPD)
+
+Responsable del tratamiento: {controller}{(' · contacto: ' + contact) if contact else ''}
+Generado el {utcnow().strftime('%d/%m/%Y %H:%M')} UTC para el {identifier} que verificaste con el enlace que recibiste.
+Solo incluye los datos asociados a ese {identifier}. Si reservaste con otro correo u otro teléfono, pide otro informe por separado:
+no unimos identidades sin una prueba.
+
+QUÉ DATOS HAY
+{counts}
+
+PARA QUÉ Y CON QUÉ BASE LEGAL
+  - Gestionar tu reserva y enviarte sus correos (confirmación, cambios, cancelación): ejecución del servicio que pediste (art. 6.1.b).
+  - Recordatorio de la cita por correo: ejecución del servicio o interés legítimo (art. 6.1.b o 6.1.f); la casilla de la reserva recoge si prefieres no recibirlos.
+  - Reconocerte como cliente y elaborar estadísticas del negocio (sin tu nombre, correo ni teléfono): interés legítimo (art. 6.1.f).
+  - Seguridad y funcionamiento del servicio (registros técnicos): interés legítimo (art. 6.1.f).
+
+CUÁNTO TIEMPO SE CONSERVAN
+  - La reserva, con tu nombre, correo, teléfono y comentario: 18 meses desde la cita.
+  - Tu ficha de cliente: mientras estés activo, y se borra tras 24 meses sin actividad o cuando lo pidas.
+  - Estadísticas del negocio: sin nombre, correo ni teléfono; solo una referencia numérica a tu ficha mientras exista.
+  - Registros técnicos (incluida la IP): 90 días. Copias de seguridad cifradas: 35 días.
+  - Tu baja de recordatorios se conserva mientras dure, para no volver a escribirte.
+
+QUIÉN MÁS LOS TRATA (encargados)
+  Proveedores de alojamiento y de envío de correo que actúan por cuenta del responsable, con contrato de encargo de tratamiento.
+
+TUS DERECHOS
+  Puedes pedir la supresión de tus datos, rectificarlos, oponerte o limitar su uso escribiendo a {contact or 'el responsable'}; y reclamar ante la Agencia
+  Española de Protección de Datos (www.aepd.es) si no quedas conforme.
+
+Los datos completos, en formato legible por máquina, están en datos.json y en un CSV por tabla.
+'''
+
+
+def report_zip(subject: Subject, controller: str, contact: str = '') -> bytes:
+    """El ZIP con el informe, en memoria: no se escribe ningún fichero con datos personales en disco."""
+    report = build_report(subject)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('informe.txt', _readable(subject, report, controller, contact))
+        archive.writestr('datos.json', json.dumps(report, ensure_ascii=False, indent=2, default=str))
+        for table, rows in report.items():
+            if rows:
+                archive.writestr(f'{table}.csv', '﻿' + _csv(rows))
+    return buffer.getvalue()
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Enlaces de un solo uso y registro de solicitudes
+# --------------------------------------------------------------------------------------------------------------------
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode('utf-8')).hexdigest()
+
+
+def register_request(local_id: str, kind: str, channel: str, value: str, status: str, with_link: bool = False,
+                     admin_token_id: Optional[int] = None) -> Tuple[PrivacyRequestModel, Optional[str]]:
+    """Registra la solicitud. Con `with_link` crea además el token (256 bits) y devuelve su texto, que solo existe aquí y en el correo."""
+    now = utcnow()
+    token = secrets.token_urlsafe(32) if with_link else None
+    row = PrivacyRequestModel(local_id=local_id, kind=kind, channel=channel, identifier_hmac=identifier_hmac(local_id, channel, value), status=status,
+                              token_hash=_token_hash(token) if token else None, identifier_enc=encrypt_str(value).decode() if token else None, datetime_created=now,
+                              datetime_expires=now + datetime.timedelta(hours=g.PRIVACY_LINK_TTL_HOURS) if token else None, admin_token_id=admin_token_id,
+                              datetime_completed=now if status == 'completed' else None)
+    addAndCommit(row)
+    return row, token
+
+
+def _live_link(token: str, kind: Optional[str] = None):
+    query = PrivacyRequestModel.query.filter(PrivacyRequestModel.token_hash == _token_hash(token), PrivacyRequestModel.status == 'sent',
+                                             PrivacyRequestModel.datetime_expires > utcnow())
+    if kind:
+        query = query.filter(PrivacyRequestModel.kind == kind)
+    return query
+
+
+def peek_link(token: str) -> Optional[PrivacyRequestModel]:
+    """La solicitud de un enlace vigente, **sin consumirlo** (abrir el enlace o un escáner de correo no lo gasta)."""
+    return _live_link(token).first() if token else None
+
+
+def consume_link(token: str, kind: str) -> Optional[Tuple[PrivacyRequestModel, str]]:
+    """Consume el enlace de forma atómica: de dos peticiones simultáneas, solo una lo consigue. Devuelve `(solicitud, identificador)` o `None`; tras esto el
+    enlace y el identificador cifrado ya no existen en la BD."""
+    if not token:
+        return None
+    request = _live_link(token, kind).first()
+    if request is None or not request.identifier_enc:
+        return None
+    value = decrypt_str(request.identifier_enc.encode())
+    claimed = (PrivacyRequestModel.query.filter(PrivacyRequestModel.id == request.id, PrivacyRequestModel.token_hash == _token_hash(token))
+               .update({'token_hash': None, 'identifier_enc': None, 'status': 'completed', 'datetime_completed': utcnow()}, synchronize_session=False))
+    commit()
+    if claimed != 1:
+        return None
+    return PrivacyRequestModel.query.get(request.id), value
+
+
+def release_link(request: PrivacyRequestModel, token: str, value: str):
+    """Si lo que se hizo tras consumir el enlace falló, se devuelve a su estado para que la persona pueda reintentar (hasta su caducidad)."""
+    PrivacyRequestModel.query.filter(PrivacyRequestModel.id == request.id).update(
+        {'token_hash': _token_hash(token), 'identifier_enc': encrypt_str(value).decode(), 'status': 'sent', 'datetime_completed': None}, synchronize_session=False)
+    commit()

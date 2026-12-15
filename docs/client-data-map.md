@@ -50,6 +50,7 @@ Tienen teléfono, correo o columnas con nombre de cliente pero no son datos de u
 | `local_settings` | Contacto público del negocio |
 | `smtp_settings` | Credenciales y remitente del negocio |
 | `worker` | Empleados: otro interesado, con su propia actividad en el registro de tratamientos |
+| `privacy_request` | Registro de solicitudes de acceso y supresión (#223, #224): solo un HMAC del identificador, nunca el correo ni el teléfono en claro |
 | `session_token` | Identificadores de sesión; la reserva del token de usuario solo va dentro del JWT |
 
 ## Qué pasa al añadir una tabla
