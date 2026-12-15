@@ -4,6 +4,9 @@
 -- Por qué: `service_booking` era la única hija de `booking` sin cascada; sin ella no se puede borrar una reserva con servicios. El código del borrado
 -- también la borra a mano, pero la cascada deja el esquema coherente (`reminder`, `reminder_consent` y `booking_staff_creation` ya la tienen).
 
+-- Ejecutar con la BD seleccionada (`USE <bd>` o `mysql <bd>`): sin ella `DATABASE()` es NULL. Ensayar antes en la réplica de docs/staging.md.
+SET SESSION lock_wait_timeout = 5;  -- si hay una transacción larga sobre `booking`, falla rápido en vez de encolar todas las reservas detrás del ALTER
+
 -- 1) Cascada. El nombre de la FK depende de cómo se creó la tabla: se busca en vez de suponerlo. Si ya es CASCADE no hace nada.
 SET @fk := (SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'service_booking' AND COLUMN_NAME = 'booking_id' AND REFERENCED_TABLE_NAME = 'booking' LIMIT 1);

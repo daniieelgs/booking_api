@@ -44,6 +44,7 @@ REPORT_ROTATED_RE = re.compile(r'\.(\d{8}_\d{6})(\.[A-Za-z0-9]+)?$')
 REDIS_EXPECTED_NO_TTL = ('celery', 'priority', 'default', 'reminders', '_kombu.', 'unacked', 'celery-task-meta-', 'celery-taskset-meta-')
 REDIS_EXPECTED_SUFFIXES = ('.pidbox',)
 STEPS = ('logs', 'reports', 'tokens', 'reminders', 'bookings', 'redis')
+ABSOLUTE_MIN_MONTHS = 6  # suelo fijo en código: ni una variable de entorno ni una fila de la BD pueden acortar el plazo por debajo
 
 
 @dataclass
@@ -225,7 +226,7 @@ def booking_retention_months(local_id: str, configured: Dict[str, int]) -> int:
     """Meses de conservación de las reservas de un local: el suyo si tiene fila en `local_retention_settings`, si no el de `RETENTION_BOOKING_MONTHS`;
     siempre acotado a `RETENTION_BOOKING_MONTHS_MIN..MAX` (un valor suelto en la BD no puede acortar el plazo hasta borrar reservas recientes)."""
     months = configured.get(local_id, g.RETENTION_BOOKING_MONTHS)
-    return max(g.RETENTION_BOOKING_MONTHS_MIN, min(g.RETENTION_BOOKING_MONTHS_MAX, months))
+    return max(ABSOLUTE_MIN_MONTHS, g.RETENTION_BOOKING_MONTHS_MIN, min(g.RETENTION_BOOKING_MONTHS_MAX, months))
 
 
 def _belongs_to_local(local_id: str):
@@ -234,7 +235,15 @@ def _belongs_to_local(local_id: str):
     workers = select(WorkGroupWorkerModel.worker_id).join(WorkGroupModel, WorkGroupModel.id == WorkGroupWorkerModel.work_group_id).where(WorkGroupModel.local_id == local_id)
     by_service = (select(ServiceBookingModel.booking_id).join(ServiceModel, ServiceModel.id == ServiceBookingModel.service_id)
                   .join(WorkGroupModel, WorkGroupModel.id == ServiceModel.work_group_id).where(WorkGroupModel.local_id == local_id))
-    return BookingModel.worker_id.in_(workers) | (BookingModel.worker_id.is_(None) & BookingModel.id.in_(by_service))
+    return (BookingModel.worker_id.isnot(None) & BookingModel.worker_id.in_(workers)) | (BookingModel.worker_id.is_(None) & BookingModel.id.in_(by_service))
+
+
+def _belongs_to_any_local():
+    """Como `_belongs_to_local` pero para cualquier local: sirve para contar las reservas que no pertenecen a ninguno."""
+    workers = select(WorkGroupWorkerModel.worker_id).join(WorkGroupModel, WorkGroupModel.id == WorkGroupWorkerModel.work_group_id)
+    by_service = (select(ServiceBookingModel.booking_id).join(ServiceModel, ServiceModel.id == ServiceBookingModel.service_id)
+                  .join(WorkGroupModel, WorkGroupModel.id == ServiceModel.work_group_id))
+    return (BookingModel.worker_id.isnot(None) & BookingModel.worker_id.in_(workers)) | (BookingModel.worker_id.is_(None) & BookingModel.id.in_(by_service))
 
 
 def purge_bookings(now, dry_run, budget=None, sleep=time.sleep) -> StepResult:
@@ -261,20 +270,21 @@ def purge_bookings(now, dry_run, budget=None, sleep=time.sleep) -> StepResult:
                 result.note = 'tope de tiempo alcanzado; sigue en la próxima ejecución'
                 break
             rows = (BookingModel.query.join(StatusModel, StatusModel.id == BookingModel.status_id)
-                    .with_entities(BookingModel.id, StatusModel.status, BookingModel.datetime_init)
-                    .filter(BookingModel.id > last_id, BookingModel.datetime_end < cutoff, _belongs_to_local(local_id))
+                    .with_entities(BookingModel.id, StatusModel.status, BookingModel.datetime_init, BookingModel.datetime_end, BookingModel.datetime_updated)
+                    .filter(BookingModel.id > last_id, BookingModel.datetime_end < cutoff, BookingModel.datetime_init < cutoff, _belongs_to_local(local_id))
                     .order_by(BookingModel.id).limit(g.PURGE_BATCH).all())
             if not rows:
                 break
             last_id = rows[-1][0]
-            ok = WarehouseEtl.verified_booking_ids(engine, [(r[0], r[1], r[2]) for r in rows])
+            # El local del hecho en el almacén (el que decidió el ETL) debe ser el de este bucle: así el plazo aplicado es el de ese local y no el de otro.
+            ok = WarehouseEtl.verified_for_deletion(engine, [(r[0], local_id, r[1], r[2], r[3], r[4]) for r in rows])
             unverified += len(rows) - len(ok)
             result.found += len(ok)
             if ok and not dry_run:
                 ids = sorted(ok)
                 try:
                     ServiceBookingModel.query.filter(ServiceBookingModel.booking_id.in_(ids)).delete(synchronize_session=False)
-                    result.deleted += BookingModel.query.filter(BookingModel.id.in_(ids)).delete(synchronize_session=False)
+                    result.deleted += BookingModel.query.filter(BookingModel.id.in_(ids), BookingModel.datetime_end < cutoff).delete(synchronize_session=False)  # repite el corte: nada cambió entre medias
                     commit()
                 except Exception:
                     rollback()
@@ -283,7 +293,11 @@ def purge_bookings(now, dry_run, budget=None, sleep=time.sleep) -> StepResult:
                 break
             if not dry_run:
                 sleep(g.PURGE_PAUSE_MS / 1000)
-    notes = [n for n in (result.note, f'{unverified} caducadas sin copia verificada en el almacén (se conservan)' if unverified else '') if n]
+    # Reservas caducadas que ningún local reclama (el ETL tampoco las asigna): se conservan siempre, y se cuentan para que no pasen inadvertidas.
+    orphans = BookingModel.query.filter(BookingModel.datetime_end < months_ago(now, g.RETENTION_BOOKING_MONTHS), ~_belongs_to_any_local()).count()
+    notes = [n for n in (result.note,
+                         f'{unverified} caducadas sin copia verificada en el almacén (se conservan)' if unverified else '',
+                         f'{orphans} caducadas sin local asignable (se conservan: revisar a mano)' if orphans else '') if n]
     result.note = '; '.join(notes)
     return result
 

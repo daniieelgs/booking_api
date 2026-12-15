@@ -148,6 +148,83 @@ class TestOnlyWhatTheWarehouseHas(PurgeBookingsCase):
         self.assertFalse(self.exists(b))
 
 
+class TestStrictVerification(PurgeBookingsCase):
+    """La verificación contra el almacén es la única barrera de un borrado irreversible: cualquier diferencia conserva la reserva."""
+
+    def old_booking(self):
+        b = self.book(day=ended(19), status=DONE)
+        self.etl()
+        return b
+
+    def update_fact(self, booking_id, **values):
+        with self.dw.begin() as conn:
+            conn.execute(fact_booking.update().where(fact_booking.c.booking_id == booking_id).values(**values))
+
+    def test_a_fact_of_another_local_with_the_same_booking_id_does_not_verify(self):
+        b = self.old_booking()
+        self.update_fact(b, local_id=B)
+        self.assertEqual(self.purge().deleted, 0)
+        self.assertTrue(self.exists(b))
+
+    def test_a_change_after_the_copy_that_does_not_touch_status_or_start_is_detected(self):
+        b = self.old_booking()
+        booking = db.session.get(BookingModel, b)
+        booking.datetime_end = booking.datetime_end - datetime.timedelta(minutes=10)
+        db.session.commit()
+        self.assertEqual(self.purge().deleted, 0)
+        self.assertTrue(self.exists(b))
+
+    def test_a_booking_modified_after_the_last_sync_is_kept_until_the_next_one(self):
+        b = self.old_booking()
+        db.session.query(BookingModel).filter_by(id=b).update({'datetime_updated': T0 + datetime.timedelta(days=3)})
+        db.session.commit()
+        self.assertEqual(self.purge().deleted, 0)
+        self.etl()
+        self.assertEqual(self.purge().deleted, 1)
+
+    def test_the_delete_repeats_the_cutoff(self):
+        b = self.old_booking()
+        recent_end = datetime.datetime.combine(ended(1), datetime.time(10))
+        original = Purge.WarehouseEtl.verified_for_deletion if hasattr(Purge, 'WarehouseEtl') else WarehouseEtl.verified_for_deletion
+
+        def verify_then_the_booking_is_moved_to_the_future(engine, rows):
+            ok = original(engine, rows)
+            db.session.query(BookingModel).filter_by(id=b).update({'datetime_end': recent_end, 'datetime_init': recent_end - datetime.timedelta(minutes=30)})
+            db.session.commit()
+            return ok
+
+        with mock.patch.object(WarehouseEtl, 'verified_for_deletion', verify_then_the_booking_is_moved_to_the_future):
+            self.assertEqual(self.purge().deleted, 0)
+        self.assertTrue(self.exists(b))
+
+
+class TestSafetyFloorsAndOrphans(PurgeBookingsCase):
+
+    def test_neither_the_environment_nor_a_row_can_go_below_six_months(self):
+        with mock.patch.object(g, 'RETENTION_BOOKING_MONTHS_MIN', 0), mock.patch.object(g, 'RETENTION_BOOKING_MONTHS', 1):
+            self.assertEqual(Purge.booking_retention_months(A, {}), 6)
+            self.assertEqual(Purge.booking_retention_months(A, {A: 1}), 6)
+            self.assertEqual(Purge.booking_retention_months(A, {A: -5}), 6)
+
+    def test_an_old_booking_that_no_local_claims_is_kept_and_reported(self):
+        b = self.book(day=ended(19), status=DONE, worker=None, services=[])
+        self.etl()
+        result = self.purge()
+        self.assertEqual(result.deleted, 0)
+        self.assertTrue(self.exists(b))
+        self.assertIn('1 caducadas sin local asignable', result.note)
+
+    def test_the_reconciliation_window_can_never_reach_what_the_purge_may_have_deleted(self):
+        b = self.book(day=ended(19), status=DONE)
+        self.etl()
+        self.purge()
+        with mock.patch.object(WarehouseEtl.g, 'WAREHOUSE_RECONCILE_DAYS', 5000), self.dw.begin() as conn:
+            WarehouseEtl.reconcile_deleted(conn, PURGE_NOW.date())
+        with self.dw.connect() as conn:
+            fact = conn.execute(select(fact_booking).where(fact_booking.c.booking_id == b)).first()
+        self.assertEqual((fact.status, fact.source_deleted), ('D', False))
+
+
 class TestDryRunAndIdempotence(PurgeBookingsCase):
 
     def test_dry_run_counts_and_writes_nothing(self):
