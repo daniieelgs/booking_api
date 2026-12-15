@@ -301,7 +301,17 @@ class NewBookingSchema(Schema):
     timeout = fields.Float(required=True)
     email_confirm = fields.Bool(required=True, dump_only=True)
     
-class BookingAdminSchema(BookingSchema):
+class IgnoreEchoedOriginMixin:
+    """`PUT`/`PATCH /booking/{id}` del local: si el cliente reenvía lo que devolvió el `GET` (con `origin` y `created_by`, de solo lectura), esos campos se ignoran en vez de
+    dar 422. Nunca se leen: el origen no se puede cambiar desde el cuerpo (#248). El `POST` público y el autenticado siguen rechazándolos con 422."""
+
+    @pre_load
+    def drop_echoed_origin(self, data, **kwargs):
+        if isinstance(data, dict):
+            return {key: value for key, value in data.items() if key not in ('origin', 'created_by')}
+        return data
+
+class BookingAdminSchema(IgnoreEchoedOriginMixin, BookingSchema):
     new_status = fields.Str(required=True, load_only=True)
     origin = fields.Str(dump_only=True, description='Quién creó la reserva: `W` web pública, `S` peluquero, `O` dueña, `A` administrador.')
     created_by = fields.Method('get_created_by', dump_only=True, description='Solo la dueña del local y solo si `origin` es `S`: peluquero que la creó (`id`, `name`, `last_name`). `null` si no la creó un peluquero; no aparece para un peluquero.')
@@ -315,7 +325,7 @@ class BookingAdminSchema(BookingSchema):
         creation = booking.staff_creation
         return {'id': creation.worker.id, 'name': creation.worker.name, 'last_name': creation.worker.last_name} if creation else None
 
-class BookingAdminPatchSchema(BookingPatchSchema):
+class BookingAdminPatchSchema(IgnoreEchoedOriginMixin, BookingPatchSchema):
     new_status = fields.Str(required=False, load_only=True)
    
 class BookingListSchema(ListSchema):

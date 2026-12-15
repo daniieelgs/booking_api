@@ -136,10 +136,17 @@ class TestModificationsKeepTheOrigin(OriginCase):
         db.session.expire_all()
         self.assertEqual(db.session.get(BookingModel, booking_id).origin, 'W')
 
-    def test_the_staff_cannot_send_origin_when_updating(self):
+    def test_the_staff_cannot_change_the_origin_by_sending_it_when_updating(self):
         booking_id = self.create().json['booking']['id']
-        r = self.client.patch(getUrl('booking', booking_id), headers=self.owner(), data=json.dumps({'origin': 'O'}), content_type='application/json')
-        self.assertEqual(r.status_code, 422, r.json)
+        for method in ('patch', 'put'):
+            body = {'origin': 'O', 'created_by': {'id': self.worker_ids[0]}}
+            if method == 'put':
+                body = {**self.body(days=2), 'worker_id': self.worker_ids[0], 'new_status': 'C', **body}
+            r = getattr(self.client, method)(getUrl('booking', booking_id), headers=self.owner(), data=json.dumps(body), content_type='application/json')
+            self.assertEqual(r.status_code, 200, r.json)  # lo que devuelve el GET se puede reenviar: se ignora
+            db.session.expire_all()
+            self.assertEqual(db.session.get(BookingModel, booking_id).origin, 'W')
+            self.assertIsNone(db.session.get(BookingModel, booking_id).staff_creation)
 
 
 class TestWhoSeesWhat(OriginCase):
