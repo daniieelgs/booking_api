@@ -16,7 +16,7 @@ from helpers.LogSanitizer import redact_text
 from helpers.security import generateUUID
 from globals import log
 
-_ID_SHAPE = re.compile(r'^[A-Za-z0-9]{1,32}$')  # forma de un id de local; el valor del JWT ya viene verificado, esto solo descarta identidades de otro tipo
+_ID_SHAPE = re.compile(r'[0-9a-fA-F]{32}')  # id de local (uuid hex). El JWT ya viene verificado; esto descarta otras identidades (el token de usuario lleva el id numérico de la reserva)
 REQUEST_ID_HEADER = 'X-Request-ID'
 QUIET_ROUTES = ('/health',)  # consultas frecuentes de sondeo: DEBUG si salen bien
 
@@ -40,14 +40,14 @@ def level_for_status(status: int, method: str, route: str) -> str:
 
 def _local_id():
     """Local de la petición: el de la ruta (`/booking/local/<local_id>`) o, si hay JWT verificado, su identidad (el id del local: 32 caracteres
-    alfanuméricos). Antes solo se aceptaba una identidad numérica y las peticiones del backoffice, que son casi toda la carga, salían sin local (#225)."""
+    hexadecimales). Antes solo se aceptaba una identidad numérica y las peticiones del backoffice, que son casi toda la carga, salían sin local (#225)."""
     value = (request.view_args or {}).get('local_id')
     if value is not None:
         return value
     try:
         from flask_jwt_extended import get_jwt
         sub = get_jwt().get('sub')
-        return sub if isinstance(sub, (int, str)) and not isinstance(sub, bool) and _ID_SHAPE.match(str(sub)) else None
+        return sub if isinstance(sub, (int, str)) and not isinstance(sub, bool) and _ID_SHAPE.fullmatch(str(sub)) else None
     except Exception:  # sin JWT verificado en esta petición
         return None
 

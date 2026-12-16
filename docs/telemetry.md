@@ -21,7 +21,7 @@ Redis ─► profundidad de colas (cada minuto) ┤                             
 - **Exactamente una vez.** Las sumas y el nuevo desplazamiento se confirman en la **misma transacción**, con la fila del desplazamiento bloqueada (`FOR UPDATE`): dos ejecuciones a la vez no suman dos veces, y un fallo a
   medias no deja nada a medias. Una línea a medias al final del fichero espera a la siguiente pasada.
 - **Reprocesar un tramo no duplica:** `python scripts/telemetry_aggregate.py --reprocess-from AAAA-MM-DD` borra las horas de este servidor desde ese día (UTC) y reinicia los desplazamientos de esos días, en una
-  transacción, y la agregación las recalcula desde los logs. Se niega si falta el log de la API de algún día (la retención de 90 días ya lo borró: perderías esas horas) salvo `--force`. Repetirlo da el mismo resultado.
+  transacción, y la agregación las recalcula desde los logs. Se niega si falta el log de la API o de Celery de algún día (la retención de 90 días ya lo borró: perderías esas horas) salvo `--force`, y con `--force` pregunta siempre aunque pases `--yes`. Repetirlo da el mismo resultado. Límite conocido: el fichero es del día UTC en que se *escribe* la línea; una de las 23:59:59 puede caer en el del día siguiente y contarse dos veces (unas pocas líneas).
 - **Cada servidor agrega sus propios logs** y escribe en la misma BD compartida con su `server` en cada fila; por eso `TELEMETRY_ENABLED` se activa **en cada servidor** (a diferencia del ETL, que solo corre en el
   primario). Hace falta `WAREHOUSE_DATABASE_URI`, pero no `WAREHOUSE_ENABLED`.
 
@@ -99,7 +99,7 @@ desde las mismas tablas sin cambiar el modelo; los logs ya son JSON con `uuid` d
 2. En el `.env` de **cada servidor**: `TELEMETRY_ENABLED=True` (y `WAREHOUSE_DATABASE_URI` apuntando al almacén; en el secundario, el del primario). Reiniciar `warehouse-beat` y `warehouse-worker`
    (el beat lee el calendario al arrancar). Con `TELEMETRY_ENABLED` apagado no se programa ni se ejecuta nada.
 3. Ensayar: `python scripts/telemetry_aggregate.py --dry-run` (cuenta lo pendiente, no escribe). El primer paso real hace el **relleno** con los logs que existan (hasta 90 días): `TELEMETRY_MAX_BYTES_PER_RUN`
-   (64 MiB) limita cada pasada y las siguientes continúan; o `python scripts/telemetry_aggregate.py` las repite hasta terminar.
+   (16 MiB; el worker del almacén tiene 768 MB y la pasada carga ese trozo en memoria) limita cada pasada y las siguientes continúan; o `python scripts/telemetry_aggregate.py` las repite hasta terminar.
 4. Vigilar el evento `telemetry.aggregated` (`duration_ms`, `lines`, `skipped`, `pending`) y `telemetry.failed`. `skipped` alto = líneas que no eran JSON o no tenían la forma esperada.
 5. Apagar: `TELEMETRY_ENABLED=False` y reiniciar el beat. Las tablas se pueden vaciar y reconstruir desde los logs con `--reprocess-from`.
 

@@ -90,6 +90,7 @@ EVENTS = {
     'telemetry.failed': 'Falló la agregación o el muestreo de telemetría (data: what=aggregate|sample), con traceback; la siguiente pasada continúa donde estaba.',
     'telemetry.sample_failed': 'No se pudo medir una muestra de telemetría (data: what=queues); el resto de la muestra se guarda.',
     'telemetry.log_reset': 'Un fichero de log es más pequeño de lo ya leído (lo sustituyeron o truncaron): se vuelve a leer desde el principio (data: log_file).',
+    'telemetry.log_dir_missing': 'LOG_DIR no existe (montaje caído o ruta equivocada): no se agrega nada ni se poda ningún desplazamiento.',
     'telemetry.disabled': 'La tarea de telemetría se omitió porque TELEMETRY_ENABLED está apagado o falta WAREHOUSE_DATABASE_URI.',
     'warehouse.done': 'Una ejecución del ETL del almacén terminó (data: bookings, reminders, batches, days_rebuilt, reconciled_deleted, periods_frozen, backfill, duration_ms).',
     'warehouse.failed': 'El ETL del almacén falló, con traceback; la siguiente ejecución continúa desde la última marca confirmada.',

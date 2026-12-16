@@ -7,8 +7,8 @@ Ejecutar desde la raíz del repo y en el mismo entorno que el worker del almacé
     python scripts/telemetry_aggregate.py                        # agrega todo lo pendiente (repite pasadas hasta terminar)
     python scripts/telemetry_aggregate.py --reprocess-from 2030-06-01   # recalcula desde ese día (UTC) a partir de los logs
 
-`--reprocess-from` borra las horas de este servidor desde ese día y reinicia sus desplazamientos; se niega si faltan los logs de algún día (retención de
-90 días) salvo `--force`. Repetirlo no duplica nada. Pide confirmación salvo `--yes`.
+`--reprocess-from` borra las horas de este servidor desde ese día y reinicia sus desplazamientos; se niega si faltan los logs de la API o de Celery de algún día
+(retención de 90 días) salvo `--force`, y con `--force` pregunta siempre, aunque pases `--yes`. Repetirlo no duplica nada. Pide confirmación salvo `--yes`.
 """
 import argparse
 import datetime
@@ -44,8 +44,15 @@ def run(args, engine=None, log_dir=None, server=None, known_locals=None, confirm
     out = {}
     if args.reprocess_from:
         since = datetime.date.fromisoformat(args.reprocess_from)
-        if not args.yes and not args.dry_run:
-            answer = confirm(f'Se borrarán las horas de {server} desde {since} en las tablas que salen de logs y se recalcularán. ¿Seguro? [s/N] ')
+        missing = Telemetry.reprocess_missing(log_dir, since)
+        if missing and not args.force:
+            out['reprocess'] = 'faltan logs de días que se borrarían y no se pueden recalcular: ' + '; '.join(
+                f'{source}: {", ".join(days[:5])}' + ('…' if len(days) > 5 else '') for source, days in missing.items()) + '. Usa --force solo si aceptas perder esas horas.'
+            return out
+        # Con días sin log (y --force) se pregunta SIEMPRE, aunque se haya pasado --yes: esas horas se pierden para siempre.
+        if (missing or not args.yes) and not args.dry_run:
+            lost = ' (SE PERDERÁN para siempre las horas de los días sin log: ' + '; '.join(f'{s}: {len(d)} días' for s, d in missing.items()) + ')' if missing else ''
+            answer = confirm(f'Se borrarán las horas de {server} desde {since} en las tablas que salen de logs y se recalcularán{lost}. ¿Seguro? [s/N] ')
             if answer.strip().lower() not in ('s', 'si', 'sí', 'y', 'yes'):
                 return {'cancelled': True}
         if args.dry_run:

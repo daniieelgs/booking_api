@@ -175,7 +175,7 @@ class TestLocalOfAuthenticatedRequests(TestCase):
     def test_an_authenticated_request_logs_the_local_of_its_token(self):
         from helpers.security import generateTokens
         from models.local import LocalModel
-        local_id = 'ab12' * 8
+        local_id = 'ab12' * 8  # el id de un local es un uuid hexadecimal de 32 caracteres
         db.session.add(LocalModel(id=local_id, name='L', tlf='600000000', email='l@example.com', location='Europe/Madrid', password='x'))
         db.session.commit()
         with capture_logs() as logs:
@@ -185,5 +185,6 @@ class TestLocalOfAuthenticatedRequests(TestCase):
 
     def test_a_token_identity_that_is_not_an_id_is_not_taken_as_a_local(self):
         from helpers.RequestLogging import _ID_SHAPE
-        for value in ('Pepe Garcia', 'a@b.c', '', 'x' * 33, 'a-b'):
-            self.assertIsNone(_ID_SHAPE.match(value))
+        for value in ('Pepe Garcia', 'a@b.c', '', 'x' * 33, 'a-b', '3310', '12345', 'ab12' * 8 + '\n', 'zz' * 16):  # 3310: el token de usuario lleva el id de la reserva
+            self.assertIsNone(_ID_SHAPE.fullmatch(value), value)
+        self.assertIsNotNone(_ID_SHAPE.fullmatch('ab12' * 8))

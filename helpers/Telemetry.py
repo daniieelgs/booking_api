@@ -19,6 +19,7 @@ llenar la tabla de etiquetas ni colar texto.
 """
 import datetime
 import json
+import math
 import os
 import re
 import time
@@ -37,11 +38,13 @@ METHODS = frozenset({'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'}
 BOOKING_COLUMNS = {'booking.created': 'created', 'booking.lock_waited': 'lock_waited', 'booking.lock_timeout': 'lock_timeouts',
                    'booking.slot_conflict': 'slot_conflicts'}
 HEALTH_STATES = ('ok', 'degraded', 'error', 'critical')
-TASK_NAME = re.compile(r'^[\w.\-]{1,120}$')
-LOCAL_ID = re.compile(r'^[A-Za-z0-9]{1,32}$')
+TASK_NAME = re.compile(r'[\w.\-]{1,120}')  # siempre con `fullmatch` (con `$`, un `\n` final también pasaría)
+LOCAL_ID = re.compile(r'[A-Za-z0-9]{1,32}')
+ROUTE_TEXT = re.compile(r'[\x21-\x7e]{1,500}')  # ASCII imprimible sin espacios: una plantilla de ruta, nunca texto libre
+MAX_NUMBER = 1e12  # un valor mayor no es una medida real (y desbordaría BIGINT)
 UNMATCHED = 'unmatched'
 CHUNK = 400
-OFFSET_RETENTION_DAYS = 7  # una fila de desplazamiento de un log que ya no existe se borra pasado este plazo
+OFFSET_KEEP_DAYS_AFTER_LOGS = 14  # la fila de un log que ya no existe se borra cuando su fecha (la del nombre) supera la retención de logs más este margen
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -78,7 +81,10 @@ def _hour_of(ts) -> Optional[datetime.datetime]:
 
 
 def _number(value) -> Optional[float]:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else None
+    """Un número de medida: finito, no negativo y razonable (`json.loads` admite `Infinity` y enteros enormes)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and 0 <= value <= MAX_NUMBER else None
 
 
 def latency_column(ms: float) -> str:
@@ -94,11 +100,16 @@ def _blank(table, key: dict) -> dict:
     return row
 
 
+def normalize_server(value) -> str:
+    """Nombre de servidor tal como se guarda (cabe en la columna): se usa igual en las filas, en los desplazamientos y al reprocesar."""
+    return (value or 'unknown')[:40]
+
+
 class Accumulator:
     """Suma líneas de log en filas de `tel_http_hour`, `tel_booking_hour` y `tel_task_hour`."""
 
     def __init__(self, default_server: str, known_locals: Optional[Set[str]] = None):
-        self.default_server = (default_server or 'unknown')[:40]
+        self.default_server = normalize_server(default_server)
         self.known_locals = known_locals  # None = vale cualquier id con forma de id (tests); en producción, los locales que existen
         self.http: Dict[tuple, dict] = {}
         self.booking: Dict[tuple, dict] = {}
@@ -121,7 +132,7 @@ class Accumulator:
 
     def _local(self, value) -> str:
         text = str(value) if isinstance(value, (int, str)) and not isinstance(value, bool) else ''
-        if not LOCAL_ID.match(text):
+        if not LOCAL_ID.fullmatch(text):
             return NO_LOCAL
         return text if self.known_locals is None or text in self.known_locals else NO_LOCAL
 
@@ -149,7 +160,7 @@ class Accumulator:
         if hour is None or not isinstance(status, int) or isinstance(status, bool) or not 100 <= status <= 599:
             return False
         route = entry.get('route')
-        route = route[:120] if isinstance(route, str) and (route.startswith('/') or route == UNMATCHED) else UNMATCHED
+        route = route[:120] if isinstance(route, str) and ROUTE_TEXT.fullmatch(route) and (route.startswith('/') or route == UNMATCHED) else UNMATCHED
         method = entry.get('method')
         method = method if method in METHODS else 'OTHER'
         key = (hour, self._server(entry), self._local(entry.get('local_id')), route, method)
@@ -187,7 +198,7 @@ class Accumulator:
         hour = self._hour(entry)
         data = entry.get('data') if isinstance(entry.get('data'), dict) else {}
         name = data.get('task')
-        if hour is None or not isinstance(name, str) or not TASK_NAME.match(name):
+        if hour is None or not isinstance(name, str) or not TASK_NAME.fullmatch(name):
             return False
         key = (hour, self._server(entry), name)
         row = self.task.get(key)
@@ -259,15 +270,16 @@ def list_log_files(log_dir: str) -> List[Tuple[datetime.date, str, str]]:
     return sorted(found)
 
 
-def read_new_lines(path: str, start: int, max_bytes: int) -> Tuple[List[bytes], int]:
+def read_new_lines(path: str, start: int, max_bytes: int, skip_oversize: bool = True) -> Tuple[List[bytes], int]:
     """Líneas completas de `path` desde `start` (hasta `max_bytes`) y el desplazamiento tras la última. Una línea a medias al final se deja
-    para la siguiente pasada; una línea más larga que `max_bytes` se salta (no se queda el lector atascado)."""
+    para la siguiente pasada. Una línea más larga que `max_bytes` se salta (no se queda el lector atascado) **solo con `skip_oversize`**: cuando
+    `max_bytes` es lo que sobra del presupuesto de la pasada, una línea que no cabe no es gigante, está cortada, y se deja para la siguiente."""
     with open(path, 'rb') as f:
         f.seek(start)
         chunk = f.read(max_bytes)
     end = chunk.rfind(b'\n')
     if end < 0:
-        return [], start + len(chunk) if len(chunk) >= max_bytes else start
+        return [], start + len(chunk) if skip_oversize and len(chunk) >= max_bytes else start
     return chunk[:end + 1].splitlines(), start + end + 1
 
 
@@ -278,12 +290,15 @@ def parse_lines(lines: Iterable[bytes], accumulator: Accumulator) -> int:
         if not raw.strip():
             continue
         try:
-            entry = json.loads(raw)
-        except ValueError:
+            entry = json.loads(raw, parse_constant=_reject_constant)
+            accumulator.add(entry)
+        except (ValueError, RecursionError, OverflowError, TypeError, AttributeError):  # una línea «veneno» se salta: no puede atascar la agregación
             bad += 1
-            continue
-        accumulator.add(entry)
     return bad
+
+
+def _reject_constant(name):
+    raise ValueError(f'constante no válida en JSON: {name}')  # `NaN`, `Infinity`
 
 
 def _offset_query(server: str, name: str):
@@ -309,13 +324,18 @@ def _insert_ignore(conn, table, values: dict):
     return dialect_insert(table).values(values).prefix_with('IGNORE')
 
 
-def run_aggregation(engine, log_dir: str, server: str, known_locals: Optional[Set[str]] = None, max_bytes: Optional[int] = None,
+def run_aggregation(engine, log_dir: str, server: str, known_locals: Set[str], max_bytes: Optional[int] = None,
                     dry_run: bool = False, uuid=None) -> TelemetryStats:
     """Una pasada: procesa lo nuevo de cada fichero de log (de más antiguo a más nuevo) hasta `max_bytes` en total."""
-    budget = max_bytes if max_bytes is not None else g.TELEMETRY_MAX_BYTES_PER_RUN
+    total_budget = budget = max_bytes if max_bytes is not None else g.TELEMETRY_MAX_BYTES_PER_RUN
+    server = normalize_server(server)
     stats = TelemetryStats()
     started = time.perf_counter()
-    for _day, _source, name in list_log_files(log_dir):
+    listing = list_log_files(log_dir) if os.path.isdir(log_dir) else None
+    if listing is None:  # un montaje caído o un directorio equivocado no es «no hay logs»: no se toca nada
+        g.log('The log directory does not exist; nothing was aggregated.', level='ERROR', uuid=uuid, event='telemetry.log_dir_missing')
+        return stats
+    for _day, _source, name in listing:
         if budget <= 0:
             stats.pending = True
             break
@@ -332,8 +352,11 @@ def run_aggregation(engine, log_dir: str, server: str, known_locals: Optional[Se
                 offset = 0
             if size == offset:
                 continue
-            lines, new_offset = read_new_lines(path, offset, budget)
+            lines, new_offset = read_new_lines(path, offset, budget, skip_oversize=budget >= total_budget)
             if new_offset == offset:
+                if size > offset and budget < total_budget:  # lo que sobra del presupuesto no alcanza para una línea entera: la siguiente pasada
+                    stats.pending = True
+                    break
                 continue
             accumulator = Accumulator(server, known_locals)
             bad = parse_lines(lines, accumulator)
@@ -352,8 +375,8 @@ def run_aggregation(engine, log_dir: str, server: str, known_locals: Optional[Se
                 stats.rows[table.name] = stats.rows.get(table.name, 0) + len(rows)
             conn.execute(update(tel_log_offset).where(tel_log_offset.c.server == server, tel_log_offset.c.log_file == name)
                          .values(bytes_read=new_offset, datetime_updated=datetime.datetime.utcnow()))
-    if not dry_run:
-        _prune_offsets(engine, server, {name for _d, _s, name in list_log_files(log_dir)})
+    if not dry_run and listing:
+        _prune_offsets(engine, server, {name for _d, _s, name in listing})
     g.log('Telemetry aggregation finished.', uuid=uuid, event='telemetry.aggregated', duration_ms=round((time.perf_counter() - started) * 1000, 1),
           files=stats.files, lines=stats.lines, counted=stats.counted, skipped=stats.skipped, bytes_read=stats.bytes_read, pending=stats.pending,
           dry_run=dry_run)
@@ -361,35 +384,60 @@ def run_aggregation(engine, log_dir: str, server: str, known_locals: Optional[Se
 
 
 def _prune_offsets(engine, server: str, existing: Set[str]) -> None:
-    """Quita los desplazamientos de logs que ya no existen (la retención de 90 días los borró) pasado un margen."""
-    limit = datetime.datetime.utcnow() - datetime.timedelta(days=OFFSET_RETENTION_DAYS)
+    """Quita los desplazamientos de logs que ya no existen: solo los de ficheros cuya **fecha (la del nombre)** supera la retención de logs más un margen,
+    nunca por la hora de la última actualización (un fallo al listar el directorio no puede hacer que se relean y dupliquen meses de datos)."""
+    limit = datetime.datetime.utcnow().date() - datetime.timedelta(days=g.PURGE_LOG_DAYS + OFFSET_KEEP_DAYS_AFTER_LOGS)
     with engine.begin() as conn:
-        stmt = delete(tel_log_offset).where(tel_log_offset.c.server == server, tel_log_offset.c.datetime_updated < limit)
-        if existing:
-            stmt = stmt.where(tel_log_offset.c.log_file.notin_(existing))
-        conn.execute(stmt)
+        names = [row[0] for row in conn.execute(select(tel_log_offset.c.log_file).where(tel_log_offset.c.server == server)).all()]
+        old = []
+        for name in names:
+            match = LOG_FILE.match(name)
+            if name in existing or not match:
+                continue
+            try:
+                if datetime.date(int(match.group(2)), int(match.group(3)), int(match.group(4))) < limit:
+                    old.append(name)
+            except ValueError:
+                continue
+        if old:
+            conn.execute(delete(tel_log_offset).where(tel_log_offset.c.server == server, tel_log_offset.c.log_file.in_(old)))
 
 
 class ReprocessError(RuntimeError):
     pass
 
 
+def reprocess_missing(log_dir: str, since: datetime.date, today: Optional[datetime.date] = None) -> Dict[str, List[str]]:
+    """Días (AAAA-MM-DD) desde `since` que no tienen su log, por fuente: `app` (de donde salen las peticiones y las reservas) y `celery` (las tareas).
+    Lo que falte son horas que un reprocesado borraría sin poder recalcular. (`reminders` no se exige: solo existe si los recordatorios están activos.)"""
+    today = today or datetime.datetime.utcnow().date()
+    files = [f for f in list_log_files(log_dir) if f[0] >= since]
+    last = max([today] + [day for day, _s, _n in files])  # nunca más corto que el último log que existe (relojes y zonas horarias)
+    days = [since + datetime.timedelta(days=i) for i in range((last - since).days + 1)]
+    missing = {}
+    for source in ('app', 'celery'):
+        have = {day for day, s, _n in files if s == source}
+        gone = [d.isoformat() for d in days if d not in have]
+        if gone:
+            missing[source] = gone
+    return missing
+
+
 def reprocess(engine, log_dir: str, server: str, since: datetime.date, today: Optional[datetime.date] = None, force: bool = False) -> dict:
     """Prepara un reprocesado desde el comienzo del día `since`: borra las horas de este servidor desde ese día en las tablas que salen de logs y
     reinicia los desplazamientos de esos ficheros, en **una** transacción. Después, la agregación normal recalcula todo desde los logs.
 
-    Se niega (`ReprocessError`) si algún día entre `since` y hoy no tiene su fichero `app-*`: borraría horas que ya no se pueden recalcular.
+    Se niega (`ReprocessError`) si algún día entre `since` y hoy no tiene su log de la API o de Celery (`reprocess_missing`): borraría horas que ya no se
+    pueden recalcular. Con `force` las borra igualmente. Límite conocido: el fichero es del día UTC en que se **escribe** la línea, y una de las 23:59:59
+    puede caer en el del día siguiente; reprocesar desde ese día la contaría otra vez (a lo sumo unas pocas líneas).
     Devuelve `{'deleted': {tabla: filas}, 'files_reset': n}`.
     """
-    today = today or datetime.datetime.utcnow().date()
-    files = [f for f in list_log_files(log_dir) if f[0] >= since]
-    have = {day for day, source, _n in files if source == 'app'}
-    last = max([today] + [day for day, _s, _n in files])  # nunca más corto que el último log que existe (relojes y zonas horarias)
-    missing = [(since + datetime.timedelta(days=i)).isoformat() for i in range((last - since).days + 1)
-               if (since + datetime.timedelta(days=i)) not in have]
+    server = normalize_server(server)
+    missing = reprocess_missing(log_dir, since, today)
     if missing and not force:
-        raise ReprocessError(f'faltan los logs de la API de estos días, así que no se pueden recalcular: {", ".join(missing[:5])}'
-                             + ('…' if len(missing) > 5 else '') + ' (usa force solo si aceptas perder esas horas)')
+        detail = '; '.join(f'{source}: {", ".join(days[:5])}' + ('…' if len(days) > 5 else '') for source, days in missing.items())
+        raise ReprocessError(f'faltan logs de días que se borrarían y no se pueden recalcular ({detail}). Usa force solo si aceptas perder esas horas')
+    files = [f for f in list_log_files(log_dir) if f[0] >= since]
     start = datetime.datetime.combine(since, datetime.time())
     deleted = {}
     with engine.begin() as conn:
@@ -493,7 +541,7 @@ def run_scheduled_sample(uuid=None, engine=None) -> Optional[dict]:
     engine = engine or warehouse_engine()
     if engine is None:
         return None
-    server = (g.SERVER_NAME or 'unknown')[:40]
+    server = normalize_server(g.SERVER_NAME)
     result = {}
     try:
         from helpers.Database import create_redis_connection

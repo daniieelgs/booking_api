@@ -157,6 +157,22 @@ class TestAccumulator(unittest.TestCase):
         self.assertEqual({c: row[c] for c in LATENCY_COLUMNS if row[c]}, {'lat_le_5': 2, 'lat_le_100': 1, 'lat_inf': 1})
         self.assertEqual(sum(row[c] for c in LATENCY_COLUMNS), row['requests'])
 
+    def test_labels_must_match_the_whole_value_not_just_up_to_a_trailing_newline(self):
+        a = self.acc(http(local=A + '\n', route='/api/v1/ok'), http(route='/api/v1/x\n'), event('task.finished', task='celery_app.tasks.x\n', duration_ms=1.0),
+                     locals_=(A, A + '\n'))
+        by_route = {r['route']: r['local_id'] for r in a.http.values()}
+        self.assertEqual(by_route['/api/v1/ok'], NO_LOCAL)  # a…a+salto de línea no es un id, aunque esté en el conjunto de locales
+        self.assertNotIn('/api/v1/x\n', by_route)
+        self.assertIn('unmatched', by_route)
+        self.assertEqual(a.task, {})
+
+    def test_numbers_that_are_not_real_measurements_are_ignored(self):
+        a = Accumulator(SERVER, {A})
+        a.add({'ts': TS, 'event': 'http.request', 'method': 'GET', 'route': '/x', 'status': 200, 'duration_ms': 10 ** 30, 'local_id': A,
+               'data': {'db_ms': -5, 'db_queries': 10 ** 40, 'response_bytes': True}})
+        (row,) = a.http.values()
+        self.assertEqual((row['duration_ms_sum'], row['db_ms_sum'], row['db_queries'], row['response_bytes'], row['lat_inf']), (0, 0, 0, 0, 0))
+
     def test_different_labels_make_different_rows(self):
         a = self.acc(http(local=A), http(local=B), http(method='POST'), http(route='/api/v1/other'), http(ts='2030-06-15T11:00:00.000Z'))
         self.assertEqual(len(a.http), 5)
@@ -174,7 +190,7 @@ class TestAccumulator(unittest.TestCase):
         self.assertEqual({r['local_id'] for r in a.http.values()}, {'c' * 32})
 
     def test_unknown_methods_and_odd_routes_are_normalized(self):
-        a = self.acc(http(method='FOOBAR'), http(route='/api/v1/' + 'x' * 500), http(route='no slash, "quoted" text 600111222'), http(route=None))
+        a = self.acc(http(method='FOOBAR'), http(route='/api/v1/' + 'x' * 300), http(route='no slash, "quoted" text 600111222'), http(route=None))
         self.assertEqual({r['method'] for r in a.http.values()}, {'GET', 'OTHER'})
         self.assertEqual(max(len(r['route']) for r in a.http.values()), 120)
         self.assertIn('unmatched', {r['route'] for r in a.http.values()})
@@ -295,6 +311,37 @@ class TestAggregation(TelemetryCase):
         self.assertEqual(self.run_agg().counted, 1)
         self.assertEqual(self.one(tel_http_hour)['requests'], 2)
 
+    def test_poison_lines_are_skipped_and_never_block_the_aggregation(self):
+        deep = '[' * 5000 + ']' * 5000
+        poison = ['{"event": "http.request", "ts": "%s", "status": 200, "duration_ms": Infinity, "route": "/x", "method": "GET"}' % TS,
+                  '{"event": "http.request", "ts": "%s", "status": 200, "duration_ms": NaN}' % TS, deep, '{"event":"http.request","data":' + deep + '}',
+                  '{"event": "http.request", "ts": "%s", "status": 200, "route": "/x", "method": "GET", "data": [1, 2]}' % TS]
+        self.write('app-2030-06-15.jsonl', poison + [http()])
+        stats = self.run_agg()
+        self.assertEqual(stats.counted, 2)  # la última «veneno» (data como lista) cuenta como petición sin medidas, y la buena
+        self.assertEqual(stats.skipped, 4)
+        self.assertEqual(self.run_agg().counted, 0)  # el desplazamiento avanzó: no se atasca
+
+    def test_a_budget_ending_mid_line_does_not_corrupt_the_next_file(self):
+        first = [http() for _ in range(8)]
+        second = [http(local=B) for _ in range(4)]
+        self.write('app-2030-06-14.jsonl', first)
+        self.write('app-2030-06-15.jsonl', second)
+        size = len(first[0]) + 1
+        budget = size * 5 + 30  # acaba a mitad de la sexta línea del primer fichero
+        passes = 0
+        while self.run_agg(max_bytes=budget).pending and passes < 20:
+            passes += 1
+        self.run_agg(max_bytes=budget)
+        counts = {r['local_id']: r['requests'] for r in self.rows(tel_http_hour)}
+        self.assertEqual(counts, {A: 8, B: 4})
+
+    def test_only_the_full_budget_may_skip_an_oversize_line(self):
+        path = Path(self.dir) / 'app-2030-06-15.jsonl'
+        path.write_bytes(b'x' * 20 + b'\n')
+        self.assertEqual(read_new_lines(str(path), 0, 10, skip_oversize=True), ([], 10))
+        self.assertEqual(read_new_lines(str(path), 0, 10, skip_oversize=False), ([], 0))
+
     def test_invalid_json_lines_are_skipped_and_counted(self):
         self.write('app-2030-06-15.jsonl', [http(), 'esto no es json', '{"event": "http.request", ', http()])
         stats = self.run_agg()
@@ -330,15 +377,40 @@ class TestAggregation(TelemetryCase):
         self.assertEqual({r['server'] for r in self.rows(tel_log_offset)}, {'primary', 'secondary'})
         self.assertEqual(self.one(tel_http_hour)['requests'], 4)  # cada uno agrega «sus» logs; aquí comparten directorio a propósito
 
-    def test_old_offsets_of_deleted_logs_are_pruned_but_live_ones_stay(self):
+    def test_offsets_of_long_gone_logs_are_pruned_by_the_date_in_the_name_and_live_ones_stay(self):
         self.write('app-2030-06-15.jsonl', [http()])
-        self.run_agg()
-        old = datetime.datetime.utcnow() - datetime.timedelta(days=30)
+        today = datetime.datetime.utcnow().date()
+        old, recent = (today - datetime.timedelta(days=400)).isoformat(), (today - datetime.timedelta(days=5)).isoformat()
+        now = datetime.datetime.utcnow()  # recién actualizadas: la poda NO mira esta fecha
         with self.engine.begin() as conn:
-            conn.execute(tel_log_offset.insert(), [dict(server=SERVER, log_file='app-2030-01-01.jsonl', bytes_read=9, datetime_updated=old),
-                                                   dict(server=SERVER, log_file='app-2030-01-02.jsonl', bytes_read=9, datetime_updated=datetime.datetime.utcnow())])
+            conn.execute(tel_log_offset.insert(), [dict(server=SERVER, log_file=f'app-{old}.jsonl', bytes_read=9, datetime_updated=now),
+                                                   dict(server=SERVER, log_file=f'app-{recent}.jsonl', bytes_read=9, datetime_updated=now)])
         self.run_agg()
-        self.assertEqual({r['log_file'] for r in self.rows(tel_log_offset)}, {'app-2030-06-15.jsonl', 'app-2030-01-02.jsonl'})
+        self.assertEqual({r['log_file'] for r in self.rows(tel_log_offset)}, {'app-2030-06-15.jsonl', f'app-{recent}.jsonl'})
+
+    def test_a_missing_or_empty_log_directory_never_prunes_or_rereads(self):
+        self.write('app-2030-06-15.jsonl', [http()] * 3)
+        self.run_agg()
+        old = (datetime.datetime.utcnow().date() - datetime.timedelta(days=400)).isoformat()
+        with self.engine.begin() as conn:
+            conn.execute(tel_log_offset.insert(), [dict(server=SERVER, log_file=f'app-{old}.jsonl', bytes_read=9, datetime_updated=datetime.datetime(2020, 1, 1))])
+        before = self.rows(tel_log_offset)
+        self.assertEqual(run_aggregation(self.engine, self.dir + '-gone', SERVER, known_locals={A}).files, 0)
+        empty = tempfile.mkdtemp(prefix='telemetry-empty-')
+        self.addCleanup(shutil.rmtree, empty, True)
+        self.assertEqual(run_aggregation(self.engine, empty, SERVER, known_locals={A}).files, 0)
+        self.assertEqual(self.rows(tel_log_offset), before)
+        self.run_agg()  # al volver el directorio no se relee nada
+        self.assertEqual(self.one(tel_http_hour)['requests'], 3)
+
+    def test_a_long_server_name_is_normalized_once_everywhere(self):
+        long_name = 'servidor-' + 'x' * 60
+        self.write('app-2030-06-15.jsonl', [http()])
+        self.write('celery-2030-06-15.jsonl', [event('task.finished', task='t.a', duration_ms=1.0)])
+        run_aggregation(self.engine, self.dir, long_name, known_locals={A})
+        self.assertEqual({r['server'] for r in self.rows(tel_log_offset)}, {long_name[:40]})
+        Telemetry.reprocess(self.engine, self.dir, long_name, datetime.date(2030, 6, 15), today=datetime.date(2030, 6, 15))
+        self.assertEqual({r['bytes_read'] for r in self.rows(tel_log_offset)}, {0})  # encontró y reinició los desplazamientos con el nombre normalizado
 
     def test_other_files_in_the_directory_are_ignored(self):
         for name in ('app-2030-06-15.jsonl.gz', 'app-latest.jsonl', 'notes.txt', 'app-2030-13-45.jsonl', 'api-2030-06-15.jsonl'):
@@ -354,6 +426,7 @@ class TestReprocess(TelemetryCase):
     def populate(self):
         self.write('app-2030-06-14.jsonl', [http(ts='2030-06-14T09:00:00.000Z')] * 2)
         self.write('app-2030-06-15.jsonl', [http()] * 3 + [event('booking.created', local_id=A)])
+        self.write('celery-2030-06-14.jsonl', [event('task.finished', task='t.a', duration_ms=5.0, ts='2030-06-14T09:00:00.000Z')])
         self.write('celery-2030-06-15.jsonl', [event('task.finished', task='t.a', duration_ms=5.0)])
         self.run_agg()
 
@@ -384,6 +457,17 @@ class TestReprocess(TelemetryCase):
         self.assertEqual(self.snapshot(), before)  # no borró nada
         Telemetry.reprocess(self.engine, self.dir, SERVER, datetime.date(2030, 6, 10), today=datetime.date(2030, 6, 15), force=True)
         self.assertEqual(self.rows(tel_http_hour), [])
+
+    def test_it_also_refuses_when_the_celery_log_of_a_day_is_gone(self):
+        self.write('app-2030-06-14.jsonl', [http(ts='2030-06-14T09:00:00.000Z')])
+        self.write('app-2030-06-15.jsonl', [http()])
+        self.write('celery-2030-06-15.jsonl', [event('task.finished', task='t.a', duration_ms=5.0)])
+        self.run_agg()
+        with self.assertRaises(Telemetry.ReprocessError) as raised:
+            Telemetry.reprocess(self.engine, self.dir, SERVER, datetime.date(2030, 6, 14), today=datetime.date(2030, 6, 15))
+        self.assertIn('celery', str(raised.exception))
+        self.assertEqual(Telemetry.reprocess_missing(self.dir, datetime.date(2030, 6, 14), datetime.date(2030, 6, 15)), {'celery': ['2030-06-14']})
+        self.assertEqual(len(self.rows(tel_http_hour)), 2)  # no borró nada
 
     def test_it_never_touches_the_sampled_tables_or_other_servers(self):
         self.populate()
@@ -537,6 +621,7 @@ class TestAggregateScript(TelemetryCase):
 
     def test_reprocessing_asks_first_and_a_no_changes_nothing(self):
         self.write('app-2030-06-15.jsonl', [http()] * 2)
+        self.write('celery-2030-06-15.jsonl', [event('task.finished', task='t.a', duration_ms=1.0)])
         self.call()
         out = self.call('--reprocess-from', '2030-06-15', confirm=lambda _prompt: 'n')
         self.assertEqual(out, {'cancelled': True})
@@ -544,14 +629,25 @@ class TestAggregateScript(TelemetryCase):
 
     def test_reprocessing_with_yes_recomputes_the_same_totals(self):
         self.write('app-2030-06-15.jsonl', [http()] * 2)
+        self.write('celery-2030-06-15.jsonl', [event('task.finished', task='t.a', duration_ms=1.0)])
         self.call()
         out = self.call('--reprocess-from', '2030-06-15', '--yes')
-        self.assertEqual(out['reprocess']['files_reset'], 1)
+        self.assertEqual(out['reprocess']['files_reset'], 2)
         self.assertEqual(self.one(tel_http_hour)['requests'], 2)
 
-    def test_reprocessing_refuses_when_logs_are_missing(self):
+    def test_missing_days_without_force_are_reported_and_nothing_is_asked_or_deleted(self):
         self.write('app-2030-06-15.jsonl', [http()])
         self.call()
-        with self.assertRaises(Telemetry.ReprocessError):
-            self.call('--reprocess-from', '2030-06-01', '--yes')
+        out = self.call('--reprocess-from', '2030-06-01', '--yes', confirm=lambda p: self.fail('no debe preguntar'))
+        self.assertIn('faltan logs', out['reprocess'])
+        self.assertEqual(self.one(tel_http_hour)['requests'], 1)
+
+    def test_force_with_missing_days_asks_even_with_yes_and_names_what_is_lost(self):
+        self.write('app-2030-06-15.jsonl', [http()])
+        self.call()
+        prompts = []
+        out = self.call('--reprocess-from', '2030-06-14', '--force', '--yes', confirm=lambda p: prompts.append(p) or 'n')
+        self.assertEqual(out, {'cancelled': True})
+        self.assertEqual(len(prompts), 1)
+        self.assertIn('SE PERDERÁN', prompts[0])
         self.assertEqual(self.one(tel_http_hour)['requests'], 1)

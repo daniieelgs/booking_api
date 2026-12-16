@@ -23,7 +23,10 @@ def _before(conn, cursor, statement, parameters, context, executemany):
 
 
 def _after(conn, cursor, statement, parameters, context, executemany):
-    elapsed = (time.perf_counter() - context._telemetry_start) * 1000  # `before` siempre corrió antes en la misma ejecución
+    started = getattr(context, '_telemetry_start', None)
+    if started is None:  # la escucha se instaló a mitad de esta ejecución
+        return
+    elapsed = (time.perf_counter() - started) * 1000
     try:
         state = g.telemetry_db  # una sola lectura del proxy: solo existe dentro de una petición (lo crea `reset()`)
     except (AttributeError, RuntimeError):  # fuera de una petición (Celery, scripts, tests) no se acumula nada
