@@ -249,6 +249,30 @@ def warehouse_etl():
         raise
 
 
+# Telemetría técnica (#225, docs/telemetry.md): agrega los logs nuevos a `tel_*` y muestrea colas y /health. Misma cola que el ETL; apagada hasta
+# `TELEMETRY_ENABLED`. La agregación es exactamente-una-vez (suma y desplazamiento en una transacción), así que dos ejecuciones a la vez no duplican.
+@shared_task(queue=WAREHOUSE_QUEUE, max_retries=0)
+def telemetry_aggregate():
+    from helpers import Telemetry
+    uuid = generateUUID()
+    try:
+        return Telemetry.run_scheduled_aggregation(uuid=uuid)
+    except Exception as e:
+        log('The telemetry aggregation failed.', uuid=uuid, error=e, level='ERROR', event='telemetry.failed', what='aggregate')
+        raise
+
+
+@shared_task(queue=WAREHOUSE_QUEUE, max_retries=0)
+def telemetry_sample():
+    from helpers import Telemetry
+    uuid = generateUUID()
+    try:
+        return Telemetry.run_scheduled_sample(uuid=uuid)
+    except Exception as e:
+        log('The telemetry sampling failed.', uuid=uuid, error=e, level='ERROR', event='telemetry.failed', what='sample')
+        raise
+
+
 @shared_task(queue='default')
 def purge_expired():
     """Purga diaria de datos caducados (#215, docs/purge.md). Apagada hasta `PURGE_ENABLED=1`; idempotente y por lotes."""

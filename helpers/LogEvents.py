@@ -22,6 +22,7 @@ EVENTS = {
     'booking.absent_unmarked': 'Se deshace la marca de ausente de una reserva (vuelve a confirmada o hecha). Datos: worker_id de quien lo deshace (None = la dueña).',
     'booking.slot_conflict': 'No se pudo reservar el hueco (data: layer=redis_lock|database).',
     'booking.lock_wait': 'El local está ocupado y se reintenta el candado de reservas (solo DEBUG).',
+    'booking.lock_waited': 'La reserva tuvo que esperar al candado del local y lo consiguió (data: waited_ms, attempts). Solo si esperó; alimenta la telemetría (#225).',
     'booking.lock_timeout': 'El local siguió ocupado hasta agotar el tiempo de espera del candado.',
 
     # Email
@@ -85,6 +86,11 @@ EVENTS = {
     'purge.disabled': 'La tarea diaria de purga se omitió porque PURGE_ENABLED está apagado.',
 
     # Almacén de datos
+    'telemetry.aggregated': 'Una pasada de la agregación de telemetría terminó (duration_ms; data: files, lines, counted, skipped, bytes_read, pending, dry_run).',
+    'telemetry.failed': 'Falló la agregación o el muestreo de telemetría (data: what=aggregate|sample), con traceback; la siguiente pasada continúa donde estaba.',
+    'telemetry.sample_failed': 'No se pudo medir una muestra de telemetría (data: what=queues); el resto de la muestra se guarda.',
+    'telemetry.log_reset': 'Un fichero de log es más pequeño de lo ya leído (lo sustituyeron o truncaron): se vuelve a leer desde el principio (data: log_file).',
+    'telemetry.disabled': 'La tarea de telemetría se omitió porque TELEMETRY_ENABLED está apagado o falta WAREHOUSE_DATABASE_URI.',
     'warehouse.done': 'Una ejecución del ETL del almacén terminó (data: bookings, reminders, batches, days_rebuilt, reconciled_deleted, periods_frozen, backfill, duration_ms).',
     'warehouse.failed': 'El ETL del almacén falló, con traceback; la siguiente ejecución continúa desde la última marca confirmada.',
     'warehouse.disabled': 'La tarea del ETL se omitió porque WAREHOUSE_ENABLED está apagado.',
