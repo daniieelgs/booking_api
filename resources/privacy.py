@@ -14,6 +14,7 @@ from helpers.error.SecurityError.AdminTokenRoleException import AdminTokenRoleEx
 from helpers.error.SecurityError.NoTokenProvidedException import NoTokenProvidedException
 from helpers.error.SecurityError.TokenNotFound import TokenNotFoundException
 from helpers.LoggingMiddleware import log_route
+from helpers.PhoneHelper import normalize_phone
 from helpers.Privacy import (CHANNEL_ADMIN, CHANNEL_EMAIL, KIND_ACCESS, find_subject, consume_link, identifier_hmac, normalize_identifier, peek_link,
                              register_request, release_link, report_zip)
 from helpers.security import check_admin_request
@@ -33,13 +34,13 @@ def _require_public():
         abort(404)
 
 
-def _enqueue(local_id, kind, email, _uuid):
-    """Encola el envío. El correo viaja en los argumentos de la tarea hasta que se ejecuta (el broker es privado y no guarda resultados); los logs no lo llevan."""
+def _enqueue(local_id, kind, email, phone, _uuid):
+    """Encola el envío. El correo (y el teléfono, si hay) viajan en los argumentos de la tarea hasta que se ejecuta (el broker es privado y no guarda resultados); los logs no los llevan."""
     from celery_app.tasks import send_privacy_link
     if is_email_test_mode():
         from helpers.PrivacyDelivery import process_link_request
-        return process_link_request(local_id, kind, email, _uuid=_uuid)
-    return send_privacy_link.delay(local_id, kind, email, _uuid=_uuid)
+        return process_link_request(local_id, kind, email, phone=phone, _uuid=_uuid)
+    return send_privacy_link.delay(local_id, kind, email, phone=phone, _uuid=_uuid)
 
 
 def _ip_key(ip):
@@ -57,8 +58,13 @@ def request_link(kind, body, _uuid):
     if body.get('website'):  # campo trampa: se responde igual y no se hace nada
         log('Privacy request ignored (honeypot).', uuid=_uuid, level='WARNING', event='privacy.request_ignored', kind=kind)
         return ACCEPTED
+    phone = None
     if body.get('phone'):
-        abort(422, message='Por ahora solo se puede pedir por correo electrónico.')
+        if kind != KIND_ACCESS:
+            abort(422, message='El teléfono solo se usa para pedir el informe de acceso.')
+        phone = normalize_phone(body['phone'])
+        if not phone:
+            abort(422, message='El teléfono no es un móvil utilizable.')
     try:
         channel, value = normalize_identifier(email=body.get('email'))
     except ValueError as e:
@@ -75,7 +81,7 @@ def request_link(kind, body, _uuid):
     if not RateLimit.hit('privacy-id', f'{kind}|{value}', g.PRIVACY_RATE_ID_PER_DAY * 4, 86400).allowed:  # tope de encolado; el de envíos reales está en la tarea
         log('Privacy request over the per-address cap; not queued.', uuid=_uuid, level='WARNING', event='privacy.rate_limited', kind=kind, bucket='privacy-id')
         return ACCEPTED
-    _enqueue(body['local_id'], kind, value, _uuid)
+    _enqueue(body['local_id'], kind, value, phone, _uuid)
     log('Privacy request accepted.', uuid=_uuid, event='privacy.request_accepted', kind=kind, local_id=body['local_id'])
     return ACCEPTED
 
@@ -87,13 +93,14 @@ class AccessRequest(MethodView):
     @blp.arguments(PrivacyLinkRequestSchema)
     @blp.response(503, description='El servicio no está configurado o el limitador no responde.')
     @blp.response(429, description='Demasiadas solicitudes (por IP o por correo). Lleva `Retry-After`.')
-    @blp.response(422, description='Falta el correo, no es válido o se pidió un teléfono.')
+    @blp.response(422, description='Falta el correo, no es válido, o el teléfono opcional no es un móvil utilizable.')
     @blp.response(404, description='El servicio de solicitudes está apagado.')
     @blp.response(202, PrivacyAcceptedSchema, description='Respuesta idéntica haya o no datos asociados al correo.')
     def post(self, body, _uuid=None):
         """
         Pide el informe de los datos personales (derecho de acceso). Si hay datos, se envía al correo indicado un enlace de un solo uso;
-        la respuesta es siempre la misma para no revelar quién es cliente.
+        la respuesta es siempre la misma para no revelar quién es cliente. El `phone` es opcional: si consta en una reserva ya pasada y Hecha de ese correo (y no está en la
+        lista de teléfonos excluidos del local), el informe lo muestra completo y añade los correos ocultos de otras reservas con él; si no, se ignora sin avisar.
         """
         return request_link(KIND_ACCESS, body, _uuid), 202
 
@@ -136,11 +143,12 @@ class AccessConfirm(MethodView):
         try:
             local = LocalModel.query.get(row.local_id)
             settings = local.local_settings if local else None
-            data = report_zip(find_subject(row.local_id, row.channel, value), local.name if local else '', (settings.email_contact if settings else '') or '')
+            phone = getattr(row, 'phone_hint', None)
+            data = report_zip(find_subject(row.local_id, row.channel, value, phone_hint=phone), local.name if local else '', (settings.email_contact if settings else '') or '', mask_phones=True)
         except Exception as e:
             rollback()  # si el fallo fue de BD, la sesión queda inservible hasta entonces
             try:
-                release_link(row, body['token'], value)
+                release_link(row, body['token'], value, getattr(row, 'phone_hint', None))
             except Exception as release_error:
                 log('The privacy link could not be released.', uuid=_uuid, level='ERROR', event='privacy.report_failed', request_id=row.id, error=release_error)
             log('The privacy report failed; the link was released.', uuid=_uuid, level='ERROR', event='privacy.report_failed', local_id=row.local_id, request_id=row.id, error=e)

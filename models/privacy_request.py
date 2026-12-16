@@ -10,7 +10,7 @@ class PrivacyRequestModel(db.Model):
 
     **No guarda el correo ni el teléfono en claro**: de forma permanente solo `identifier_hmac`, un HMAC-SHA256 con la clave `PRIVACY_HMAC_KEY` (`helpers/Privacy.py`). Del
     enlace de un solo uso solo se guarda `token_hash` (SHA-256 del token, que tiene 256 bits de entropía). Mientras el enlace está vivo, el identificador va además **cifrado**
-    en `identifier_enc` (Fernet, `CRYPTO_KEY`), porque al confirmar hay que saber de quién son los datos; se pone a NULL junto con `token_hash` al consumirse, fallar o
+    en `identifier_enc` (Fernet, `CRYPTO_KEY`), porque al confirmar hay que saber de quién son los datos (y, en el acceso, el teléfono opcional del formulario en `phone_enc`); se pone a NULL junto con `token_hash` al consumirse, fallar o
     caducar (la purga limpia los caducados).
     `status`: `sent` = enlace enviado y pendiente; `no_data` = no había datos (no se envía nada); `completed` = se entregó el informe o se ejecutó el
     borrado; `failed` = no se pudo enviar el enlace; `expired` = el enlace caducó sin usarse. Estas filas son datos seudónimos y se conservan lo que dicte `docs/retention.md`.
@@ -31,6 +31,7 @@ class PrivacyRequestModel(db.Model):
     identifier_hmac = db.Column(db.String(64), nullable=False)
     token_hash = db.Column(db.String(64), nullable=True)
     identifier_enc = db.Column(db.Text, nullable=True)  # identificador cifrado mientras el enlace esté vivo; NULL el resto del tiempo
+    phone_enc = db.Column(db.Text, nullable=True)  # teléfono verificado del formulario de acceso, cifrado igual que `identifier_enc` y con su mismo ciclo de vida
     status = db.Column(db.String(10), nullable=False)
     datetime_created = db.Column(db.DateTime, nullable=False)  # UTC
     datetime_expires = db.Column(db.DateTime, nullable=True)  # UTC; NULL si no hay enlace

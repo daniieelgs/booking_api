@@ -63,12 +63,12 @@ class PrivacyCase(TestCase):
 
     # ---- ayudas ----
 
-    def add_booking(self, email=EMAIL, phone='600111222', name='Maria Lopez', comment='Con prisa', local_id=None, client_id=None, day=datetime.date(2030, 6, 20), hour=10):
+    def add_booking(self, email=EMAIL, phone='600111222', name='Maria Lopez', comment='Con prisa', local_id=None, client_id=None, day=datetime.date(2030, 6, 20), hour=10, status='D'):
         init = datetime.datetime.combine(day, datetime.time(hour))
         worker, service = self.worker, self.service
         if local_id and local_id != self.local_id:
             raise AssertionError('Use add_booking_in_other_local')
-        booking = BookingModel(datetime_init=init, datetime_end=init + datetime.timedelta(minutes=30), status_id=self.status_done, client_name=name, client_tlf=phone,
+        booking = BookingModel(datetime_init=init, datetime_end=init + datetime.timedelta(minutes=30), status_id=StatusModel.query.filter_by(status=status).first().id, client_name=name, client_tlf=phone,
                                client_email=email, comment=comment, worker_id=worker, client_id=client_id, origin='W')
         db.session.add(booking)
         db.session.flush()
@@ -153,7 +153,7 @@ class TestPublicRequest(PrivacyCase):
 
     def test_validation(self):
         for body in ({'local_id': self.local_id}, {'local_id': self.local_id, 'email': 'no-es-un-correo'}, {'local_id': self.local_id, 'phone': '600111222'},
-                     {'local_id': self.local_id, 'email': EMAIL, 'phone': '600111222'}, {'email': EMAIL}):
+                     {'local_id': self.local_id, 'email': EMAIL, 'phone': '12'}, {'email': EMAIL}):
             with self.subTest(body=body):
                 r = self.client.post(getUrl('privacy', 'access-request'), data=json.dumps(body), content_type='application/json')
                 self.assertEqual(r.status_code, 422, r.json)
@@ -361,7 +361,8 @@ class TestTheReport(PrivacyCase):
         row = report['booking'][0]
         self.assertEqual((row['client_name'], row['client_email'], row['comment'], row['status']), ('Maria Lopez', EMAIL, 'Con prisa', 'D'))
         self.assertEqual(row['services'], [self.a.services[0]['name']])
-        self.assertEqual(report['client'][0]['phone_norm'], '34600111222')
+        self.assertEqual(report['client'][0]['phone_norm'], '6*****22')  # el informe público oculta a medias los teléfonos
+        self.assertEqual(row['client_tlf'], '6*****22')
         self.assertEqual(report['reminder_consent'][0]['consent_text'], 'Quiero recordatorios')
         self.assertEqual(len(report['service_booking']), 1)
 
@@ -453,6 +454,250 @@ class TestTheReport(PrivacyCase):
         source = inspect.getsource(Privacy)
         for forbidden in ('tempfile', 'open(', 'os.path', 'shutil', 'NamedTemporaryFile'):
             self.assertNotIn(forbidden, source)
+
+
+PAST = datetime.date(2020, 3, 10)
+OTHER = 'otra@gmail.com'
+OTHER_KEY = Privacy.OTHER_EMAILS_KEY
+
+
+class TestPhoneHint(PrivacyCase):
+    """El teléfono opcional del formulario (#223): solo cuenta si consta en una reserva pasada y Hecha de ese correo y no está excluido; si no, se ignora sin avisar."""
+
+    def ask_report(self, phone=None, email=EMAIL):
+        self.sent.reset_mock()
+        self.ask(email, **({'phone': phone} if phone is not None else {}))
+        response = self.confirm(self.last_token())
+        return self.open_zip(response)
+
+    def data(self, archive):
+        return json.loads(archive.read('datos.json'))
+
+    def whole(self, archive):
+        return ' '.join(archive.read(n).decode('utf-8', 'replace') for n in archive.namelist())
+
+    def mine(self, status='D', day=PAST, phone='600111222'):
+        return self.add_booking(phone=phone, day=day, status=status)
+
+    def theirs(self, phone='600111222', email=OTHER, **extra):
+        return self.add_booking(email=email, phone=phone, name='Otra Persona', comment='secreto ajeno', day=datetime.date(2031, 1, 5), **extra)
+
+    # ---- sin teléfono ----
+
+    def test_without_a_phone_every_phone_of_the_report_is_partly_hidden(self):
+        client_id = self.add_client()
+        booking = self.mine()
+        db.session.get(BookingModel, booking).client_id = client_id
+        db.session.commit()
+        report = self.data(self.ask_report())
+        self.assertEqual(report['booking'][0]['client_tlf'], '6*****22')
+        self.assertEqual(report['client'][0]['phone_norm'], '6*****22')
+        self.assertNotIn(OTHER_KEY, report)
+
+    # ---- con teléfono válido ----
+
+    def test_a_linked_phone_is_shown_in_full_in_its_own_bookings_only(self):
+        self.mine(phone='600111222')
+        self.add_booking(phone='699888777', hour=12, day=PAST)
+        report = self.data(self.ask_report('600 111 222'))
+        phones = {r['id']: r['client_tlf'] for r in report['booking']}
+        self.assertEqual(sorted(phones.values()), ['6*****77', '600111222'])
+
+    def test_it_adds_the_other_emails_with_that_phone_and_nothing_else_of_theirs(self):
+        self.mine()
+        self.theirs()
+        archive = self.ask_report('600111222')
+        report = self.data(archive)
+        self.assertEqual(report[OTHER_KEY], [{'telefono': '34600111222', 'correo': 'o*****a@gmail.com'}])
+        whole = self.whole(archive)
+        for secret in ('Otra Persona', 'secreto ajeno', OTHER, '2031', 'otra@'):
+            self.assertNotIn(secret, whole)
+        self.assertIn('o*****a@gmail.com', archive.read('informe.txt').decode())
+        self.assertIn(f'{OTHER_KEY}.csv', archive.namelist())
+
+    def test_it_finds_them_through_the_client_record_and_through_the_phone_of_old_bookings(self):
+        client_id = self.add_client('34600111222')
+        self.mine()
+        self.theirs(client_id=client_id)
+        self.theirs(email='tercera@yahoo.es')  # sin ficha: se localiza por el teléfono de la propia reserva
+        report = self.data(self.ask_report('600111222'))
+        self.assertEqual([r['correo'] for r in report[OTHER_KEY]], ['o*****a@gmail.com', 't*****a@yahoo.es'])
+
+    def test_each_other_email_appears_once_whatever_its_number_of_bookings(self):
+        self.mine()
+        self.theirs()
+        self.add_booking(email=OTHER, phone='600111222', hour=15, day=datetime.date(2031, 2, 1))
+        self.assertEqual(len(self.data(self.ask_report('600111222'))[OTHER_KEY]), 1)
+
+    def test_the_hidden_part_has_a_fixed_length(self):
+        self.mine()
+        for email in ('abcdefgh@x.com', 'abcdefghijklmnopqrstuvwxyz@x.com', 'abcd@x.com'):
+            self.theirs(email=email)
+        masked = [r['correo'] for r in self.data(self.ask_report('600111222'))[OTHER_KEY]]
+        self.assertEqual(len(masked), 3)
+        self.assertEqual({m.split('@')[0].count('*') for m in masked}, {5})
+        self.assertEqual({len(m.split('@')[0]) for m in masked}, {7})
+
+    def test_the_same_email_with_other_case_is_not_listed_as_another(self):
+        self.mine()
+        self.add_booking(email='MARIA@example.com', phone='600111222', hour=12, day=PAST)
+        self.assertNotIn(OTHER_KEY, self.data(self.ask_report('600111222')))
+
+    def test_bookings_of_another_local_are_not_listed(self):
+        from models.local import LocalModel
+        from models.service import ServiceModel
+        from models.work_group import WorkGroupModel
+        from models.work_group_worker import WorkGroupWorkerModel
+        from models.worker import WorkerModel
+        self.mine()
+        other = LocalModel(id='d' * 32, name='Otro', tlf='600000001', email='otro@example.com', location='Europe/Madrid', password='x')
+        group, worker = WorkGroupModel(name='G', local_id=other.id), WorkerModel(name='Eva')
+        db.session.add_all([other, group, worker])
+        db.session.flush()
+        db.session.add(WorkGroupWorkerModel(work_group_id=group.id, worker_id=worker.id))
+        service = ServiceModel(name='Corte', duration=30, price=15.0, work_group_id=group.id)
+        db.session.add(service)
+        db.session.flush()
+        init = datetime.datetime(2031, 6, 21, 10)
+        booking = BookingModel(datetime_init=init, datetime_end=init + datetime.timedelta(minutes=30), status_id=self.status_done, client_name='Tercero', client_tlf='600111222',
+                               client_email='tercero@example.com', worker_id=worker.id, origin='W')
+        db.session.add(booking)
+        db.session.flush()
+        db.session.add(ServiceBookingModel(service_id=service.id, booking_id=booking.id))
+        db.session.commit()
+        self.locals.append(other.id)
+        self.assertNotIn(OTHER_KEY, self.data(self.ask_report('600111222')))
+
+    # ---- teléfono que se ignora, sin avisar ----
+
+    def assert_ignored(self, archive):
+        report = self.data(archive)
+        self.assertNotIn(OTHER_KEY, report)
+        for row in report['booking']:
+            self.assertNotEqual(row['client_tlf'], '600111222')
+        whole = self.whole(archive)
+        for secret in ('Otra Persona', OTHER, 'o*****a@gmail.com'):
+            self.assertNotIn(secret, whole)
+
+    def test_a_phone_never_used_with_that_email_is_ignored(self):
+        """El ataque: escribir con un correo propio el teléfono de otra persona."""
+        self.add_booking(phone='699888777', day=PAST)
+        self.theirs(phone='600111222')
+        self.assert_ignored(self.ask_report('600111222'))
+
+    def test_only_a_past_done_booking_links_the_phone(self):
+        self.theirs()
+        for status in ('C', 'P', 'X', 'N'):
+            with self.subTest(status=status):
+                BookingModel.query.filter(BookingModel.client_email == EMAIL).delete()
+                db.session.commit()
+                self.mine(status=status)
+                self.assert_ignored(self.ask_report('600111222'))
+
+    def test_a_done_booking_that_is_not_in_the_past_does_not_link_it(self):
+        self.theirs()
+        self.mine(day=datetime.date.today() + datetime.timedelta(days=3))
+        self.assert_ignored(self.ask_report('600111222'))
+
+    def test_a_booking_of_another_email_does_not_link_it(self):
+        self.add_booking(email='alguien@example.com', phone='600111222', day=PAST)
+        self.mine(phone='699888777')
+        self.theirs()
+        self.assert_ignored(self.ask_report('600111222'))
+
+    def test_an_excluded_phone_is_ignored_even_if_it_is_linked(self):
+        from models.excluded_phone import ExcludedPhoneModel
+        self.mine()
+        self.theirs()
+        db.session.add(ExcludedPhoneModel(local_id=self.local_id, phone_norm='34600111222', reason='salón', datetime_created=datetime.datetime(2030, 1, 1)))
+        db.session.commit()
+        self.assert_ignored(self.ask_report('600111222'))
+
+    def test_an_unusable_phone_is_a_validation_error_and_sends_nothing(self):
+        self.mine()
+        for phone in ('12', 'abc', '912345678', '+0 123'):
+            with self.subTest(phone=phone):
+                self.assertEqual(self.ask(EMAIL, phone=phone).status_code, 422)
+        self.assertEqual(self.sent.call_count, 0)
+
+    # ---- no revela nada ----
+
+    def test_the_answer_is_the_same_whatever_the_phone(self):
+        self.mine()
+        self.theirs()
+        answers = []
+        for extra in ({}, {'phone': '600111222'}, {'phone': '699000000'}):
+            self.sent.reset_mock()
+            r = self.ask(EMAIL, **extra)
+            answers.append((r.status_code, r.json, self.sent.call_count))
+            PrivacyRequestModel.query.delete()  # sin el enfriamiento de 10 minutos entre enlaces del mismo correo
+            db.session.commit()
+        self.assertEqual(len(set(map(str, answers))), 1)
+
+    def test_the_email_with_the_link_does_not_mention_the_phone(self):
+        self.mine()
+        self.ask(EMAIL, phone='600111222')
+        self.assertNotIn('600111222', self.sent.call_args[0][3])
+        self.assertNotIn('600111222', self.sent.call_args[0][2])
+
+    def test_the_phone_is_kept_only_encrypted_and_only_while_the_link_lives(self):
+        self.mine()
+        self.ask(EMAIL, phone='600111222')
+        row = PrivacyRequestModel.query.one()
+        self.assertTrue(row.phone_enc)
+        self.assertNotIn('600111222', row.phone_enc + row.identifier_hmac + (row.identifier_enc or ''))
+        self.assertTrue(self.confirm(self.last_token()).status_code == 200)
+        db.session.expire_all()
+        self.assertIsNone(PrivacyRequestModel.query.one().phone_enc)
+
+    def test_a_phone_that_does_not_pass_is_not_even_stored(self):
+        self.mine(phone='699888777')
+        self.ask(EMAIL, phone='600111222')
+        self.assertIsNone(PrivacyRequestModel.query.one().phone_enc)
+
+    def test_a_link_without_a_phone_has_no_phone_column(self):
+        self.mine()
+        self.ask(EMAIL)
+        self.assertIsNone(PrivacyRequestModel.query.one().phone_enc)
+
+    # ---- se vuelve a comprobar al descargar, y un fallo no pierde el teléfono ----
+
+    def test_the_link_is_checked_again_when_the_report_is_made(self):
+        self.mine()
+        self.theirs()
+        self.ask(EMAIL, phone='600111222')
+        token = self.last_token()
+        BookingModel.query.filter(BookingModel.client_email == EMAIL).update({'status_id': StatusModel.query.filter_by(status='X').first().id})
+        db.session.commit()
+        self.assert_ignored(self.open_zip(self.confirm(token)))
+
+    def test_a_failed_download_gives_the_link_back_with_its_phone(self):
+        self.mine()
+        self.theirs()
+        self.ask(EMAIL, phone='600111222')
+        token = self.last_token()
+        with mock.patch('resources.privacy.report_zip', side_effect=RuntimeError('boom')):
+            self.assertEqual(self.confirm(token).status_code, 500)
+        self.assertTrue(PrivacyRequestModel.query.one().phone_enc)
+        self.assertIn(OTHER_KEY, self.data(self.open_zip(self.confirm(token))))
+
+    # ---- el informe dice lo que hace ----
+
+    def test_the_text_explains_the_hidden_phones(self):
+        self.mine()
+        without = self.ask_report().read('informe.txt').decode()
+        self.assertIn('ocultas', without)
+        self.assertIn('indicando ese teléfono', without)
+        with_phone = self.ask_report('600111222').read('informe.txt').decode()
+        self.assertIn('salvo el que indicaste', with_phone)
+
+    def test_the_administrator_report_is_not_masked(self):
+        self.mine()
+        r = self.client.post(getUrl('admin', 'privacy', 'client', 'report'), headers={'Authorization': f'Bearer {config_test.ADMIN_TOKEN}'},
+                             data=json.dumps({'local_id': self.local_id, 'email': EMAIL}), content_type='application/json')
+        archive = self.open_zip(r)
+        self.assertEqual(self.data(archive)['booking'][0]['client_tlf'], '600111222')
+        self.assertNotIn(OTHER_KEY, self.data(archive))
 
 
 class TestAdminReport(PrivacyCase):

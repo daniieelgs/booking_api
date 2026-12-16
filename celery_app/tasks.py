@@ -262,10 +262,10 @@ def purge_expired():
 
 
 @shared_task(bind=True, queue='default', max_retries=3, default_retry_delay=120)
-def send_privacy_link(self, local_id, kind, email, _uuid=None):
+def send_privacy_link(self, local_id, kind, email, phone=None, _uuid=None):
     """Envía el enlace de una solicitud de acceso o supresión (#223, #224). Idempotente: si el correo falla, el intento queda marcado `failed` y se reintenta."""
     from helpers.PrivacyDelivery import process_link_request
-    result = process_link_request(local_id, kind, email, _uuid=_uuid)
+    result = process_link_request(local_id, kind, email, phone=phone, _uuid=_uuid)
     if result == 'failed':
         raise self.retry()
     return result

@@ -328,6 +328,7 @@ CREATE TABLE privacy_request (
     identifier_hmac CHAR(64) NOT NULL,
     token_hash CHAR(64) NULL,
     identifier_enc TEXT NULL,
+    phone_enc TEXT NULL,
     status VARCHAR(10) NOT NULL,
     datetime_created DATETIME NOT NULL,
     datetime_expires DATETIME NULL,

@@ -36,7 +36,7 @@ def render_email(local_name: str, kind: str, link: str) -> str:
             f'<p style="color:#666;font-size:12px">{name}</p></body></html>')
 
 
-def process_link_request(local_id: str, kind: str, email: str, _uuid: Optional[str] = None) -> str:
+def process_link_request(local_id: str, kind: str, email: str, phone: Optional[str] = None, _uuid: Optional[str] = None) -> str:
     """Busca los datos del correo y, si hay, registra la solicitud y envía el enlace. Devuelve `no_local`, `recent`, `limited`, `no_data`, `sent` o `failed`.
     Lo que se registra y se loguea no lleva el correo: solo ids y el resultado."""
     if not g.PRIVACY_HMAC_KEY or not g.PRIVACY_PAGE_URL:
@@ -53,16 +53,16 @@ def process_link_request(local_id: str, kind: str, email: str, _uuid: Optional[s
     if sent_links_today(local_id, kind, channel, value) >= g.PRIVACY_RATE_ID_PER_DAY:
         log('Too many privacy links already sent to this identifier today.', uuid=_uuid, level='WARNING', event='privacy.rate_limited', local_id=local_id, kind=kind, bucket='privacy-id')
         return 'limited'
-    subject = find_subject(local_id, channel, value)
+    subject = find_subject(local_id, channel, value, phone_hint=phone if kind == KIND_ACCESS else None)  # el teléfono solo vale para el acceso; si no pasa las comprobaciones se ignora
     if not subject.has_data():
         register_request(local_id, kind, channel, value, 'no_data')
         log('Privacy link request without data; nothing sent.', uuid=_uuid, event='privacy.request_no_data', local_id=local_id, kind=kind)
         return 'no_data'
-    row, token = register_request(local_id, kind, channel, value, 'sent', with_link=True)
+    row, token = register_request(local_id, kind, channel, value, 'sent', with_link=True, phone=subject.phone_hint)
     body = render_email(local.name, kind, link_for(kind, token))
     sent = mail_local_sender(local.local_settings, value, SUBJECTS[kind], body, 'html', local.name, location_local=local.location, _uuid=_uuid)
     if not sent:
-        row.status, row.token_hash, row.identifier_enc, row.datetime_expires = 'failed', None, None, None  # un enlace que no salió no debe quedar vivo
+        row.status, row.token_hash, row.identifier_enc, row.phone_enc, row.datetime_expires = 'failed', None, None, None, None  # un enlace que no salió no debe quedar vivo
         commit()
         log('The privacy link could not be sent.', uuid=_uuid, level='ERROR', event='privacy.link_failed', local_id=local_id, kind=kind, request_id=row.id)
         return 'failed'

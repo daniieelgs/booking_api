@@ -591,10 +591,10 @@ class StatsCatalogSchema(Schema):
     limits = fields.Dict(dump_only=True)
 
 class PrivacyLinkRequestSchema(Schema):
-    """Solicitud pública de acceso o supresión (#223, #224). Solo por correo hasta que exista el canal de WhatsApp (#132)."""
+    """Solicitud pública de acceso o supresión (#223, #224). Siempre por correo (el enlace llega a él); el teléfono es una ayuda opcional del acceso, no una identidad (#132)."""
     local_id = fields.Str(required=True, validate=validate.Length(min=1, max=32), description='Local al que se piden los datos.')
     email = fields.Str(required=False, validate=[validate.Length(max=70), validate.Email()], description='Correo al que se enviará el enlace de un solo uso.')
-    phone = fields.Str(required=False, validate=validate.Length(max=20), description='Reservado para el canal de WhatsApp: hoy se rechaza con 422.')
+    phone = fields.Str(required=False, validate=validate.Length(max=20), description='Opcional, solo para el acceso: un móvil que conste en una reserva ya pasada y Hecha de ese correo. Si no cumple eso (o está en la lista de excluidos del local) se ignora sin avisar.')
     website = fields.Str(required=False, load_default='', validate=validate.Length(max=200), description='Campo trampa: debe ir vacío (lo rellenan los bots).')
 
 

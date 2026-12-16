@@ -191,7 +191,7 @@ def purge_tokens(now, dry_run, budget=None) -> StepResult:
     found = expired_links.count()
     result.found += found
     if found and not dry_run:  # el enlace caducado ya no sirve: se borra el identificador cifrado y el hash del token, y la solicitud queda como `expired`
-        expired_links.update({'status': 'expired', 'token_hash': None, 'identifier_enc': None}, synchronize_session=False)
+        expired_links.update({'status': 'expired', 'token_hash': None, 'identifier_enc': None, 'phone_enc': None}, synchronize_session=False)
         commit()
         result.deleted += found
     unknown = SessionTokenModel.query.filter(SessionTokenModel.datetime_expires.is_(None)).count()

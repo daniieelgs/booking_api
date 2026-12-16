@@ -24,16 +24,20 @@ from sqlalchemy import func
 import globals as g
 from db import addAndCommit, commit
 from helpers import ClientDataMap
+from helpers.DatetimeHelper import naiveToAware, now
+from helpers.ExcludedPhones import excluded_among
 from helpers.PhoneHelper import normalize_phone
+from helpers.PrivacyMask import mask_email, mask_phone
 from helpers.Purge import _belongs_to_local
 from helpers.ReminderConsentController import normalize_email
-from globals import log
+from globals import DONE_STATUS, log
 from helpers.security import decrypt_str, encrypt_str
 from models.blocked_email import BlockedEmailModel
 from models.blocked_phone import BlockedPhoneModel
 from models.booking import BookingModel
 from models.client import ClientModel
 from models.excluded_phone import ExcludedPhoneModel
+from models.local import LocalModel
 from models.privacy_request import PrivacyRequestModel
 from models.reminder import ReminderModel
 from models.reminder_consent import ReminderConsentModel
@@ -111,13 +115,54 @@ class Subject:
     exclusive_client_ids: Set[int] = field(default_factory=set)  # los que no tienen ninguna reserva de otra persona
     phones: Set[str] = field(default_factory=set)                # teléfonos que son solo suyos
     blocked_email_ids: List[int] = field(default_factory=list)
+    phone_hint: Optional[str] = None                              # teléfono del formulario que pasó las comprobaciones (ver `_verified_phone_hint`)
+    other_emails: List[str] = field(default_factory=list)         # correos de otras reservas con ese teléfono, **ya ocultos a medias**
 
     def has_data(self) -> bool:
         return bool(self.booking_ids or self.blocked_email_ids or self.exclusive_client_ids)
 
 
-def find_subject(local_id: str, channel: str, value: str) -> Subject:
-    """Filas que coinciden con el identificador verificado, y solo ellas. Una consulta de solo lectura."""
+def _verified_phone_hint(subject: Subject, raw_phone) -> Optional[str]:
+    """El teléfono que la persona escribió en el formulario solo se tiene en cuenta si **todas** estas se cumplen; si no, se ignora sin avisar, como si no lo hubiera puesto:
+    es un móvil utilizable, no está en la lista de teléfonos excluidos del local (números de prueba, de relleno o del propio salón, compartidos por muchas personas) y consta
+    en una reserva **ya pasada y en estado Hecha** de ese mismo correo. Sin esa última condición cualquiera podría escribir el teléfono de otra persona; con ella, tendría
+    que haber ocupado antes un hueco real con él. Mientras el teléfono no se verifique (WhatsApp, #132) este es el único vínculo que se exige."""
+    phone = normalize_phone(raw_phone)
+    if not phone or not subject.booking_ids or excluded_among(subject.local_id, [phone]):
+        return None
+    local = LocalModel.query.get(subject.local_id)
+    done = StatusModel.query.filter_by(status=DONE_STATUS).first()
+    if local is None or done is None:
+        return None
+    current = now(local.location)
+    for chunk in _chunks(subject.booking_ids):
+        for tlf, end in (BookingModel.query.with_entities(BookingModel.client_tlf, BookingModel.datetime_end)
+                         .filter(BookingModel.id.in_(chunk), BookingModel.status_id == done.id).all()):
+            if normalize_phone(tlf) == phone and naiveToAware(end, local.location) < current:
+                return phone
+    return None
+
+
+def _other_emails(subject: Subject, phone: str) -> List[str]:
+    """Correos distintos del verificado que figuran en reservas con ese teléfono, ocultos a medias y sin repetir. Solo eso: ni fechas, ni servicios, ni nombres."""
+    ids: Set[int] = set()
+    client = ClientModel.query.filter_by(local_id=subject.local_id, phone_norm=phone).first()
+    if client:
+        ids |= {i for (i,) in BookingModel.query.with_entities(BookingModel.id).filter(BookingModel.client_id == client.id, _belongs_to_local(subject.local_id)).all()}
+    legacy = (BookingModel.query.with_entities(BookingModel.id, BookingModel.client_tlf)
+              .filter(BookingModel.client_id.is_(None), BookingModel.client_tlf.isnot(None), _belongs_to_local(subject.local_id)).all())
+    ids |= {i for i, tlf in legacy if normalize_phone(tlf) == phone}
+    emails: Set[str] = set()
+    for chunk in _chunks(ids):
+        emails |= {fold_email(e) for (e,) in BookingModel.query.with_entities(BookingModel.client_email).filter(BookingModel.id.in_(chunk)).all() if e}
+    emails.discard(subject.value)
+    emails.discard('')
+    return sorted({mask_email(e) for e in emails})
+
+
+def find_subject(local_id: str, channel: str, value: str, phone_hint=None) -> Subject:
+    """Filas que coinciden con el identificador verificado, y solo ellas. Una consulta de solo lectura. `phone_hint` es el teléfono opcional del formulario de acceso
+    (solo canal correo): si pasa `_verified_phone_hint`, el informe lo muestra completo y añade los correos ocultos de otras reservas con él."""
     subject = Subject(local_id, channel, value)
     if channel == CHANNEL_EMAIL:
         # La consulta SQL solo preselecciona (la colación de la BD puede ignorar acentos o mayúsculas); la igualdad exacta se comprueba aquí.
@@ -136,6 +181,10 @@ def find_subject(local_id: str, channel: str, value: str) -> Subject:
         subject.exclusive_client_ids = subject.client_ids - shared
         for chunk in _chunks(subject.exclusive_client_ids):
             subject.phones |= {p for (p,) in ClientModel.query.with_entities(ClientModel.phone_norm).filter(ClientModel.id.in_(chunk)).all()}
+        if phone_hint:
+            subject.phone_hint = _verified_phone_hint(subject, phone_hint)
+            if subject.phone_hint:
+                subject.other_emails = _other_emails(subject, subject.phone_hint)
         return subject
 
     client = ClientModel.query.filter_by(local_id=local_id, phone_norm=value).first()
@@ -236,11 +285,27 @@ RESOLVERS = {
 }
 
 
-def build_report(subject: Subject) -> Dict[str, List[dict]]:
-    """`{tabla: [filas]}` con las columnas de `export` del mapa de datos, solo las filas de esta persona."""
+PHONE_COLUMNS = ('client_tlf', 'phone_norm')
+
+
+def _mask_phones(report: Dict[str, List[dict]], keep: Optional[str]):
+    """Oculta a medias todo teléfono del informe salvo el que la persona escribió (`keep`, ya normalizado): de ese solo se devuelve lo que ella misma tecleó."""
+    for rows in report.values():
+        for row in rows:
+            for column in PHONE_COLUMNS:
+                value = row.get(column)
+                if value is not None and not (keep is not None and normalize_phone(value) == keep):
+                    row[column] = mask_phone(value)
+
+
+def build_report(subject: Subject, mask_phones: bool = False) -> Dict[str, List[dict]]:
+    """`{tabla: [filas]}` con las columnas de `export` del mapa de datos, solo las filas de esta persona. `mask_phones` (informe público) oculta los teléfonos a medias,
+    salvo el verificado del formulario; el del administrador, que ya identificó a la persona por otra vía, va completo."""
     report: Dict[str, List[dict]] = {}
     for entry in ClientDataMap.exportable():
         report[entry.table] = RESOLVERS[entry.table](subject, entry.export)
+    if mask_phones:
+        _mask_phones(report, subject.phone_hint)
     return report
 
 
@@ -271,16 +336,24 @@ def _csv(rows: List[dict]) -> str:
     return out.getvalue()
 
 
-def _readable(subject: Subject, report: Dict[str, List[dict]], controller: str, contact: str) -> str:
+def _readable(subject: Subject, report: Dict[str, List[dict]], controller: str, contact: str, mask_phones: bool = False) -> str:
     counts = '\n'.join(f'  - {entry.description} ({len(report.get(entry.table, []))} registro(s); fichero {entry.table}.csv)' for entry in ClientDataMap.exportable())
     identifier = 'correo electrónico' if subject.channel == CHANNEL_EMAIL else 'teléfono'
+    notes = ''
+    if mask_phones:
+        notes += ('\nPor seguridad, los teléfonos aparecen con la mayor parte de sus cifras ocultas (primer dígito y dos últimos)'
+                  + (', salvo el que indicaste en el formulario.' if subject.phone_hint else '. Si quieres verlo completo, pide el informe indicando ese teléfono.') + '\n')
+    if subject.phone_hint and subject.other_emails:
+        notes += (f'\nOTROS CORREOS CON TU TELÉFONO\nEl teléfono {subject.phone_hint} figura también en reservas hechas con estos correos (ocultos a medias; no se muestra nada más de ellas):\n'
+                  + '\n'.join(f'  - {e}' for e in subject.other_emails)
+                  + '\nPara ver los datos de esas reservas, pide el informe con cada uno de esos correos: solo se entregan a quien controla el buzón.\n')
     return f'''INFORME DE DATOS PERSONALES (derecho de acceso, art. 15 RGPD)
 
 Responsable del tratamiento: {controller}{(' · contacto: ' + contact) if contact else ''}
 Generado el {utcnow().strftime('%d/%m/%Y %H:%M')} UTC para el {identifier} que verificaste con el enlace que recibiste.
 Solo incluye los datos asociados a ese {identifier}. Si reservaste con otro correo u otro teléfono, pide otro informe por separado:
 no unimos identidades sin una prueba.
-
+{notes}
 QUÉ DATOS HAY
 {counts}
 
@@ -308,12 +381,17 @@ Los datos completos, en formato legible por máquina, están en datos.json y en 
 '''
 
 
-def report_zip(subject: Subject, controller: str, contact: str = '') -> bytes:
+OTHER_EMAILS_KEY = 'otros_correos_con_tu_telefono'
+
+
+def report_zip(subject: Subject, controller: str, contact: str = '', mask_phones: bool = False) -> bytes:
     """El ZIP con el informe, en memoria: no se escribe ningún fichero con datos personales en disco."""
-    report = build_report(subject)
+    report = build_report(subject, mask_phones=mask_phones)
+    if subject.phone_hint and subject.other_emails:
+        report[OTHER_EMAILS_KEY] = [{'telefono': subject.phone_hint, 'correo': email} for email in subject.other_emails]
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr('informe.txt', _readable(subject, report, controller, contact))
+        archive.writestr('informe.txt', _readable(subject, report, controller, contact, mask_phones))
         archive.writestr('datos.json', json.dumps(report, ensure_ascii=False, indent=2, default=str))
         for table, rows in report.items():
             if rows:
@@ -330,12 +408,14 @@ def _token_hash(token: str) -> str:
 
 
 def register_request(local_id: str, kind: str, channel: str, value: str, status: str, with_link: bool = False,
-                     admin_token_id: Optional[int] = None) -> Tuple[PrivacyRequestModel, Optional[str]]:
-    """Registra la solicitud. Con `with_link` crea además el token (256 bits) y devuelve su texto, que solo existe aquí y en el correo."""
+                     admin_token_id: Optional[int] = None, phone: Optional[str] = None) -> Tuple[PrivacyRequestModel, Optional[str]]:
+    """Registra la solicitud. Con `with_link` crea además el token (256 bits) y devuelve su texto, que solo existe aquí y en el correo. `phone` (el teléfono verificado del
+    formulario de acceso) se guarda **cifrado** y solo mientras el enlace esté vivo, igual que el identificador."""
     now = utcnow()
     token = secrets.token_urlsafe(32) if with_link else None
     row = PrivacyRequestModel(local_id=local_id, kind=kind, channel=channel, identifier_hmac=identifier_hmac(local_id, channel, value), status=status,
-                              token_hash=_token_hash(token) if token else None, identifier_enc=encrypt_str(value).decode() if token else None, datetime_created=now,
+                              token_hash=_token_hash(token) if token else None, identifier_enc=encrypt_str(value).decode() if token else None,
+                              phone_enc=encrypt_str(phone).decode() if token and phone else None, datetime_created=now,
                               datetime_expires=now + datetime.timedelta(hours=g.PRIVACY_LINK_TTL_HOURS) if token else None, admin_token_id=admin_token_id,
                               datetime_completed=now if status == 'completed' else None)
     addAndCommit(row)
@@ -380,19 +460,23 @@ def consume_link(token: str, kind: str) -> Optional[Tuple[PrivacyRequestModel, s
         return None
     try:
         value = decrypt_str(request.identifier_enc.encode())
+        phone = decrypt_str(request.phone_enc.encode()) if request.phone_enc else None
     except Exception as e:  # `CRYPTO_KEY` cambiada: el enlace ya no se puede atender, pero no debe dar un 500
         log('A privacy link could not be decrypted (was CRYPTO_KEY rotated?).', level='ERROR', event='privacy.link_unreadable', request_id=request.id, error=e)
         return None
     claimed = (PrivacyRequestModel.query.filter(PrivacyRequestModel.id == request.id, PrivacyRequestModel.token_hash == _token_hash(token))
-               .update({'token_hash': None, 'identifier_enc': None, 'status': 'completed', 'datetime_completed': utcnow()}, synchronize_session=False))
+               .update({'token_hash': None, 'identifier_enc': None, 'phone_enc': None, 'status': 'completed', 'datetime_completed': utcnow()}, synchronize_session=False))
     commit()
     if claimed != 1:
         return None
-    return PrivacyRequestModel.query.get(request.id), value
+    consumed = PrivacyRequestModel.query.get(request.id)
+    consumed.phone_hint = phone  # atributo de memoria (no es una columna): el teléfono del formulario, para este uso y nada más
+    return consumed, value
 
 
-def release_link(request: PrivacyRequestModel, token: str, value: str):
+def release_link(request: PrivacyRequestModel, token: str, value: str, phone: Optional[str] = None):
     """Si lo que se hizo tras consumir el enlace falló, se devuelve a su estado para que la persona pueda reintentar (hasta su caducidad)."""
     PrivacyRequestModel.query.filter(PrivacyRequestModel.id == request.id).update(
-        {'token_hash': _token_hash(token), 'identifier_enc': encrypt_str(value).decode(), 'status': 'sent', 'datetime_completed': None}, synchronize_session=False)
+        {'token_hash': _token_hash(token), 'identifier_enc': encrypt_str(value).decode(), 'phone_enc': encrypt_str(phone).decode() if phone else None, 'status': 'sent',
+         'datetime_completed': None}, synchronize_session=False)
     commit()
