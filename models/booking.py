@@ -17,6 +17,8 @@ class BookingModel(db.Model):
         db.Index('ix_booking_status_datetime_init', 'status_id', 'datetime_init'),
         db.Index('ix_booking_datetime_updated', 'datetime_updated', 'id'),  # el ETL del almacén lee por aquí (#222)
         db.Index('ix_booking_worker_datetime_init', 'worker_id', 'datetime_init'),  # agenda de un trabajador por rango
+        # buscador de clientes (#267): índice que cubre la consulta (nombre, correo, cliente y fecha de la reserva) para que buscar recorra solo el índice de los peluqueros del local, no las filas
+        db.Index('ix_booking_worker_search', 'worker_id', 'client_name', 'client_email', 'client_id', 'datetime_init'),
     )
 
     id = db.Column(db.Integer, primary_key=True)

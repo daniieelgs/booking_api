@@ -1,5 +1,13 @@
 
-# Endpoint changelog
+# Endpoint changelog
+
+- **GET | api/v1/client/search**, **GET | api/v1/client/{client_id}** y **GET | api/v1/booking/all** (buscador de clientes del backoffice, #267; v1.7.0) :
+    1. Endpoints nuevos, solo para personal del local (sesión de la dueña `L` o de un peluquero `W`; otra sesión: `403`). Reglas, rendimiento y despliegue en `docs/client-search.md`.
+    2. `GET /client/search?q=<texto>&limit=20&cursor=...`: busca **sin rango de fechas** por nombre, correo o teléfono (`q` de 3 a 70 caracteres; `422` si no; los `%` y `_` son texto). Con `@`: principio del correo. Solo cifras: teléfono (empieza o termina por lo escrito, con o sin `34`). Otra cosa: nombre, donde cada palabra escrita debe ser el principio de una palabra del nombre (una sola palabra también busca en el principio del correo). Responde `200 {clients: [{client_id, name, email, phone, visits, last_booking: {id, datetime_init}|null, next_booking: {id, datetime_init}|null}], next_cursor, field}`, de la visita más reciente a la más antigua; `limit` 1–50 (20 por defecto); `next_cursor` es opaco y es `null` en la última página. `429` con `Retry-After` pasadas 120 búsquedas por minuto y sesión (`CLIENT_SEARCH_RATE_PER_MINUTE`). El frontend debe esperar a que se deje de teclear y cancelar la petición anterior.
+    3. `GET /client/{client_id}?limit=20&cursor=...`: ficha del cliente: `200 {client: <el mismo resumen>, bookings: [{id, datetime_init, datetime_end, status, worker: {id, name, last_name}, services: [{id, name, price}], total_price}], next_cursor}`, la más reciente primero. `404` si el cliente no existe para este local (también para uno de otro local) o, para la dueña, si no tiene reservas; `403` si es un peluquero y el cliente no tiene reservas suyas.
+    4. **Quién ve qué:** la dueña, todos los clientes del local; un peluquero, solo los clientes con reservas suyas y únicamente los datos (nombre, correo, teléfono, visitas, historial) que salen de **esas** reservas.
+    5. **Cambio visible para el peluquero:** `GET /booking/all`, `/booking/all/week` y `/booking/all/month` ahora incluyen `client_email` y `client_tlf` en cada reserva **propia** del peluquero (antes no); nunca los de reservas de otro peluquero. `GET /booking/{id}` ya los devolvía. La dueña no cambia.
+    6. **Migración previa recomendada:** `docs/migrations/search-M1-client-search-index.sql` (índice `ix_booking_worker_search`; aditivo). Sin ella el buscador funciona pero es más lento.
 
 - **POST | api/v1/privacy/erasure-request**, **POST | api/v1/privacy/erasure-request/confirm** y **DELETE | api/v1/admin/privacy/client** (derecho de supresión, #224; v1.6.0) :
     1. Endpoints nuevos, con el mismo modelo que el derecho de acceso (#223, `docs/privacy-requests.md`). Los dos públicos siguen apagados (`404`) hasta `PRIVACY_PUBLIC_ENABLED=1`; el de administrador no depende de ese interruptor.

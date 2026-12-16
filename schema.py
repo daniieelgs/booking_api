@@ -280,6 +280,8 @@ class WorkerBookingSchema(PublicBookingSchema):
     services_ids = fields.List(fields.Int(), required=True, load_only=True)
     worker_id = fields.Int(required=False, load_only=True)
     origin = fields.Str(dump_only=True, description='Quién creó la reserva: `W` web pública, `S` peluquero, `O` dueña, `A` administrador.')
+    client_email = fields.Str(dump_only=True, description='Correo del cliente. El peluquero lo ve solo en sus propias reservas (decisión del 13/12/2026, #267).')
+    client_tlf = fields.Str(dump_only=True, description='Teléfono del cliente. El peluquero lo ve solo en sus propias reservas (decisión del 13/12/2026, #267).')
 
 class BookingPatchSchema(PublicBookingPatchSchema):
     client_name = fields.Str(required=False, validate=validate.Length(min=3, max=45))
@@ -364,6 +366,52 @@ class BookingAdminWeekParams(BookingWeekParams):
     email = fields.Str(required=False, description='Espefica el email del cliente para filtrar las reservas.')
     tlf = fields.Str(required=False, description='Espefica el teléfono del cliente para filtrar las reservas.')
     
+class ClientSearchParams(Schema):
+    q = fields.Str(required=True, validate=validate.Length(min=3, max=70), description='Qué buscar (mínimo 3 caracteres): con `@`, el principio de un correo; solo cifras, un teléfono (principio o final, con o sin prefijo 34); si no, un nombre (cada palabra escrita debe ser el principio de una palabra del nombre; una sola palabra también busca en el principio del correo). Los `%` y `_` son texto, no comodines.')
+    limit = fields.Int(required=False, load_default=20, validate=validate.Range(min=1, max=50), description='Resultados por página (por defecto 20, máximo 50).')
+    cursor = fields.Str(required=False, validate=validate.Length(max=200), description='`next_cursor` de la página anterior.')
+
+class ClientHistoryParams(Schema):
+    limit = fields.Int(required=False, load_default=20, validate=validate.Range(min=1, max=50), description='Reservas por página (por defecto 20, máximo 50).')
+    cursor = fields.Str(required=False, validate=validate.Length(max=200), description='`next_cursor` de la página anterior.')
+
+class ClientBookingRefSchema(Schema):
+    id = fields.Int(dump_only=True)
+    datetime_init = fields.DateTime(dump_only=True)
+
+class ClientSummarySchema(Schema):
+    client_id = fields.Int(dump_only=True)
+    name = fields.Str(dump_only=True, allow_none=True, description='Nombre de la reserva más reciente de ese cliente (entre las que quien pregunta puede ver).')
+    email = fields.Str(dump_only=True, allow_none=True, description='Correo de esa misma reserva.')
+    phone = fields.Str(dump_only=True, allow_none=True, description='Teléfono de esa misma reserva, tal como lo escribió el cliente.')
+    visits = fields.Int(dump_only=True, description='Reservas Hechas (o confirmadas y ya pasadas).')
+    last_booking = fields.Nested(ClientBookingRefSchema, dump_only=True, allow_none=True, description='La última visita.')
+    next_booking = fields.Nested(ClientBookingRefSchema, dump_only=True, allow_none=True, description='La próxima reserva confirmada o pendiente.')
+
+class ClientSearchListSchema(Schema):
+    clients = fields.Nested(ClientSummarySchema, many=True, dump_only=True)
+    next_cursor = fields.Str(dump_only=True, allow_none=True, description='Cursor de la página siguiente; `null` si no hay más.')
+    field = fields.Str(dump_only=True, description='Por qué campo se buscó: `name`, `email` o `phone`.')
+
+class ClientHistoryServiceSchema(Schema):
+    id = fields.Int(dump_only=True)
+    name = fields.Str(dump_only=True)
+    price = fields.Float(dump_only=True)
+
+class ClientHistoryBookingSchema(Schema):
+    id = fields.Int(dump_only=True)
+    datetime_init = fields.DateTime(dump_only=True)
+    datetime_end = fields.DateTime(dump_only=True)
+    status = fields.Str(dump_only=True, description='Código del estado (`P`, `C`, `D`, `X`, `N`).')
+    worker = fields.Dict(dump_only=True, allow_none=True, description='`{id, name, last_name}` del peluquero.')
+    services = fields.Nested(ClientHistoryServiceSchema, many=True, dump_only=True)
+    total_price = fields.Float(dump_only=True)
+
+class ClientDetailSchema(Schema):
+    client = fields.Nested(ClientSummarySchema, dump_only=True)
+    bookings = fields.Nested(ClientHistoryBookingSchema, many=True, dump_only=True, description='Historial, de la más reciente a la más antigua.')
+    next_cursor = fields.Str(dump_only=True, allow_none=True)
+
 class ReminderConsentInfoSchema(Schema):
     reminders_enabled = fields.Bool(required=True, description='Si el local tiene los recordatorios activados; el frontend solo muestra la casilla si es `true`.')
     consent_text = fields.Str(required=True, description='Texto de la casilla de consentimiento que debe mostrarse junto a ella.')
