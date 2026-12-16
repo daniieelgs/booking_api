@@ -616,3 +616,19 @@ class PrivacyAdminSubjectSchema(Schema):
     email = fields.Str(required=False, validate=[validate.Length(max=70), validate.Email()])
     phone = fields.Str(required=False, validate=validate.Length(max=20))
 
+class PrivacyErasureResultSchema(Schema):
+    status = fields.Str(dump_only=True, description='`erased`, `no_data` (nada que suprimir: la operación es idempotente) o `dry_run`.')
+    bookings = fields.Int(dump_only=True, description='Reservas borradas (o que se borrarían).')
+    cancelled_future = fields.Int(dump_only=True, description='De ellas, reservas futuras que se cancelaron y se avisó al cliente.')
+    clients = fields.Int(dump_only=True, description='Fichas de cliente borradas.')
+    blocklist_pseudonymized = fields.Int(dump_only=True, description='Bajas de recordatorios que se conservan seudonimizadas.')
+    excluded_phones = fields.Int(dump_only=True, description='Teléfonos excluidos del local que eran de esa persona y se borraron.')
+
+
+class PrivacyAdminErasureSchema(Schema):
+    local_id = fields.Str(required=True, validate=validate.Length(min=1, max=32))
+    email = fields.Str(required=False, validate=[validate.Length(max=70), validate.Email()])
+    phone = fields.Str(required=False, validate=validate.Length(max=20))
+    dry_run = fields.Bool(required=False, load_default=False, description='Solo cuenta lo que se haría; no escribe nada ni envía correos.')
+    confirm = fields.Bool(required=False, load_default=False, description='Obligatorio para borrar de verdad (si no es dry_run). El borrado es irreversible salvo restaurar una copia.')
+

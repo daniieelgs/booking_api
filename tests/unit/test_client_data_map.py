@@ -52,8 +52,8 @@ class TestRealModels(unittest.TestCase):
         self.assertEqual(cdm.entries_with_action('separation', cdm.Action.NULL_COLUMNS), [])
         self.assertIn('booking', {e.table for e in cdm.exportable()})
 
-    def test_pending_decisions_are_listed(self):
-        self.assertIn(('blocked_email', 'erase'), cdm.pending_decisions())
+    def test_no_decision_is_pending_any_more(self):
+        self.assertEqual(cdm.pending_decisions(), [])  # #224 tomó la de las bajas de recordatorios: se seudonimizan
 
 
 class TestTheGuardFails(unittest.TestCase):

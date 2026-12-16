@@ -476,7 +476,7 @@ CREATE TABLE blocked_email (
 CREATE TABLE blocked_phone (
     id INT NOT NULL AUTO_INCREMENT,
     local_id CHAR(32) NOT NULL,
-    phone_norm VARCHAR(20) NOT NULL,
+    phone_norm VARCHAR(80) NOT NULL,
     source VARCHAR(12) NOT NULL,
     datetime_created DATETIME NOT NULL,
     PRIMARY KEY (id),

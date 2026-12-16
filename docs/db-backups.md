@@ -129,7 +129,11 @@ plazo del secundario: `sudo sed -i 's/--keep-dumps [0-9]*/--keep-dumps N/' /etc/
 
 **Al restaurar una copia hay que volver a aplicar las supresiones hechas después del dump**, o los datos de un cliente que pidió su supresión
 reaparecerían. Eso vale para `restore.sh --apply` (que solo reinserta filas que faltan: justo las suprimidas) y para `promote-secondary.sh`.
-Cómo se registran las supresiones para poder repetirlas es parte de #224 (propuesta: un registro mínimo y seudonimizado); hasta entonces, avisa al titular antes de restaurar.
+Las supresiones quedan en `privacy_request` (`docs/privacy-requests.md`) solo con un HMAC del identificador, así que **no se pueden reconstruir los datos** a partir de ella: dado un
+correo concreto sí se puede comprobar si ya se suprimió (se calcula su HMAC con `PRIVACY_HMAC_KEY` y se busca en `identifier_hmac`). Una restauración con binlog (PITR) hasta justo antes del
+incidente conserva el registro y las supresiones; una restauración de un dump nocturno pierde las posteriores al dump, y entonces hay que **volver a pedir al administrador que las
+ejecute** (`DELETE /admin/privacy/client`, que es idempotente) con los identificadores que conozca el titular del tratamiento, y avisar a quien las pidió. Las bajas de recordatorios
+seudonimizadas se restauran con el resto de la BD y siguen valiendo mientras `PRIVACY_HMAC_KEY` sea la misma.
 
 ## Operación
 

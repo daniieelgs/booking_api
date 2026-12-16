@@ -1,6 +1,6 @@
 # Derechos de acceso y supresión (#223, #224)
 
-Un cliente puede pedir desde el frontend **el informe de sus datos** (acceso, art. 15 RGPD; #223) y, cuando exista #224, **que se borren** (supresión, art. 17). El
+Un cliente puede pedir desde el frontend **el informe de sus datos** (acceso, art. 15 RGPD; #223) y **que se borren** (supresión, art. 17; #224). El
 administrador puede hacer lo mismo por otra vía. Plazo legal: un mes; el flujo automático responde en minutos.
 
 ## Principio
@@ -53,6 +53,28 @@ Hoy **solo por correo**: el enlace llega siempre a un correo, y el correo es la 
 Antes de abrir el canal de teléfono hay que aplicar al teléfono la misma regla de «ficha compartida
 entre dos personas» que ya rige para el correo (hoy el endpoint de administrador por teléfono entrega todas las reservas de esa ficha, incluidas las de quien comparte el número, #172).
 
+## Supresión (#224)
+
+`POST /privacy/erasure-request` (mismo formulario, mismas garantías de respuesta idéntica y de límites que el acceso) envía un enlace de un solo uso al correo. **Pedir no borra nada**: la
+página del frontend (a la que apunta `PRIVACY_PAGE_URL#kind=erasure&token=...`) debe explicar qué se borra y qué no, y solo `POST /privacy/erasure-request/confirm` `{token}` ejecuta el borrado.
+Alguien que conozca el correo de otra persona puede **pedir** la supresión, pero no ejecutarla: el enlace llega a la bandeja de su titular. Un enlace de acceso no sirve para borrar ni al revés.
+
+Qué hace (`helpers/Erasure.py`; qué tablas lo dicta `helpers/ClientDataMap.py`, columna `erase`, y un test comprueba que coinciden):
+1. **Reservas futuras:** se cancelan y se envía el correo de cancelación de siempre, **antes** de borrarlas (un fallo de SMTP se registra y no frena la supresión).
+2. Se intenta copiar al almacén lo que falte (hechos sin datos personales) para no perder las estadísticas de esas reservas.
+3. En una transacción: borra las reservas de esa persona en ese local (y `service_booking`, `reminder`, `reminder_consent`, `booking_staff_creation`), su ficha `client` **si no la comparte
+   con otra persona** (y sus inscripciones), y sus teléfonos excluidos.
+4. **Bajas de recordatorios:** no se borran, se **seudonimizan** (`hmac:<64 hex>` en `blocked_email.email_norm` / `blocked_phone.phone_norm`): se sigue respetando que no quiere recibir
+   correos sin guardar el correo. La base legal es cumplir su oposición. Las rutas de envío (`helpers/ReminderConsentController.py`) comprueban el valor en claro y el seudonimizado. **`PRIVACY_HMAC_KEY` debe estar
+   también en el worker y el beat de recordatorios**: sin ella no se puede comprobar una baja seudonimizada y, por seguridad, no se envía ningún recordatorio a ese local (error `privacy.blocklist_unverifiable`).
+5. En el almacén los hechos se quedan (no tienen nombre, correo ni teléfono) y se marcan `source_deleted` para que la reconciliación no los convierta en cancelados; su `client_ref` queda como un
+   número sin nadie detrás (decisión del 07/12).
+
+Los logs (90 días) y las copias (35 días) caducan solos: la respuesta al titular debe decirlo (`docs/retention.md`, `docs/db-backups.md`: qué pasa al restaurar). Es **idempotente**: repetirlo devuelve `no_data`.
+
+**Administrador:** `DELETE /api/v1/admin/privacy/client` `{local_id, email | phone, dry_run?, confirm?}`. Sin `confirm: true` ni `dry_run: true` da `422`; con `dry_run` solo cuenta. Haz una copia
+reciente de la BD antes de usarlo en producción. Por teléfono se borra todo lo que tenga ese teléfono (también reservas con otro correo de quien lo comparta, #172): úsalo solo con la certeza de que el número es de quien lo pide.
+
 ## Qué contiene el ZIP
 
 Se genera **en memoria al descargarlo**; no se escribe ningún fichero con datos personales en disco (un test lo vigila). `informe.txt` (qué datos, para qué, con qué base legal,
@@ -76,8 +98,8 @@ resultados) y los logs no lo llevan (solo ids y resultado, `docs/logging.md`; la
 
 ## Activar (por orden)
 
-1. Aplicar `docs/migrations/privacy-M1-requests.sql` **antes** del código (BD compartida; es aditiva).
-2. Definir `PRIVACY_HMAC_KEY` (aleatoria y larga) y `PRIVACY_PAGE_URL` (página del frontend) en el entorno de la API y del worker; reiniciar `web` y `worker`.
+1. Aplicar `docs/migrations/privacy-M1-requests.sql` y `privacy-M2-blocklist-pseudonym.sql` **antes** del código (BD compartida; son aditivas).
+2. Definir `PRIVACY_HMAC_KEY` (aleatoria y larga; **la misma en todos los procesos**: API, `worker`, `reminder-worker` y `reminder-beat`) y `PRIVACY_PAGE_URL` (página del frontend); reiniciar `web`, `worker` y los de recordatorios.
 3. Probar primero el endpoint de administrador con un cliente de prueba y, en el secundario o en staging (`docs/staging.md`), el flujo completo con un correo permitido.
 4. Cuando el frontend tenga el formulario y la página de descarga: `PRIVACY_PUBLIC_ENABLED=1` y reiniciar. Apagarlo: ponerlo a `0` y reiniciar.
 

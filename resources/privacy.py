@@ -15,11 +15,12 @@ from helpers.error.SecurityError.NoTokenProvidedException import NoTokenProvided
 from helpers.error.SecurityError.TokenNotFound import TokenNotFoundException
 from helpers.LoggingMiddleware import log_route
 from helpers.PhoneHelper import normalize_phone
-from helpers.Privacy import (CHANNEL_ADMIN, CHANNEL_EMAIL, KIND_ACCESS, find_subject, consume_link, identifier_hmac, normalize_identifier, peek_link,
+from helpers.Erasure import erase
+from helpers.Privacy import (CHANNEL_ADMIN, CHANNEL_EMAIL, KIND_ACCESS, KIND_ERASURE, find_subject, consume_link, identifier_hmac, normalize_identifier, peek_link,
                              register_request, release_link, report_zip)
 from helpers.security import check_admin_request
 from models.local import LocalModel
-from schema import (PrivacyAcceptedSchema, PrivacyAdminSubjectSchema, PrivacyLinkRequestSchema, PrivacyLinkStatusSchema, PrivacyTokenSchema)
+from schema import (PrivacyAcceptedSchema, PrivacyAdminErasureSchema, PrivacyAdminSubjectSchema, PrivacyErasureResultSchema, PrivacyLinkRequestSchema, PrivacyLinkStatusSchema, PrivacyTokenSchema)
 
 blp = Blueprint('privacy', __name__, description='Derechos de acceso y supresión de datos personales (públicos, con enlace de un solo uso).')
 admin_blp = Blueprint('privacy_admin', __name__, description='Derechos de acceso y supresión atendidos por el administrador.')
@@ -105,6 +106,24 @@ class AccessRequest(MethodView):
         return request_link(KIND_ACCESS, body, _uuid), 202
 
 
+@blp.route('erasure-request')
+class ErasureRequest(MethodView):
+
+    @log_route
+    @blp.arguments(PrivacyLinkRequestSchema)
+    @blp.response(503, description='El servicio no está configurado o el limitador no responde.')
+    @blp.response(429, description='Demasiadas solicitudes desde esa IP. Lleva `Retry-After`.')
+    @blp.response(422, description='Falta el correo, no es válido o se pidió un teléfono.')
+    @blp.response(404, description='El servicio de solicitudes está apagado.')
+    @blp.response(202, PrivacyAcceptedSchema, description='Respuesta idéntica haya o no datos asociados al correo.')
+    def post(self, body, _uuid=None):
+        """
+        Pide la supresión de los datos personales (derecho al olvido). **No borra nada**: si hay datos, se envía al correo indicado un enlace de un solo uso
+        y el borrado solo se ejecuta al confirmarlo. La respuesta es siempre la misma.
+        """
+        return request_link(KIND_ERASURE, body, _uuid), 202
+
+
 @blp.route('link-status')
 class LinkStatus(MethodView):
 
@@ -155,6 +174,38 @@ class AccessConfirm(MethodView):
             abort(500, message=str(e) if DEBUG else 'No se pudo generar el informe. Inténtalo de nuevo.')
         log('Privacy report delivered.', uuid=_uuid, event='privacy.report_delivered', local_id=row.local_id, request_id=row.id)
         return Response(data, mimetype='application/zip', headers={'Content-Disposition': 'attachment; filename="mis-datos.zip"', 'Cache-Control': 'no-store'})
+
+
+@blp.route('erasure-request/confirm')
+class ErasureConfirm(MethodView):
+
+    @log_route
+    @blp.arguments(PrivacyTokenSchema)
+    @blp.response(500, description='No se pudo suprimir; no se ha borrado nada y el enlace sigue vivo para reintentar.')
+    @blp.response(404, description='El enlace no es válido, ha caducado o ya se usó.')
+    @blp.response(200, PrivacyErasureResultSchema)
+    def post(self, body, _uuid=None):
+        """
+        Consume el enlace y **suprime los datos**: borra las reservas (las futuras se cancelan y se avisa al cliente), su ficha de cliente y sus consentimientos,
+        y conserva su baja de recordatorios solo en forma seudonimizada. Irreversible. Es un `POST` a propósito: abrir el enlace no ejecuta nada.
+        """
+        _require_public()
+        consumed = consume_link(body['token'], KIND_ERASURE)
+        if consumed is None:
+            abort(404, message=INVALID_LINK)
+        row, value = consumed
+        try:
+            local = LocalModel.query.get(row.local_id)
+            result = erase(find_subject(row.local_id, row.channel, value), local, uuid=_uuid)
+        except Exception as e:
+            rollback()
+            try:
+                release_link(row, body['token'], value)
+            except Exception as release_error:
+                log('The privacy link could not be released.', uuid=_uuid, level='ERROR', event='privacy.report_failed', request_id=row.id, error=release_error)
+            log('The erasure failed; the link was released.', uuid=_uuid, level='ERROR', event='privacy.report_failed', local_id=row.local_id, request_id=row.id, error=e)
+            abort(500, message=str(e) if DEBUG else 'No se pudo completar la supresión. Inténtalo de nuevo.')
+        return {'status': 'erased' if result.bookings or result.clients or result.blocklist_pseudonymized else 'no_data', **result.as_dict()}
 
 
 def admin_token_id():
@@ -209,3 +260,32 @@ class AdminReport(MethodView):
         row, _ = register_request(local.id, KIND_ACCESS, CHANNEL_ADMIN, value, 'completed', admin_token_id=token_id)
         log('Privacy report generated by an administrator.', uuid=_uuid, event='privacy.admin_report', local_id=local.id, request_id=row.id, via=channel)
         return Response(data, mimetype='application/zip', headers={'Content-Disposition': 'attachment; filename="datos.zip"', 'Cache-Control': 'no-store'})
+
+
+@admin_blp.route('client')
+class AdminErasure(MethodView):
+
+    @log_route
+    @admin_blp.arguments(PrivacyAdminErasureSchema)
+    @admin_blp.response(422, description='Falta el correo o el teléfono, no son válidos, o se pide borrar sin `confirm`.')
+    @admin_blp.response(404, description='El local no existe.')
+    @admin_blp.response(403, description='No tienes permisos para usar este endpoint.')
+    @admin_blp.response(401, description='Falta cabecera de autorización o el token no es válido.')
+    @admin_blp.response(200, PrivacyErasureResultSchema)
+    def delete(self, body, _uuid=None):
+        """
+        Suprime los datos de una persona (por correo **o** teléfono) a petición suya por otra vía. Irreversible: exige `confirm: true`, y con `dry_run: true`
+        solo cuenta lo que haría. Idempotente: repetirlo devuelve `no_data`. Haz una copia reciente de la BD antes de usarlo en producción.
+        """
+        token_id = admin_token_id()
+        local, channel, value = admin_subject(body)
+        if not body['dry_run'] and not body['confirm']:
+            abort(422, message='Borrar es irreversible: envía `confirm: true` (o `dry_run: true` para ver antes qué se borraría).')
+        subject = find_subject(local.id, channel, value)
+        result = erase(subject, local, dry_run=body['dry_run'], uuid=_uuid)
+        if body['dry_run']:
+            return {'status': 'dry_run', **result.as_dict()}
+        status = 'erased' if result.bookings or result.clients or result.blocklist_pseudonymized else 'no_data'
+        row, _ = register_request(local.id, KIND_ERASURE, CHANNEL_ADMIN, value, 'completed' if status == 'erased' else 'no_data', admin_token_id=token_id)
+        log('Privacy erasure done by an administrator.', uuid=_uuid, event='privacy.erasure_done', local_id=local.id, request_id=row.id, via=channel)
+        return {'status': status, **result.as_dict()}

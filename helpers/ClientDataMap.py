@@ -153,7 +153,7 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         export=('email_norm', 'source', 'datetime_created'),
         separation=Rule(Action.KEEP, reason='Honra la baja del cliente: sin ella se le volvería a escribir.'),
         erase=Rule(Action.PSEUDONYMIZE, ('email_norm',),
-                   reason='Se conserva solo un registro seudonimizado (HMAC) para seguir respetando la baja; se declara en la política.', pending=True),
+                   reason='Se conserva solo un registro seudonimizado (HMAC, `hmac:<64 hex>`) para seguir respetando la baja; se declara en la política (decidido el 13/12, #224).'),
         inactivity=Rule(Action.KEEP, reason='La baja se respeta mientras exista el correo; no depende del identificador de cliente.')),
     ClientDataEntry(
         table='blocked_phone',
@@ -164,7 +164,7 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         export=('phone_norm', 'source', 'datetime_created'),
         separation=Rule(Action.KEEP, reason='Honra la baja del cliente: sin ella se le volvería a escribir.'),
         erase=Rule(Action.PSEUDONYMIZE, ('phone_norm',),
-                   reason='Se conserva solo un registro seudonimizado (HMAC) para seguir respetando la baja; se declara en la política.', pending=True),
+                   reason='Se conserva solo un registro seudonimizado (HMAC, `hmac:<64 hex>`) para seguir respetando la baja; se declara en la política (decidido el 13/12, #224).'),
         inactivity=Rule(Action.KEEP, reason='La baja se respeta mientras exista el teléfono; no depende del identificador de cliente.')),
     ClientDataEntry(
         table='local_reminder_excluded_phone',

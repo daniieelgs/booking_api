@@ -13,7 +13,7 @@ Fuente única de los plazos que aplica el sistema (programa de datos #212, decis
 | Tokens de sesión | Hasta su caducidad + 7 días (`PURGE_TOKEN_GRACE_DAYS`) | `docs/purge.md` | Hecho |
 | Copias de seguridad cifradas en el secundario | 35 días | `docs/db-backups.md` | Hecho |
 | Dump y binlogs sin cifrar en el primario | 2 dumps y 7 días (más cortos que el plazo declarado) | `docs/db-backups.md` | Hecho |
-| Baja de recordatorios (correo normalizado, seudonimizado) | Mientras dure la baja: es la garantía de no volver a escribir | #224 | Pendiente |
+| Baja de recordatorios (correo normalizado, seudonimizado) | Mientras dure la baja: es la garantía de no volver a escribir. Al suprimir al cliente se conserva solo como HMAC (`hmac:...`) | #224 (`docs/privacy-requests.md`) | Hecho |
 | Registro de solicitudes de acceso y supresión (`privacy_request`: solo HMAC del identificador, nunca el correo ni el teléfono en claro) | **Pendiente de decidir** (propuesta: 3 años). El identificador cifrado de un enlace vivo se borra al usarlo o caducar (72 h) | `docs/privacy-requests.md` | Registro hecho (#223); sin purga |
 
 Las copias de seguridad contienen los datos hasta 35 días después de que se borren en producción: así se declara al cliente que ejerce su derecho de supresión (#224).

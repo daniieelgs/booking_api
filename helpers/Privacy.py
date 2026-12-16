@@ -11,7 +11,6 @@ solicitudes (`privacy_request`) lleva solo un HMAC del identificador y el hash d
 import csv
 import datetime
 import hashlib
-import hmac
 import io
 import json
 import secrets
@@ -28,6 +27,7 @@ from helpers.DatetimeHelper import naiveToAware, now
 from helpers.ExcludedPhones import excluded_among
 from helpers.PhoneHelper import normalize_phone
 from helpers.PrivacyMask import mask_email, mask_phone
+from helpers.PrivacyKeys import PrivacyConfigError, fold_email, identifier_hmac  # noqa: F401 (se reexportan: otros módulos los toman de aquí)
 from helpers.Purge import _belongs_to_local
 from helpers.ReminderConsentController import normalize_email
 from globals import DONE_STATUS, log
@@ -52,10 +52,6 @@ CHANNEL_EMAIL, CHANNEL_PHONE, CHANNEL_ADMIN = 'email', 'phone', 'admin'
 CHUNK = 500
 
 
-class PrivacyConfigError(Exception):
-    """Falta `PRIVACY_HMAC_KEY` o `PRIVACY_PAGE_URL`: no se registra ni se envía nada."""
-
-
 def utcnow() -> datetime.datetime:
     return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
@@ -63,15 +59,6 @@ def utcnow() -> datetime.datetime:
 # --------------------------------------------------------------------------------------------------------------------
 # Identificador verificado
 # --------------------------------------------------------------------------------------------------------------------
-
-_ASCII_LOWER = {ord(c): ord(c.lower()) for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'}
-
-
-def fold_email(raw) -> str:
-    """Quita espacios y pasa a minúsculas **solo las letras ASCII**. No usa `str.lower()`: este pasa a ASCII algunos caracteres que no lo son (el signo Kelvin `K` da
-    `k`), y con ellos se podría hacer pasar un correo por otro. La igualdad con esta función es la prueba de identidad, nunca la colación de la BD."""
-    return (raw or '').strip().translate(_ASCII_LOWER)
-
 
 def normalize_identifier(email=None, phone=None) -> Tuple[str, str]:
     """`(canal, valor normalizado)`. Exactamente uno de los dos; `ValueError` si falta, sobra o no es utilizable."""
@@ -85,14 +72,6 @@ def normalize_identifier(email=None, phone=None) -> Tuple[str, str]:
     if not value:
         raise ValueError('El teléfono no es un móvil utilizable.')
     return CHANNEL_PHONE, value
-
-
-def identifier_hmac(local_id: str, channel: str, value: str) -> str:
-    """HMAC-SHA256 del identificador acotado al local y al canal. Es lo único del identificador que se guarda."""
-    if not g.PRIVACY_HMAC_KEY:
-        raise PrivacyConfigError('PRIVACY_HMAC_KEY no está configurada.')
-    message = f'{local_id}\x1f{channel}\x1f{value}'.encode('utf-8')
-    return hmac.new(g.PRIVACY_HMAC_KEY.encode('utf-8'), message, hashlib.sha256).hexdigest()
 
 
 def _chunks(values: Iterable, size: int = CHUNK):
