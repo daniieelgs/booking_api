@@ -174,7 +174,7 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         links=(),
         export=('phone_norm', 'reason', 'datetime_created'),
         separation=Rule(Action.KEEP, reason='Configuración del local, no un dato de su clientela: no depende de las reservas.'),
-        erase=Rule(Action.DELETE, reason='Solo si el número es el de quien pide la supresión.'),
+        erase=Rule(Action.DELETE, reason='Solo si el número es el de quien pide la supresión, es decir, por el canal teléfono: por correo no se toca, es un ajuste del salón.'),
         inactivity=Rule(Action.NOT_APPLICABLE, reason='Configuración del local, no depende del identificador de cliente.')),
 )}
 

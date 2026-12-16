@@ -61,19 +61,24 @@ Alguien que conozca el correo de otra persona puede **pedir** la supresión, per
 
 Qué hace (`helpers/Erasure.py`; qué tablas lo dicta `helpers/ClientDataMap.py`, columna `erase`, y un test comprueba que coinciden):
 1. **Reservas futuras:** se cancelan y se envía el correo de cancelación de siempre, **antes** de borrarlas (un fallo de SMTP se registra y no frena la supresión).
-2. Se intenta copiar al almacén lo que falte (hechos sin datos personales) para no perder las estadísticas de esas reservas.
-3. En una transacción: borra las reservas de esa persona en ese local (y `service_booking`, `reminder`, `reminder_consent`, `booking_staff_creation`), su ficha `client` **si no la comparte
-   con otra persona** (y sus inscripciones), y sus teléfonos excluidos.
+2. Se intenta copiar al almacén lo que falte (hechos sin datos personales) para no perder las estadísticas de esas reservas, en **una sola pasada** del ETL (esto corre dentro de la petición; lo
+   que falte lo copia el ETL del beat). Sin `PRIVACY_HMAC_KEY` **no se empieza** (503, sin cancelar ni borrar nada): las bajas no se podrían seudonimizar.
+3. En una transacción: borra las reservas de esa persona en ese local (y `service_booking`, `reminder`, `reminder_consent`, `booking_staff_creation`) y su ficha `client` **si no la comparte
+   con otra persona** (y sus inscripciones). Los **teléfonos excluidos** (`local_reminder_excluded_phone`) solo se quitan al suprimir **por teléfono**: por correo no se tocan, son un ajuste del salón.
 4. **Bajas de recordatorios:** no se borran, se **seudonimizan** (`hmac:<64 hex>` en `blocked_email.email_norm` / `blocked_phone.phone_norm`): se sigue respetando que no quiere recibir
    correos sin guardar el correo. La base legal es cumplir su oposición. Las rutas de envío (`helpers/ReminderConsentController.py`) comprueban el valor en claro y el seudonimizado. **`PRIVACY_HMAC_KEY` debe estar
    también en el worker y el beat de recordatorios**: sin ella no se puede comprobar una baja seudonimizada y, por seguridad, no se envía ningún recordatorio a ese local (error `privacy.blocklist_unverifiable`).
-5. En el almacén los hechos se quedan (no tienen nombre, correo ni teléfono) y se marcan `source_deleted` para que la reconciliación no los convierta en cancelados; su `client_ref` queda como un
-   número sin nadie detrás (decisión del 07/12).
+5. En el almacén los hechos se quedan (no tienen nombre, correo ni teléfono) y se marcan `source_deleted` **antes** de borrar, para que la reconciliación no los convierta en cancelados; su `client_ref`
+   queda como un número sin nadie detrás (decisión del 07/12).
+
+Si el proceso muere a mitad (tiempo máximo del servidor, falta de memoria) tras consumir el enlace, no se libera solo: la persona pide otro enlace (pasados 10 minutos) o el administrador repite la
+operación, que es idempotente. **Cambiar `PRIVACY_HMAC_KEY` deja de reconocer las bajas ya seudonimizadas** (sin error: se volvería a escribir a quien se dio de baja): no se cambia sin reseudonimizarlas.
 
 Los logs (90 días) y las copias (35 días) caducan solos: la respuesta al titular debe decirlo (`docs/retention.md`, `docs/db-backups.md`: qué pasa al restaurar). Es **idempotente**: repetirlo devuelve `no_data`.
 
 **Administrador:** `DELETE /api/v1/admin/privacy/client` `{local_id, email | phone, dry_run?, confirm?}`. Sin `confirm: true` ni `dry_run: true` da `422`; con `dry_run` solo cuenta. Haz una copia
-reciente de la BD antes de usarlo en producción. Por teléfono se borra todo lo que tenga ese teléfono (también reservas con otro correo de quien lo comparta, #172): úsalo solo con la certeza de que el número es de quien lo pide.
+reciente de la BD antes de usarlo en producción. Por teléfono se borra todo lo que tenga ese teléfono, también reservas con otro correo de quien lo comparta (#172), y se avisa a esos correos de la cancelación de sus reservas futuras. Por eso `dry_run` devuelve
+`distinct_emails` y, si hay más de uno, borrar exige además `accept_shared: true` (`422` si no). También se seudonimizan las bajas de los correos de las reservas borradas que no conserven otra reserva.
 
 ## Qué contiene el ZIP
 

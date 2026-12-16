@@ -16,6 +16,7 @@ from helpers.error.SecurityError.TokenNotFound import TokenNotFoundException
 from helpers.LoggingMiddleware import log_route
 from helpers.PhoneHelper import normalize_phone
 from helpers.Erasure import erase
+from helpers.PrivacyKeys import PrivacyConfigError
 from helpers.Privacy import (CHANNEL_ADMIN, CHANNEL_EMAIL, KIND_ACCESS, KIND_ERASURE, find_subject, consume_link, identifier_hmac, normalize_identifier, peek_link,
                              register_request, release_link, report_zip)
 from helpers.security import check_admin_request
@@ -190,6 +191,9 @@ class ErasureConfirm(MethodView):
         y conserva su baja de recordatorios solo en forma seudonimizada. Irreversible. Es un `POST` a propósito: abrir el enlace no ejecuta nada.
         """
         _require_public()
+        if not g.PRIVACY_HMAC_KEY:  # antes de consumir el enlace: sin clave no se puede suprimir del todo
+            log('Erasure requested but PRIVACY_HMAC_KEY is missing.', uuid=_uuid, level='ERROR', event='privacy.not_configured')
+            abort(503, message='Este servicio no está disponible ahora mismo.')
         consumed = consume_link(body['token'], KIND_ERASURE)
         if consumed is None:
             abort(404, message=INVALID_LINK)
@@ -281,8 +285,14 @@ class AdminErasure(MethodView):
         local, channel, value = admin_subject(body)
         if not body['dry_run'] and not body['confirm']:
             abort(422, message='Borrar es irreversible: envía `confirm: true` (o `dry_run: true` para ver antes qué se borraría).')
+        if not body['dry_run'] and not g.PRIVACY_HMAC_KEY:
+            abort(503, message='Falta PRIVACY_HMAC_KEY: sin ella no se puede seudonimizar la baja de recordatorios y la supresión quedaría a medias.')
         subject = find_subject(local.id, channel, value)
-        result = erase(subject, local, dry_run=body['dry_run'], uuid=_uuid)
+        result = erase(subject, local, dry_run=True, uuid=_uuid)
+        if not body['dry_run'] and result.distinct_emails > 1 and not body['accept_shared']:
+            abort(422, message=f'Ese teléfono aparece en reservas de {result.distinct_emails} correos distintos (¿lo comparten varias personas?). Borrarlo avisa y borra las reservas de todas. '
+                               'Revísalo con `dry_run: true` y, si es lo que se quiere, repite con `accept_shared: true`.')
+        result = erase(subject, local, dry_run=body['dry_run'], uuid=_uuid) if not body['dry_run'] else result
         if body['dry_run']:
             return {'status': 'dry_run', **result.as_dict()}
         status = 'erased' if result.bookings or result.clients or result.blocklist_pseudonymized else 'no_data'

@@ -622,7 +622,8 @@ class PrivacyErasureResultSchema(Schema):
     cancelled_future = fields.Int(dump_only=True, description='De ellas, reservas futuras que se cancelaron y se avisó al cliente.')
     clients = fields.Int(dump_only=True, description='Fichas de cliente borradas.')
     blocklist_pseudonymized = fields.Int(dump_only=True, description='Bajas de recordatorios que se conservan seudonimizadas.')
-    excluded_phones = fields.Int(dump_only=True, description='Teléfonos excluidos del local que eran de esa persona y se borraron.')
+    excluded_phones = fields.Int(dump_only=True, description='Teléfonos excluidos del local que se borraron (solo al suprimir por teléfono: es un ajuste del salón).')
+    distinct_emails = fields.Int(dump_only=True, description='Correos distintos entre las reservas afectadas; más de uno indica un teléfono compartido.')
 
 
 class PrivacyAdminErasureSchema(Schema):
@@ -631,4 +632,5 @@ class PrivacyAdminErasureSchema(Schema):
     phone = fields.Str(required=False, validate=validate.Length(max=20))
     dry_run = fields.Bool(required=False, load_default=False, description='Solo cuenta lo que se haría; no escribe nada ni envía correos.')
     confirm = fields.Bool(required=False, load_default=False, description='Obligatorio para borrar de verdad (si no es dry_run). El borrado es irreversible salvo restaurar una copia.')
+    accept_shared = fields.Bool(required=False, load_default=False, description='Por teléfono: obligatorio si las reservas son de más de un correo (un teléfono compartido): se avisa y se borra a todas esas personas.')
 

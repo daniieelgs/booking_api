@@ -168,13 +168,13 @@ class TestWhatIsErasedAndWhatIsNot(ErasureCase):
         other = self.add_booking(email='otra@example.com', phone='699999999', name='Otra', client_id=other_client, hour=12)
         r = self.erase_by_admin()
         self.assertEqual((r.status_code, r.json['status']), (200, 'erased'))
-        self.assertEqual((r.json['bookings'], r.json['clients'], r.json['excluded_phones'], r.json['blocklist_pseudonymized']), (1, 1, 1, 1))
+        self.assertEqual((r.json['bookings'], r.json['clients'], r.json['excluded_phones'], r.json['blocklist_pseudonymized']), (1, 1, 0, 1))
         db.session.expire_all()
         self.assertFalse(self.exists(booking))
         for model in (ServiceBookingModel, ReminderConsentModel, ReminderModel):
             self.assertEqual(model.query.filter_by(booking_id=booking).count(), 0, model.__name__)
         self.assertEqual(ReminderEnrollmentModel.query.filter_by(client_id=client_id).count(), 0)
-        self.assertEqual(ExcludedPhoneModel.query.count(), 0)
+        self.assertEqual(ExcludedPhoneModel.query.count(), 1)  # por correo no se toca: es un ajuste del salón
         self.assertTrue(self.exists(other))
         self.assertIsNotNone(db.session.get(ClientModel, other_client))
 
@@ -283,7 +283,7 @@ class TestWhatIsErasedAndWhatIsNot(ErasureCase):
         mine = self.add_booking(client_id=client_id)
         legacy = self.add_booking(email='otro@example.com', hour=12)  # sin ficha: se localiza por teléfono
         elsewhere = self.add_booking(email='z@example.com', phone='699999999', hour=14)
-        r = self.admin_erase({'local_id': self.local_id, 'phone': '600111222', 'confirm': True})
+        r = self.admin_erase({'local_id': self.local_id, 'phone': '600111222', 'confirm': True, 'accept_shared': True})
         self.assertEqual((r.json['bookings'], r.json['clients']), (2, 1))
         self.assertFalse(self.exists(mine) or self.exists(legacy))
         self.assertTrue(self.exists(elsewhere))
@@ -291,6 +291,93 @@ class TestWhatIsErasedAndWhatIsNot(ErasureCase):
     def test_the_map_and_the_erasure_cover_the_same_tables(self):
         mapped = {e.table for e in ClientDataMap.entries_with_action('erase', ClientDataMap.Action.DELETE, ClientDataMap.Action.PSEUDONYMIZE)}
         self.assertEqual(Erasure.ERASED_TABLES, mapped)
+
+
+class TestSharedPhoneAndKeys(ErasureCase):
+    """Salvaguardas de la revisión de seguridad: teléfono compartido, clave ausente, ajuste del salón, colisión de seudónimos."""
+
+    def two_people_one_phone(self):
+        client_id = self.add_client('34600111222')
+        a = self.add_booking(client_id=client_id)
+        b = self.add_booking(email='hijo@example.com', name='Hijo', client_id=client_id, hour=12)
+        return client_id, a, b
+
+    def test_a_shared_phone_needs_an_explicit_acceptance_and_the_dry_run_shows_it(self):
+        _, a, b = self.two_people_one_phone()
+        body = {'local_id': self.local_id, 'phone': '600111222'}
+        dry = self.admin_erase({**body, 'dry_run': True})
+        self.assertEqual((dry.json['bookings'], dry.json['distinct_emails']), (2, 2))
+        refused = self.admin_erase({**body, 'confirm': True})
+        self.assertEqual(refused.status_code, 422)
+        self.assertTrue(self.exists(a) and self.exists(b))
+        self.notice.assert_not_called()
+        self.assertEqual(self.admin_erase({**body, 'confirm': True, 'accept_shared': True}).status_code, 200)
+        self.assertFalse(self.exists(a) or self.exists(b))
+
+    def test_by_phone_the_opt_outs_of_the_erased_emails_are_pseudonymized_too(self):
+        client_id = self.add_client('34600111222')
+        self.add_booking(client_id=client_id)
+        db.session.add(BlockedEmailModel(local_id=self.local_id, email_norm=EMAIL, source='unsubscribe', datetime_created=T0))
+        db.session.commit()
+        self.admin_erase({'local_id': self.local_id, 'phone': '600111222', 'confirm': True})
+        self.assertTrue(BlockedEmailModel.query.one().email_norm.startswith(PSEUDONYM_PREFIX))
+        self.assertTrue(is_email_blocked(self.local_id, EMAIL))
+
+    def test_by_phone_an_email_that_still_has_other_bookings_keeps_its_opt_out_in_the_clear(self):
+        client_id = self.add_client('34600111222')
+        self.add_booking(client_id=client_id)
+        self.add_booking(phone='699999999', hour=12)  # el mismo correo, otro teléfono y sin ficha: no se borra
+        db.session.add(BlockedEmailModel(local_id=self.local_id, email_norm=EMAIL, source='unsubscribe', datetime_created=T0))
+        db.session.commit()
+        self.admin_erase({'local_id': self.local_id, 'phone': '600111222', 'confirm': True})
+        self.assertEqual(BlockedEmailModel.query.one().email_norm, EMAIL)
+
+    def test_by_phone_the_excluded_number_is_removed(self):
+        client_id = self.add_client('34600111222')
+        self.add_booking(client_id=client_id)
+        db.session.add(ExcludedPhoneModel(local_id=self.local_id, phone_norm='34600111222', reason='prueba', datetime_created=T0))
+        db.session.commit()
+        r = self.admin_erase({'local_id': self.local_id, 'phone': '600111222', 'confirm': True})
+        self.assertEqual(r.json['excluded_phones'], 1)
+        self.assertEqual(ExcludedPhoneModel.query.count(), 0)
+
+    def test_without_the_key_nothing_is_touched(self):
+        client_id, booking = self.full_person()
+        future = self.add_booking(day=TOMORROW, hour=15, status='C')
+        with mock.patch.object(g, 'PRIVACY_HMAC_KEY', ''):
+            r = self.admin_erase({'local_id': self.local_id, 'email': EMAIL, 'confirm': True})
+        self.assertEqual(r.status_code, 503)
+        self.assertTrue(self.exists(booking) and self.exists(future))
+        self.assertEqual(db.session.get(BookingModel, future).status.status, 'C')
+        self.notice.assert_not_called()
+        self.assertEqual(PrivacyRequestModel.query.count(), 0)
+
+    def test_without_the_key_the_public_link_is_not_even_consumed(self):
+        self.full_person()
+        self.ask_erasure()
+        token = self.last_token()
+        with mock.patch.object(g, 'PRIVACY_HMAC_KEY', ''):
+            self.assertEqual(self.confirm_erasure(token).status_code, 503)
+        self.assertEqual(self.status(token).status_code, 200)
+        self.assertEqual(self.confirm_erasure(token).status_code, 200)
+
+    def test_if_the_pseudonym_already_exists_the_clear_row_is_dropped_instead_of_failing(self):
+        from helpers.PrivacyKeys import pseudonym
+        self.full_person()
+        db.session.add(BlockedEmailModel(local_id=self.local_id, email_norm=pseudonym(self.local_id, 'email', EMAIL), source='unsubscribe', datetime_created=T0))
+        db.session.commit()
+        self.assertEqual(self.admin_erase({'local_id': self.local_id, 'email': EMAIL, 'confirm': True}).status_code, 200)
+        self.assertEqual(BlockedEmailModel.query.count(), 1)
+        self.assertTrue(BlockedEmailModel.query.one().email_norm.startswith(PSEUDONYM_PREFIX))
+
+    def test_the_warehouse_copy_in_a_request_is_a_single_pass(self):
+        self.add_booking()
+        engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
+        create_schema(engine)
+        self.addCleanup(engine.dispose)
+        with mock.patch.object(Erasure.WarehouseEtl, 'warehouse_engine', lambda: engine), mock.patch.object(Erasure.WarehouseEtl, 'run_etl') as run:
+            self.admin_erase({'local_id': self.local_id, 'email': EMAIL, 'confirm': True})
+        self.assertEqual(run.call_args.kwargs.get('max_batches'), 1)
 
 
 class TestAdminErasure(ErasureCase):
