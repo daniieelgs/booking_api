@@ -129,6 +129,13 @@ class TestPublicErasureFlow(ErasureCase):
             self.ask_erasure()
         self.assertEqual(self.confirm(self.last_token()).status_code, 404)
 
+    def test_a_phone_never_takes_part_in_an_erasure(self):
+        client_id, booking = self.full_person()
+        r = self.client.post(getUrl('privacy', 'erasure-request'), data=json.dumps({'local_id': self.local_id, 'email': EMAIL, 'phone': '600111222'}), content_type='application/json')
+        self.assertEqual(r.status_code, 422)
+        self.assertEqual(self.sent.call_count, 0)
+        self.assertTrue(self.exists(booking))
+
     def test_it_is_off_until_enabled(self):
         with mock.patch.object(g, 'PRIVACY_PUBLIC_ENABLED', False):
             self.assertEqual(self.ask_erasure().status_code, 404)

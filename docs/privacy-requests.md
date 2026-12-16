@@ -46,7 +46,7 @@ Hoy **solo por correo**: el enlace llega siempre a un correo, y el correo es la 
 - **Ocultación (`helpers/PrivacyMask.py`):** correo = primer y último carácter de lo anterior a la `@` y el dominio entero (`m*****a@example.com`); con 3 caracteres o menos solo el primero, porque si no se vería casi
   toda la dirección. Teléfono = primer dígito y dos últimos (`6*****22`). El **número de asteriscos es fijo** (5): no se revela la longitud. En el informe **público** todos los teléfonos salen ocultos
   (también los de la ficha de cliente, de `blocked_phone` y de la lista de excluidos) salvo el verificado; el informe del **administrador** va completo, porque ya identificó a la persona por otra vía.
-- **No influye en la supresión** (#224): borrar por un teléfono sin verificar permitiría borrar reservas ajenas.
+- **No influye en la supresión** (#224): `POST /privacy/erasure-request` con `phone` da `422`; borrar por un teléfono sin verificar permitiría borrar reservas ajenas.
 - **Dónde se guarda:** viaja en los argumentos de la tarea y, **ya validado**, cifrado en `privacy_request.phone_enc` con el mismo ciclo de vida que `identifier_enc` (NULL al consumirse, fallar o caducar).
   El registro permanente solo guarda el HMAC del correo. Las comprobaciones se **repiten al generar el informe**.
 
