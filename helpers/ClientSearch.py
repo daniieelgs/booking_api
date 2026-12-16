@@ -129,7 +129,7 @@ def decode_cursor(cursor: Optional[str]) -> Optional[Tuple[datetime, int]]:
         return None
     try:
         when, ident = json.loads(base64.urlsafe_b64decode(cursor + '=' * (-len(cursor) % 4)))
-        if not isinstance(ident, int) or isinstance(ident, bool):
+        if not isinstance(ident, int) or isinstance(ident, bool) or not 0 <= ident < 2 ** 63:  # un entero enorme haría fallar al driver (500 en vez de 422)
             raise ValueError
         return datetime.fromisoformat(when), ident
     except (ValueError, TypeError, binascii.Error, json.JSONDecodeError, UnicodeDecodeError):

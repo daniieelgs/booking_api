@@ -103,8 +103,10 @@ class SearchCase(TestCase):
         return booking.id
 
     def search(self, q, headers=None, **params):
-        query = '&'.join([f'q={q}'] + [f'{k}={v}' for k, v in params.items()]) if q is not None else '&'.join(f'{k}={v}' for k, v in params.items())
-        return self.client.get(f'{SEARCH}?{query}', headers=headers or self.owner())
+        """`POST` con el texto en el cuerpo. `q` se escribe percent-encoded por comodidad (`mar%20lop`); `None` = sin `q`."""
+        from urllib.parse import unquote
+        body = dict(params) if q is None else {'q': unquote(q), **params}
+        return self.client.post(SEARCH, headers=headers or self.owner(), data=json.dumps(body), content_type='application/json')
 
     def names(self, response):
         self.assertEqual(response.status_code, 200, response.json)
@@ -161,7 +163,8 @@ class TestFinding(SearchCase):
             with self.subTest(q=q):
                 self.assertEqual(self.search(q).status_code, 422)
         self.assertEqual(self.search(None).status_code, 422)
-        for params in ({'limit': 0}, {'limit': 51}, {'limit': 'x'}, {'cursor': '!!!'}, {'cursor': 'e30'}):
+        huge = ClientSearch.encode_cursor(datetime.datetime(2030, 1, 1), 10 ** 30)
+        for params in ({'limit': 0}, {'limit': 51}, {'limit': 'x'}, {'cursor': '!!!'}, {'cursor': 'e30'}, {'cursor': huge}):
             with self.subTest(params=params):
                 self.assertEqual(self.search('maria', **params).status_code, 422)
 
@@ -301,8 +304,9 @@ class TestRoles(SearchCase):
         self.assertEqual(self.names(self.search('maria', headers=stranger)), [])
 
     def test_authentication(self):
-        self.assertEqual(self.client.get(f'{SEARCH}?q=maria').status_code, 401)
-        self.assertEqual(self.client.get(f'{SEARCH}?q=maria', headers={'Authorization': 'Bearer basura'}).status_code, 401)
+        self.assertEqual(self.client.post(SEARCH, data=json.dumps({'q': 'maria'}), content_type='application/json').status_code, 401)
+        self.assertEqual(self.client.post(SEARCH, headers={'Authorization': 'Bearer basura'}, data=json.dumps({'q': 'maria'}), content_type='application/json').status_code, 401)
+        self.assertEqual(self.client.get(f'{SEARCH}?q=maria', headers=self.owner()).status_code, 405)  # el texto buscado no viaja en la URL: no hay GET
         self.assertEqual(self.client.get(f'{CLIENT}/{self.shared}').status_code, 401)
 
 
@@ -408,6 +412,29 @@ class TestLimitsAndLogs(SearchCase):
         with mock.patch('helpers.RateLimit.is_redis_test_mode', return_value=False), \
                 mock.patch('helpers.RateLimit.create_redis_connection', side_effect=ConnectionError('down')):
             self.assertEqual(self.search('maria').status_code, 200)
+
+    def test_the_responses_are_never_cached(self):
+        self.assertEqual(self.search('maria').headers['Cache-Control'], 'no-store')
+        self.assertEqual(self.client.get(f'{CLIENT}/{ClientModel.query.first().id}', headers=self.owner()).headers['Cache-Control'], 'no-store')
+        self.assertEqual(self.search('x').headers['Cache-Control'], 'no-store')  # también los errores
+
+    def test_a_database_error_does_not_carry_the_search_text_to_the_logs(self):
+        from sqlalchemy.exc import OperationalError
+        error = OperationalError('SELECT ... WHERE client_name LIKE ?', ('Zzyzx%',), Exception('deadlock'))
+        with capture_logs() as logs, mock.patch.object(ClientSearch, 'search', side_effect=error):
+            r = self.search('Zzyzx%20Qwerty')
+            raw, failed = logs.raw(), logs.entries(event='client.search_failed')
+        self.assertEqual(r.status_code, 500)
+        self.assertNotIn('Zzyzx', raw)
+        self.assertNotIn('Zzyzx', json.dumps(r.json))
+        self.assertEqual([(e['data']['what'], e['data']['error_type']) for e in failed], [('search', 'OperationalError')])
+        self.assertEqual(logs.entries(event='http.error'), [])  # no hay traceback con los parámetros
+
+    def test_the_search_log_says_who_searched_without_the_text(self):
+        with capture_logs() as logs:
+            self.search('maria', headers=self.worker(self.eva))
+            found = logs.entries(event='client.searched')
+        self.assertEqual((found[0]['data']['role'], found[0]['data']['worker_id']), (g.WORKER_ROLE, self.eva))
 
     def test_the_search_text_never_reaches_the_logs(self):
         secrets = ('secretoquery@dominio.com', 'Zzyzx Qwerty', '655443322', 'Maria')

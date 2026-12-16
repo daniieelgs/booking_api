@@ -73,8 +73,9 @@ EVENTS = {
     'privacy.report_failed': 'Falló la generación del informe; el enlace se devolvió a su estado (data: request_id).',
     'privacy.admin_report': 'Un administrador generó el informe de una persona (data: request_id, via=email|phone).',
     # Buscador de clientes del backoffice (#267): consultan datos personales; nunca llevan el texto buscado
-    'client.searched': 'Una búsqueda de clientes (data: role=L|W, field=name|email|phone, query_length, results, more, duration_ms). Sin el texto buscado.',
-    'client.viewed': 'Se abrió la ficha de un cliente (client_id; data: role=L|W, results, duration_ms).',
+    'client.searched': 'Una búsqueda de clientes (data: role=L|W, worker_id de quien busca, field=name|email|phone, query_length, results, more; duration_ms). Sin el texto buscado.',
+    'client.viewed': 'Se abrió la ficha de un cliente (client_id; data: role=L|W, worker_id de quien la abre, results; duration_ms).',
+    'client.search_failed': 'Falló la BD al buscar o abrir un cliente (data: what=search|view, role, error_type). Sin `error` ni traceback: el mensaje de la BD llevaría el texto buscado.',
     'client.search_rate_limited': 'Búsqueda rechazada por el límite de peticiones de la sesión (data: role).',
     'ratelimit.unavailable_open': 'El limitador no pudo hablar con Redis y dejó pasar la petición (endpoints autenticados sin envío de correo).',
 

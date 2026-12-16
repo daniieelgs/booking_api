@@ -6,8 +6,9 @@ y `changelog.md`.
 
 ## Endpoints
 
-- `GET /api/v1/client/search?q=<texto>&limit=20&cursor=<next_cursor>`: una página de clientes resumidos (`client_id`, `name`, `email`, `phone`, `visits`, `last_booking`, `next_booking`), de la visita más reciente
-  a la más antigua. `limit`: 1–50 (20 por defecto). Sin `total`: contar costaría una pasada más.
+- `POST /api/v1/client/search` con cuerpo `{"q": "<texto>", "limit": 20, "cursor": "<next_cursor>"}`: una página de clientes resumidos (`client_id`, `name`, `email`, `phone`, `visits`, `last_booking`, `next_booking`), de la visita más reciente
+  a la más antigua. `limit`: 1–50 (20 por defecto). Sin `total`: contar costaría una pasada más. **Es un `POST` a propósito**: el texto buscado son datos personales (un nombre, un correo, un teléfono) y en una URL quedaría en los
+  registros de acceso del proxy y del servidor y en el historial del navegador; en el cuerpo, no. Las respuestas llevan `Cache-Control: no-store`.
 - `GET /api/v1/client/{id}?limit=20&cursor=...`: la ficha: el mismo resumen y su historial de reservas (la más reciente primero, con servicios, peluquero y precio), paginado por cursor.
 - `422`: menos de 3 caracteres (o menos de 3 cifras si es un teléfono), más de 70, `limit` fuera de rango o cursor que no generó este endpoint. `429` con `Retry-After`: pasaste `CLIENT_SEARCH_RATE_PER_MINUTE`
   (120 por sesión y minuto; con espera de 300 ms entre pulsaciones salen ~200 como mucho, así que el frontend debe esperar a que se deje de teclear y cancelar la petición anterior).
@@ -56,7 +57,7 @@ un `FULLTEXT` sobre `client_name` (no se hace hasta medir).
 ## Logs y datos personales
 
 El texto buscado **nunca** va a los logs (solo su longitud, el campo, el nº de resultados y la duración): `client.searched` (`role`, `field`, `query_length`, `results`, `more`) y `client.viewed` (`client_id`).
-`client.search_rate_limited` al pasar el límite. El limitador **deja pasar** si Redis no responde (`ratelimit.unavailable_open`, ERROR): son endpoints autenticados que no envían correo, y la disponibilidad del backoffice
+`client.search_rate_limited` al pasar el límite, y `client.search_failed` si falla la BD (solo el tipo de error: su mensaje llevaría el texto buscado). Ambos eventos registran quién consulta (`role`, `worker_id`). El limitador **deja pasar** si Redis no responde (`ratelimit.unavailable_open`, ERROR): son endpoints autenticados que no envían correo, y la disponibilidad del backoffice
 pesa más; los de privacidad, en cambio, rechazan (`docs/privacy-requests.md`). La actividad 1 del registro de actividades (RAT) recoge a quién se muestran estos datos y cómo se limitan.
 
 ## Despliegue
