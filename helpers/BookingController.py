@@ -232,6 +232,7 @@ def waitAndRegisterBooking(local_id, date, max_timeout=MAX_TIMEOUT_WAIT_BOOKING,
     uuid = uuid or generateUUID()
     log(f"Waiting for booking for local {local_id} on date {date}.", uuid=uuid)
     time_init = datetime.now()
+    retries = 0
 
     while (datetime.now() - time_init).seconds < max_timeout:
         try:
@@ -243,7 +244,11 @@ def waitAndRegisterBooking(local_id, date, max_timeout=MAX_TIMEOUT_WAIT_BOOKING,
             continue
         if success:
             log(f"Local {local_id} registered booking for date {date}.", uuid=uuid)
+            if retries:  # solo si hubo que esperar (poco frecuente): alimenta la telemetría de contención (#225)
+                log(f"Local {local_id} waited for the booking lock.", uuid=uuid, event='booking.lock_waited', local_id=local_id,
+                    waited_ms=round((datetime.now() - time_init).total_seconds() * 1000), attempts=retries)
             return uuid
+        retries += 1
         log(f"Local {local_id} is overloaded. Retrying in {sleep_time} seconds.", uuid=uuid, level='DEBUG', event='booking.lock_wait', local_id=local_id)
         time.sleep(sleep_time)
 

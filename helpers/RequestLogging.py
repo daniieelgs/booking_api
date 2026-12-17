@@ -6,15 +6,17 @@
   citarlo en una incidencia, y escribe la línea con método, ruta (plantilla, sin ids), estado y duración.
 - Nunca vuelca cuerpos ni cabeceras: ver `helpers/LogSanitizer.py`.
 """
+import re
 import time
 
 from flask import g, request
 
-from helpers import StructuredLog
+from helpers import RequestMetrics, StructuredLog
 from helpers.LogSanitizer import redact_text
 from helpers.security import generateUUID
 from globals import log
 
+_ID_SHAPE = re.compile(r'[0-9a-fA-F]{32}')  # id de local (uuid hex). El JWT ya viene verificado; esto descarta otras identidades (el token de usuario lleva el id numérico de la reserva)
 REQUEST_ID_HEADER = 'X-Request-ID'
 QUIET_ROUTES = ('/health',)  # consultas frecuentes de sondeo: DEBUG si salen bien
 
@@ -37,14 +39,15 @@ def level_for_status(status: int, method: str, route: str) -> str:
 
 
 def _local_id():
-    """Local de la petición: el de la ruta (`/booking/local/<local_id>`) o, si hay JWT verificado, su identidad numérica."""
+    """Local de la petición: el de la ruta (`/booking/local/<local_id>`) o, si hay JWT verificado, su identidad (el id del local: 32 caracteres
+    hexadecimales). Antes solo se aceptaba una identidad numérica y las peticiones del backoffice, que son casi toda la carga, salían sin local (#225)."""
     value = (request.view_args or {}).get('local_id')
     if value is not None:
         return value
     try:
         from flask_jwt_extended import get_jwt
         sub = get_jwt().get('sub')
-        return sub if isinstance(sub, (int, str)) and str(sub).isdigit() else None
+        return sub if isinstance(sub, (int, str)) and not isinstance(sub, bool) and _ID_SHAPE.fullmatch(str(sub)) else None
     except Exception:  # sin JWT verificado en esta petición
         return None
 
@@ -60,6 +63,7 @@ def _log_request(status: int, response=None) -> None:
         data['request_bytes'] = request.content_length
     if response is not None and response.content_length is not None:
         data['response_bytes'] = response.content_length
+    data.update(RequestMetrics.snapshot())  # db_ms y db_queries: lo que la petición pasó en la BD (alimenta la telemetría, #225)
     if response is not None and status >= 400 and response.is_json:
         body = response.get_json(silent=True)
         message = body.get('message') if isinstance(body, dict) else None
@@ -72,8 +76,11 @@ def _log_request(status: int, response=None) -> None:
 
 
 def register_request_logging(app) -> None:
+    RequestMetrics.install()
     @app.before_request
     def _start_flow():
+        g.pop('log_done', None)  # el estado es por petición: con un contexto de aplicación compartido (tests) no puede arrastrarse de la anterior
+        RequestMetrics.reset()
         g.log_uuid = generateUUID()
         g.log_start = time.perf_counter()
         g.log_token = StructuredLog.bind(uuid=g.log_uuid)

@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.7.0'
+VERSION = '1.8.0'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -382,6 +382,15 @@ WAREHOUSE_OVERLAP_MINUTES = int(os.getenv('WAREHOUSE_OVERLAP_MINUTES', 10))  # s
 WAREHOUSE_RECONCILE_DAYS = int(os.getenv('WAREHOUSE_RECONCILE_DAYS', 30))  # ventana en la que se detectan reservas borradas a mano
 WAREHOUSE_STATEMENT_TIMEOUT_S = int(os.getenv('WAREHOUSE_STATEMENT_TIMEOUT_S', 30))  # `max_statement_time` de las conexiones del almacén
 WAREHOUSE_PAUSE_MS = int(os.getenv('WAREHOUSE_PAUSE_MS', 100))  # pausa entre lotes para no estorbar a las reservas
+# Telemetría técnica (#225, docs/telemetry.md). Apagada por defecto. Escribe en las tablas `tel_*` del almacén (necesita `WAREHOUSE_DATABASE_URI`, pero NO
+# `WAREHOUSE_ENABLED`, que es solo del ETL) y corre en la cola `warehouse`. Se activa **en cada servidor**: cada uno agrega sus propios logs.
+TELEMETRY_ENABLED = os.getenv('TELEMETRY_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
+TELEMETRY_INTERVAL_S = int(os.getenv('TELEMETRY_INTERVAL_S', 300))  # cada cuánto se agregan los logs nuevos
+TELEMETRY_SAMPLE_INTERVAL_S = int(os.getenv('TELEMETRY_SAMPLE_INTERVAL_S', 60))  # cada cuánto se miden las colas y /health
+TELEMETRY_MAX_BYTES_PER_RUN = int(os.getenv('TELEMETRY_MAX_BYTES_PER_RUN', 16 * 1024 * 1024))  # tope de logs leídos por pasada (el resto, en la siguiente)
+TELEMETRY_QUEUES = os.getenv('TELEMETRY_QUEUES', 'priority,default,reminders,warehouse')  # colas de Celery cuya profundidad se mide
+TELEMETRY_RETENTION_DAYS = int(os.getenv('TELEMETRY_RETENTION_DAYS', 1095))  # 3 años (decisión del dueño, 17/12/2026); la purga diaria borra lo anterior (suelo de 90 días)
+TELEMETRY_TIMEZONE = os.getenv('TELEMETRY_TIMEZONE', 'Europe/Madrid')  # zona horaria con la que el informe habla de horas punta y ventanas
 
 # API de estadísticas (#246, docs/stats-api.md): lee solo del almacén. Límites de rango y filas, y caché en Redis (clave con la versión del almacén).
 STATS_MAX_DAYS = int(os.getenv('STATS_MAX_DAYS', 400))  # rango máximo con bucket=day

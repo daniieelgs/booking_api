@@ -30,6 +30,7 @@ Backend de reservas multi-tenant ("locals" = negocios). Hoy hay un único client
 | Diseño del almacén de datos | `docs/warehouse.md` |
 | Contrato de la API `/stats` (dashboard, consulta, catálogo) | `docs/stats-api.md` |
 | Buscador de clientes: reglas, roles, rendimiento | `docs/client-search.md` |
+| Telemetría técnica (logs → métricas por hora, informe, Grafana) | `docs/telemetry.md` |
 | Ensayar un despliegue sobre una réplica de la BD sin tocar producción | `docs/staging.md` |
 | Incidentes pasados | `docs/lessons-learned.md` |
 | Qué se registra en los logs y qué nunca (credenciales, datos personales) | `docs/logging.md` |

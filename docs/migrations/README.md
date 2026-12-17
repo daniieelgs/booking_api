@@ -65,6 +65,15 @@ Aditivo. **M2 va en el primario antes de activar el ETL** (el secundario compart
 
 Aditivo y online; el código antiguo lo ignora. **Va antes de desplegar el código que busca** (la BD es compartida). Sin él la búsqueda funciona, pero lee las reservas del local fila a fila.
 
+## Telemetría técnica (#225)
+
+| Fichero | Contenido | Depende de |
+|---|---|---|
+| `telemetry-M1-schema.sql` | tablas `tel_*` en `booking_dw` (generado por `scripts/telemetry_schema_sql.py`) | `warehouse-M1-schema.sql` |
+| `telemetry-M2-views.sql` | vistas `v_tel_*` de solo lectura | `telemetry-M1-schema.sql` |
+
+Aditivas e idempotentes; solo crean tablas y vistas nuevas. **Antes de activar `TELEMETRY_ENABLED`** (en cada servidor). Detalle en `docs/telemetry.md`.
+
 ## Orden de aplicación
 
 `order.txt` lista todas las migraciones en el orden en que se aplican; lo usa `scripts/staging.sh` para ensayarlas sobre una réplica de producción (`docs/staging.md`) y `tests/unit/test_staging.py` falla si un `.sql` nuevo no está en la lista.

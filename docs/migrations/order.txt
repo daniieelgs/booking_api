@@ -17,3 +17,5 @@ retention-M1-booking-purge.sql
 privacy-M1-requests.sql
 privacy-M2-blocklist-pseudonym.sql
 search-M1-client-search-index.sql
+telemetry-M1-schema.sql
+telemetry-M2-views.sql
