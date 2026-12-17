@@ -184,6 +184,7 @@ NOT_CLIENT_DATA: Dict[str, str] = {
     'local_settings': 'Contacto público del negocio (correos y teléfono de contacto y de soporte).',
     'smtp_settings': 'Credenciales y remitente del negocio para enviar correos.',
     'worker': 'Empleados del local: otro interesado, con su propia actividad en el registro de tratamientos (se suprimen al darlos de baja).',
+    'privacy_request': 'Registro de solicitudes de acceso y supresión (#223, #224): solo un HMAC del identificador, nunca el correo ni el teléfono en claro (el identificador cifrado de un enlace vivo se borra al usarlo o caducar).',
     'session_token': 'Identificadores de sesión: no guardan datos del cliente (la reserva del token de usuario solo va dentro del JWT); `name` es el nombre de un token de administración.',
 }
 

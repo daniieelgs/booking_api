@@ -18,6 +18,7 @@ from models.client import ClientModel
 from models.booking_origin import BookingOriginModel
 from models.local_retention_settings import LocalRetentionSettingsModel
 from models.booking_staff_creation import BookingStaffCreationModel
+from models.privacy_request import PrivacyRequestModel
 from models.reminder_catalog import ReminderChannelModel, ReminderStatusModel
 from models.reminder_consent import ReminderConsentModel
 from models.reminder import ReminderModel

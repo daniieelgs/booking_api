@@ -35,6 +35,7 @@ from resources.close import blp as ClosedBlueprint
 from resources.report import blp as ReportBlueprint
 from resources.reminder import blp as ReminderBlueprint
 from resources.stats import blp as StatsBlueprint
+from resources.privacy import blp as PrivacyBlueprint, admin_blp as PrivacyAdminBlueprint
 from resources.status import blp as StatusBlueprint
 
 from resources.test import blp as TestBlueprint
@@ -298,6 +299,8 @@ def create_app(config: Config = DefaultConfig()):
     api.register_blueprint(ReportBlueprint, url_prefix=getApiPrefix('report'))
     api.register_blueprint(ReminderBlueprint, url_prefix=getApiPrefix('reminder'))
     api.register_blueprint(StatsBlueprint, url_prefix=getApiPrefix('stats'))
+    api.register_blueprint(PrivacyBlueprint, url_prefix=getApiPrefix('privacy'))
+    api.register_blueprint(PrivacyAdminBlueprint, url_prefix=getApiPrefix('admin/privacy'))
     api.register_blueprint(StatusBlueprint, url_prefix='/')
 
     if DEBUG: api.register_blueprint(TestBlueprint, url_prefix=getApiPrefix('test'))
