@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.6.0'
+VERSION = '1.7.0'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -417,6 +417,7 @@ PRIVACY_LINK_TTL_HOURS = int(os.getenv('PRIVACY_LINK_TTL_HOURS', 72))  # vida de
 PRIVACY_HMAC_KEY = os.getenv('PRIVACY_HMAC_KEY', '')  # clave del HMAC del identificador en el registro de solicitudes; sin ella no se registra ni se envía nada
 PRIVACY_PAGE_URL = os.getenv('PRIVACY_PAGE_URL', '')  # página del frontend que recibe el enlace (`?token=...`); sin ella no se envía nada
 PRIVACY_RATE_IP_PER_HOUR = int(os.getenv('PRIVACY_RATE_IP_PER_HOUR', 10))  # solicitudes públicas por IP y hora
+CLIENT_SEARCH_RATE_PER_MINUTE = int(os.getenv('CLIENT_SEARCH_RATE_PER_MINUTE', 120))  # búsquedas de clientes por sesión y minuto (#267): tecleando con espera de 300 ms salen ~200 como mucho
 PRIVACY_RATE_ID_PER_DAY = int(os.getenv('PRIVACY_RATE_ID_PER_DAY', 3))  # solicitudes por correo (o teléfono) y día, para no usar la API como cañón de correo
 
 # Proxies inversos de confianza delante de la app (0 = ninguno: la IP es la de la conexión). Ver docs/logging.md

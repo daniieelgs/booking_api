@@ -29,6 +29,7 @@ Backend de reservas multi-tenant ("locals" = negocios). Hoy hay un único client
 | Qué tablas guardan datos de un cliente y cómo se borran, exportan o separan | `docs/client-data-map.md` |
 | Diseño del almacén de datos | `docs/warehouse.md` |
 | Contrato de la API `/stats` (dashboard, consulta, catálogo) | `docs/stats-api.md` |
+| Buscador de clientes: reglas, roles, rendimiento | `docs/client-search.md` |
 | Ensayar un despliegue sobre una réplica de la BD sin tocar producción | `docs/staging.md` |
 | Incidentes pasados | `docs/lessons-learned.md` |
 | Qué se registra en los logs y qué nunca (credenciales, datos personales) | `docs/logging.md` |
@@ -112,5 +113,5 @@ Mismas reglas, sin un flujo más ligero. Cloud trae Python 3.13 pero los require
 ## Agentes y skills
 
 - Agentes (`.claude/agents/`): `booking-api-ops` (app + producción), `test-engineer` (QA), `scrum-master` (backlog/ramas/PR/hotfixes en GitHub), `security-reviewer` (revisión de seguridad de solo lectura), `docs-keeper` (documentación).
-- Skills (`.claude/skills/`): `backlog` (Issues/etiquetas/tablero de GitHub; scripts `issue.py`, `setup_repo.py`), `write-tests` (convenciones de tests por nivel, guarda `check_tests.py`), `test-bug-report` (ejecuta todos los niveles, analiza fallos en `private/reports/tests/*.json` + HTML, publica/enlaza bugs al backlog), `new-endpoint` (checklist de convenciones + plantilla), `release` (`release_check.py`: preparación y notas), `docs-check` (`check_docs.py`: referencias rotas, presupuesto de tamaño).
+- Skills (`.claude/skills/`): `backlog` (Issues/etiquetas/tablero de GitHub), `write-tests` (convenciones de tests por nivel), `test-bug-report` (ejecuta todos los niveles, analiza fallos y publica bugs al backlog), `new-endpoint` (checklist + plantilla), `release` (preparación y notas), `docs-check` (referencias rotas, presupuesto de tamaño).
 - Cuando una tarea tenga un agente o skill que sabe hacerla, no describas aquí el procedimiento: ponlo en el agente/skill.

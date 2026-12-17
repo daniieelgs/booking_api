@@ -294,6 +294,7 @@ CREATE TABLE booking (
     KEY ix_booking_status_datetime_init (status_id, datetime_init),
     KEY ix_booking_datetime_updated (datetime_updated, id),
     KEY ix_booking_worker_datetime_init (worker_id, datetime_init),
+    KEY ix_booking_worker_search (worker_id, client_name, client_email, client_id, datetime_init),
     KEY ix_booking_client_id (client_id),
     FOREIGN KEY (status_id) REFERENCES status(id),
     FOREIGN KEY (worker_id) REFERENCES worker(id) ON DELETE CASCADE,

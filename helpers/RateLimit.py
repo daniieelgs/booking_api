@@ -34,7 +34,8 @@ def reset_memory():
         _memory.clear()
 
 
-def hit(bucket: str, key: str, limit: int, window_seconds: int) -> Verdict:
+def hit(bucket: str, key: str, limit: int, window_seconds: int, fail_open: bool = False) -> Verdict:
+    """`fail_open`: si Redis no responde, deja pasar (con un error en el log) en vez de rechazar. Solo para endpoints autenticados que no envían correo (el buscador de clientes)."""
     name = _digest(bucket, key)
     if is_redis_test_mode():
         now = time.time()
@@ -56,5 +57,8 @@ def hit(bucket: str, key: str, limit: int, window_seconds: int) -> Verdict:
             ttl = window_seconds
         return Verdict(count <= limit, max(1, int(ttl)) if count > limit else 0)
     except Exception as e:
+        if fail_open:
+            log('The rate limiter could not reach Redis; the request is let through.', level='ERROR', event='ratelimit.unavailable_open', error=e)
+            return Verdict(True, 0, unavailable=True)
         log('The rate limiter could not reach Redis; the request is refused.', level='ERROR', event='privacy.rate_limit_unavailable', error=e)
         return Verdict(False, 60, unavailable=True)
