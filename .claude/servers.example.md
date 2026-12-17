@@ -19,3 +19,7 @@ The `booking-api-ops` agent reads `.claude/servers.local.md` to know how to reac
 - account: <your_user>
 - privileges: <e.g. read-only on the project folder, no sudo, no docker>
 - notes: <restrictions the agent must respect>
+
+## uptime-kuma (optional)
+- url: <https://your-uptime-kuma>   # the MCP `uptime-kuma` reads it from mcp_servers/.env (KUMA_URL), not from this file
+- notes: <where it runs, which monitors exist (names must match KUMA_MONITOR_PRIMARY / KUMA_MONITOR_SECONDARY), who owns the admin account>

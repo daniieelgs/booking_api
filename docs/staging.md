@@ -16,6 +16,10 @@ producción. Se levanta en el servidor secundario, se prueba y se borra. Issue #
 
 ## Uso
 
+**Antes de `up`: declara el secundario en mantenimiento en Uptime Kuma** (`start_maintenance("secondary", "STAGING <rama>", minutes=120)` del MCP `uptime-kuma`), o Kuma
+registrará la parada como caída y notificará; y **después de `down`**, con la API pública otra vez en `ok`, ciérralo con `stop_maintenance("secondary")`. Orden, tiempos y
+límites en [`uptime-kuma.md`](uptime-kuma.md). Si el ensayo supera los minutos de la ventana, vuelve a llamar a `start_maintenance` antes de que caduque.
+
 Desde la raíz del repo en el **secundario**, rama `develop` (o la que se quiera ensayar) ya con `git pull`. La copia cifrada la lee el usuario `dbbackup` y
 la clave privada `age` **no vive en ningún servidor**: tráela tú y bórrala al acabar.
 
@@ -53,7 +57,7 @@ Al acabar (`down`), borra esa carpeta si no la vas a reutilizar.
 ### Acceso
 
 La API escucha en `STAGING_PORT` (5002) **solo en `127.0.0.1`**: nada la ve desde fuera del servidor salvo a través del Apache. `booking-api.ddns.net` no
-responde mientras dura el ensayo (la API pública está parada) y no hay reenvío de puertos hacia pruebas.
+responde mientras dura el ensayo (la API pública está parada; Uptime Kuma lo muestra «en mantenimiento», [`uptime-kuma.md`](uptime-kuma.md)) y no hay reenvío de puertos hacia pruebas.
 
 Para llegar a ella desde el navegador pon delante un proxy inverso con SSL (el Apache del servidor, por ejemplo) que apunte a `127.0.0.1:5002` y un nombre en tu DNS local; esa configuración es propia de cada servidor y no se versiona aquí. La API ya está preparada para ir detrás de un proxy (`TRUSTED_PROXIES=1`). Sin proxy se prueba desde el propio servidor: `curl http://127.0.0.1:5002/health`.
 

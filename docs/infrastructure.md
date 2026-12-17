@@ -50,3 +50,6 @@ Los recordatorios (#133; runbook en [`reminders.md`](reminders.md)) corren en **
 
 ## Ficheros Compose
 `docker/docker-compose.yml` (dev, lo usa también el secundario), `docker/docker-compose.prod.yml`, `docker/docker-compose.test.yml` (nivel de tests con servicios reales), `docker/docker-compose.staging.yml` (entorno de pruebas aislado en el secundario con una réplica de la BD: [`staging.md`](staging.md)). Construye las imágenes con `./build.sh` o `./build.ps1`.
+
+## Monitorización de disponibilidad (Uptime Kuma)
+Un Uptime Kuma (en el servidor del secundario) consulta el `/health` de cada API. Toda parada voluntaria de una API (ensayo en STAGING, despliegue o reinicio) debe declararse antes como **mantenimiento** con el MCP `uptime-kuma`, o Kuma la contará como caída y notificará: procedimiento, límites y puesta en marcha en [`uptime-kuma.md`](uptime-kuma.md).
