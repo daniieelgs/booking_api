@@ -22,7 +22,7 @@ y `changelog.md`.
 | otra cosa | un **nombre**: cada palabra escrita debe ser el principio de una palabra del nombre (en cualquier orden, hasta 5). Si es **una sola palabra**, también el principio de un correo | `lopez`, `mar lop`, `zeta` |
 
 No se encuentra una cifra **en medio** del teléfono (`0111` no encuentra `34600111222`) ni un trozo en medio de una palabra (`ria` no encuentra `Maria`). Es a propósito: es lo que permite usar índices. Los `%` y `_` que
-escriba la persona son texto, no comodines. Se ignoran mayúsculas (y, en MariaDB, acentos, por la colación). Las reservas **sin cliente** (sin teléfono utilizable: unas 166 históricas, ver #270) no se pueden buscar.
+escriba la persona son texto, no comodines. Se ignoran mayúsculas (y, en MariaDB, acentos, por la colación). Las reservas **sin cliente** (sin teléfono utilizable: unas 166 históricas, ver #283) no se pueden buscar.
 
 ## Quién ve qué (decisión del dueño, 13/12/2026)
 
