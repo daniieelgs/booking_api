@@ -15,3 +15,4 @@ bookings-M2-origin.sql
 warehouse-M3-origin.sql
 retention-M1-booking-purge.sql
 privacy-M1-requests.sql
+privacy-M2-blocklist-pseudonym.sql

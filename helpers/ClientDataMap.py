@@ -153,7 +153,7 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         export=('email_norm', 'source', 'datetime_created'),
         separation=Rule(Action.KEEP, reason='Honra la baja del cliente: sin ella se le volvería a escribir.'),
         erase=Rule(Action.PSEUDONYMIZE, ('email_norm',),
-                   reason='Se conserva solo un registro seudonimizado (HMAC) para seguir respetando la baja; se declara en la política.', pending=True),
+                   reason='Se conserva solo un registro seudonimizado (HMAC, `hmac:<64 hex>`) para seguir respetando la baja; se declara en la política (decidido el 13/12, #224).'),
         inactivity=Rule(Action.KEEP, reason='La baja se respeta mientras exista el correo; no depende del identificador de cliente.')),
     ClientDataEntry(
         table='blocked_phone',
@@ -164,7 +164,7 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         export=('phone_norm', 'source', 'datetime_created'),
         separation=Rule(Action.KEEP, reason='Honra la baja del cliente: sin ella se le volvería a escribir.'),
         erase=Rule(Action.PSEUDONYMIZE, ('phone_norm',),
-                   reason='Se conserva solo un registro seudonimizado (HMAC) para seguir respetando la baja; se declara en la política.', pending=True),
+                   reason='Se conserva solo un registro seudonimizado (HMAC, `hmac:<64 hex>`) para seguir respetando la baja; se declara en la política (decidido el 13/12, #224).'),
         inactivity=Rule(Action.KEEP, reason='La baja se respeta mientras exista el teléfono; no depende del identificador de cliente.')),
     ClientDataEntry(
         table='local_reminder_excluded_phone',
@@ -174,7 +174,7 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         links=(),
         export=('phone_norm', 'reason', 'datetime_created'),
         separation=Rule(Action.KEEP, reason='Configuración del local, no un dato de su clientela: no depende de las reservas.'),
-        erase=Rule(Action.DELETE, reason='Solo si el número es el de quien pide la supresión.'),
+        erase=Rule(Action.DELETE, reason='Solo si el número es el de quien pide la supresión, es decir, por el canal teléfono: por correo no se toca, es un ajuste del salón.'),
         inactivity=Rule(Action.NOT_APPLICABLE, reason='Configuración del local, no depende del identificador de cliente.')),
 )}
 

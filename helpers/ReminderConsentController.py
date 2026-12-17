@@ -16,10 +16,13 @@ from typing import Optional
 
 from sqlalchemy.exc import IntegrityError
 
+import globals as app_globals
 from db import addAndCommit, db, rollback
 from globals import log
 from helpers.PhoneHelper import normalize_phone
+from helpers.PrivacyKeys import PSEUDONYM_PREFIX, pseudonym
 from models.blocked_email import BlockedEmailModel
+from models.blocked_phone import BlockedPhoneModel
 from models.client import ClientModel
 from models.local_reminder_settings import DEFAULT_CONSENT_TEXT, LocalReminderSettingsModel
 from models.reminder_consent import ReminderConsentModel
@@ -122,9 +125,39 @@ def register_booking_reminder_data(booking, local_id, opt_in: Optional[bool], _u
         log(f"Could not record the reminder consent of booking '{booking.id}'.", uuid=_uuid, level='ERROR', error=e)
 
 
+def _blocked_among(session, model, column, channel, local_id, values) -> set:
+    """Valores de `values` con baja en `local_id`: en claro o **seudonimizada** (`hmac:...`, la baja de alguien suprimido, #224). Si hay bajas seudonimizadas y no hay
+    `PRIVACY_HMAC_KEY` en este proceso no se puede comprobar ninguna: **por seguridad se trata todo como bloqueado** y se avisa a gritos (escribir a quien pidió no
+    recibir es peor que no escribir a nadie un rato)."""
+    values = {v for v in values if v}
+    if not values:
+        return set()
+    keys = {v: v for v in values}
+    if app_globals.PRIVACY_HMAC_KEY:
+        keys.update({pseudonym(local_id, channel, v): v for v in values})
+    elif session.query(column).filter(model.local_id == local_id, column.like(PSEUDONYM_PREFIX + '%')).first() is not None:
+        log('There are pseudonymized opt-outs but PRIVACY_HMAC_KEY is not set in this process: treating every recipient as blocked.', level='ERROR',
+            event='privacy.blocklist_unverifiable', local_id=local_id)
+        return set(values)
+    found = {k for (k,) in session.query(column).filter(model.local_id == local_id, column.in_(list(keys)))}
+    return {keys[k] for k in found}
+
+
+def blocked_emails_among(session, local_id, emails) -> set:
+    return _blocked_among(session, BlockedEmailModel, BlockedEmailModel.email_norm, 'email', local_id, emails)
+
+
+def blocked_phones_among(session, local_id, phones) -> set:
+    return _blocked_among(session, BlockedPhoneModel, BlockedPhoneModel.phone_norm, 'phone', local_id, phones)
+
+
 def is_email_blocked(local_id, email) -> bool:
     email_norm = normalize_email(email)
-    return bool(email_norm) and BlockedEmailModel.query.filter_by(local_id=local_id, email_norm=email_norm).first() is not None
+    return bool(email_norm) and bool(blocked_emails_among(db.session, local_id, {email_norm}))
+
+
+def is_phone_blocked(local_id, phone_norm) -> bool:
+    return bool(phone_norm) and bool(blocked_phones_among(db.session, local_id, {phone_norm}))
 
 
 def block_email(local_id, email, source=BLOCK_SOURCE_UNSUBSCRIBE) -> bool:
