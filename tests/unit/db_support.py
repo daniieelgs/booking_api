@@ -35,10 +35,11 @@ import models.work_group  # noqa: F401
 import models.work_group_worker  # noqa: F401
 import models.worker  # noqa: F401
 from db import db
-from globals import (ADMIN_ROLE, CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, JWT_ALGORITHM, LOCAL_ROLE,
+from globals import (ABSENT_STATUS, ADMIN_ROLE, CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, JWT_ALGORITHM, LOCAL_ROLE,
                      PENDING_STATUS, SECRET_JWT, USER_ROLE, WEEK_DAYS)
 from models.reminder_catalog import (REMINDER_CHANNELS, REMINDER_STATUS_DESCRIPTIONS, ReminderChannelModel,
                                      ReminderStatusModel)
+from models.booking_origin import BOOKING_ORIGINS, BookingOriginModel
 from models.status import StatusModel
 from models.user_session import UserSessionModel
 from models.weekday import WeekdayModel
@@ -70,10 +71,12 @@ class DbTestCase(unittest.TestCase):
         for i, (user, name) in enumerate([(ADMIN_ROLE, 'Admin'), (LOCAL_ROLE, 'Local'), (USER_ROLE, 'User')], 1):
             db.session.add(UserSessionModel(id=i, user=user, name=name))
         for i, (status, name) in enumerate([(PENDING_STATUS, 'Pending'), (CONFIRMED_STATUS, 'Confirmed'),
-                                            (DONE_STATUS, 'Done'), (CANCELLED_STATUS, 'Cancelled')], 1):
+                                            (DONE_STATUS, 'Done'), (CANCELLED_STATUS, 'Cancelled'), (ABSENT_STATUS, 'Absent')], 1):
             db.session.add(StatusModel(id=i, status=status, name=name))
         for i, short in enumerate(WEEK_DAYS, 1):
             db.session.add(WeekdayModel(id=i, weekday=short, name=short))
+        for code, description in BOOKING_ORIGINS.items():
+            db.session.add(BookingOriginModel(code=code, description=description))
         for code, description in REMINDER_CHANNELS.items():
             db.session.add(ReminderChannelModel(code=code, description=description))
         for code, description in REMINDER_STATUS_DESCRIPTIONS.items():

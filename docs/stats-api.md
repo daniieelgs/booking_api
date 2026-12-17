@@ -41,7 +41,7 @@ Parámetros: los comunes, más
 | Parámetro | Valores | Notas |
 |---|---|---|
 | `compare` | `none` (por defecto), `previous` | `previous` devuelve también las mismas cifras del periodo anterior. Si el rango es un **mes natural entero** → el mes natural anterior; un **año natural entero** → el año anterior; en otro caso, el rango inmediatamente anterior de igual duración en días. La respuesta dice qué rango usó. «Total» no se compara (`compare` se ignora). |
-| `include` | lista separada por comas | Secciones que se piden y que el servidor calcula. Por defecto: `kpis,series,statuses,weekdays,hours,services,workers,top_clients` (la pantalla actual). Opcionales: `service_pairs`, `reminders`. Una sección desconocida → `422`. |
+| `include` | lista separada por comas | Secciones que se piden y que el servidor calcula. Por defecto: `kpis,series,statuses,weekdays,hours,services,workers,top_clients` (la pantalla actual). Opcionales: `service_pairs`, `reminders`, `origins`. Una sección desconocida → `422`. |
 
 ### Respuesta `200`
 
@@ -52,7 +52,7 @@ Solo aparecen las secciones pedidas. Las cifras son de ejemplo; importa la forma
   "range":   { "datetime_init": "2026-01-01", "datetime_end": "2026-12-31", "bucket": "month", "worker_id": null },
   "freshness": { "warehouse_synced_at": "2026-12-12T17:05:31", "cached": false },
   "kpis": {
-    "total": 4583, "active": 4190, "cancelled": 393,
+    "total": 4600, "active": 4190, "cancelled": 393, "no_shows": 17, "no_show_rate": 0.0040, "lost_revenue": 255.00,
     "revenue": 68950.00, "avg_ticket": 16.46,
     "booked_minutes": 131400, "booked_minutes_to_date": 124300,
     "capacity_minutes": 210000, "occupancy": 0.59, "occupancy_to_date": 0.62,
@@ -81,7 +81,8 @@ Solo aparecen las secciones pedidas. Las cifras son de ejemplo; importa la forma
 
 ### Definiciones (las de la gestión actual, `private/backend-necesidades-gestion.md` §5.3)
 
-- **Activa:** estado distinto de `X`. Todo cuenta solo reservas activas salvo `total`, `cancelled` y `statuses`, que cuentan todas.
+- **Activa:** estado distinto de `X` (cancelada) y `N` (ausente). Todo cuenta solo reservas activas salvo `total`, `cancelled`, `no_shows`, `lost_revenue` y `statuses`, que cuentan todas.
+- **Ausencias (#249):** `no_shows` = reservas en estado `N`; `no_show_rate` = `no_shows / (active + no_shows)` (`null` sin reservas; las reservas futuras entran en `active`, así que un rango que llegue al futuro diluye la tasa: para una tasa limpia pide un rango ya pasado o usa `reminders.no_show_by_consent`, que solo mira citas pasadas); `lost_revenue` = precio de los servicios de las ausentes. Una ausencia **no** suma a `revenue`, a la ocupación, a las series, horas, servicios ni a las visitas de un cliente. `total = active + cancelled + no_shows`; `statuses` incluye la clave `N`.
 - **Periodo:** una reserva pertenece al rango por `datetime_init`, no por solape.
 - **`revenue`:** suma de precios de los servicios de las activas, con el precio **congelado** al cerrar la reserva. **`avg_ticket`** = ingresos / reservas activas (`0` si no hay).
 - **`occupancy`:** `booked_minutes / capacity_minutes`, con `capacity_minutes` = horario de apertura menos días cerrados, por peluquero (`sum_capacity_day`). `null` si la capacidad es `0`. `occupancy_to_date` usa solo hasta hoy, para año y total.
@@ -92,8 +93,9 @@ Solo aparecen las secciones pedidas. Las cifras son de ejemplo; importa la forma
 - **`workers`:** `id` `0` = sin asignar (`name` `null`). El nombre es del empleado, no del cliente.
 - **`top_clients`:** los 8 con más reservas (a igualdad, más ingresos). Se calcula desde `fact_booking` (por `client_ref`). `client` **no guarda nombre**: el nombre se lee de `booking.client_name` de la última reserva de cada uno de esos 8 clientes (`WHERE client_id IN (...)`, uniendo con `client.local_id` para comprobar la pertenencia). Es la **única lectura de la base operacional** de toda la API y solo ocurre si se pide `top_clients`. Un cliente sin reservas ya borradas por retención sale como `"Cliente anonimizado"` y **no se devuelve ningún identificador, teléfono ni email**. `last_day` es la fecha (no la hora) de su última reserva activa.
 - **`service_pairs`:** los 10 pares más frecuentes.
-- **`reminders`:** `by_channel[].statuses` son los estados de `reminder_status` presentes (el catálogo puede crecer sin cambiar el contrato); `consent` cuenta reservas activas: `unknown` incluye las que no tienen respuesta.
-- **Filtro `worker_id`:** las secciones que no tienen resumen por peluquero (`statuses`, `hours`, `kpis` de clientes, `service_pairs`, `reminders`) se calculan sobre `fact_booking` acotado al rango y al local; sin filtro salen de los resúmenes.
+- **`origins` (#248):** lista de `{origin, count, revenue}` con las reservas activas e ingresos según quién las creó: `W` web pública, `S` peluquero desde el backoffice, `O` dueña desde el backoffice, `A` administrador. Solo salen los orígenes que aparecen; las reservas anteriores a #248 son todas `W`. Con `worker_id` se calcula sobre `fact_booking`. No incluye *qué* peluquero la creó: ese dato no se copia al almacén.
+- **`reminders`:** `by_channel[].statuses` son los estados de `reminder_status` presentes (el catálogo puede crecer sin cambiar el contrato); `no_show_by_consent` (`accepted`/`rejected`/`unknown` → `bookings`, `no_shows`, `rate`) compara la tasa de ausencias de las citas ya pasadas (confirmadas, hechas o ausentes) según la casilla de recordatorios; `consent` cuenta reservas activas: `unknown` incluye las que no tienen respuesta.
+- **Filtro `worker_id`:** las secciones que no tienen resumen por peluquero (`statuses`, `hours`, `kpis` de clientes, `service_pairs`, `reminders`, `origins`) se calculan sobre `fact_booking` acotado al rango y al local; sin filtro salen de los resúmenes.
 - **Parámetros de query desconocidos** se ignoran (comportamiento estándar de webargs en toda la API); los valores no válidos de los conocidos dan `422`.
 - **`lead_days_avg`:** media de `datetime_init − datetime_created` en días, solo donde la creación es anterior al inicio.
 
@@ -150,7 +152,7 @@ Sin parámetros. Devuelve las métricas, agrupaciones, filtros, secciones de `in
 - **Caché (Redis):** clave = local + petición normalizada + versión del almacén que sube el ETL, así que nunca sirve datos viejos tras una sincronización. *Single-flight*: cien peticiones iguales a la vez calculan una. Cabecera `X-Stats-Cache: HIT|MISS|BYPASS` (`BYPASS` = sin caché: Redis caído, `STATS_CACHE_TTL_S=0` o `/stats/catalog`); Redis caído nunca rompe la API. Variables: `STATS_CACHE_TTL_S`, `STATS_LOCK_TTL_S`, `STATS_LOCK_WAIT_S`, `STATS_CACHE_MAX_BYTES` (una respuesta mayor no se cachea: el Redis es el de la cola de emails, con `noeviction`), `STATS_MAX_DAYS`, `STATS_MAX_MONTHS`, `STATS_QUERY_DEFAULT_ROWS`, `STATS_QUERY_MAX_ROWS`.
 - **Qué servidor la sirve:** cualquiera que tenga `WAREHOUSE_DATABASE_URI`. `WAREHOUSE_ENABLED` solo gobierna el ETL, no esta API: el secundario lee el almacén del primario (misma MariaDB, mismo usuario) con `WAREHOUSE_ENABLED` apagado, sin ejecutar un segundo ETL.
 - **Protección:** conexión y `max_statement_time` propios del almacén; si no responde → `503` genérico, sin tocar `booking`.
-- **Errores:** `401`, `403`, `404`, `422` (validación: fecha, rango, `include`, combinación), `503` (sin `WAREHOUSE_DATABASE_URI` o almacén inaccesible), `500` genérico con `DEBUG` apagado. El límite por token (`429`) llegará con #204.
+- **Errores:** `401`, `403`, `404`, `422` (validación: fecha, rango, `include`, combinación), `429` (más de `RATE_LIMIT_STATS_PER_MINUTE` consultas por minuto del mismo local, con `Retry-After`; `docs/rate-limits.md`), `503` (sin `WAREHOUSE_DATABASE_URI` o almacén inaccesible), `500` genérico con `DEBUG` apagado. El límite por token (`429`) llegará con #204.
 - **Logs:** una línea por petición con el nombre de la ruta, secciones pedidas, duración y acierto de caché; nunca nombres de cliente.
 
 ## Riesgos y límites conocidos

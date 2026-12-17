@@ -60,6 +60,27 @@ def generateTokens(identity, localId, access_token = False, refresh_token = True
 
     return token_fresh if token_fresh else token_refresh
  
+def requestIsOwner() -> bool:
+    """La sesión de la petición en curso es la de la dueña del local (rol `L`). Falla cerrado: sin petición, sin token o con cualquier error, `False`.
+    Se calcula una vez por petición. Sirve a los schemas que ocultan un campo a los peluqueros (p. ej. `created_by`)."""
+    from flask import g, has_request_context
+    if not has_request_context():
+        return False
+    try:
+        from flask_jwt_extended import get_jwt
+        token_id = get_jwt()['token']
+    except Exception:
+        return False
+    cached = getattr(g, 'owner_session', None)  # (id del token, es dueña): ligado al token, así nunca se reutiliza con otra identidad
+    if cached is None or cached[0] != token_id:
+        try:
+            token = SessionTokenModel.query.get(token_id)
+            owner = bool(token and token.user_session.user == LOCAL_ROLE)
+        except Exception:
+            owner = False
+        cached = g.owner_session = (token_id, owner)
+    return cached[1]
+
 def tokenExpiry(decoded):
     """Caducidad del JWT como UTC naive, o None si el token no caduca (sin `exp`): la purga (#215) nunca borra esos."""
     exp = decoded.get('exp')

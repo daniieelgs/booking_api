@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.4.5'
+VERSION = '1.9.0'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -55,6 +55,7 @@ DEFAULT_PENDING_STATUS = 'P'
 DEFAULT_CONFIRMED_STATUS = 'C'
 DEFAULT_DONE_STATUS = 'D'
 DEFAULT_CANCELLED_STATUS = 'X'
+DEFAULT_ABSENT_STATUS = 'N'  # «Ausente»: el cliente no se presentó (#249)
 
 DEFAULT_ADMIN_ROLE = 'A'
 DEFAULT_LOCAL_ROLE = 'L'
@@ -281,6 +282,9 @@ PENDING_STATUS = os.getenv('PENDING_STATUS', DEFAULT_PENDING_STATUS)
 CONFIRMED_STATUS = os.getenv('CONFIRMED_STATUS', DEFAULT_CONFIRMED_STATUS)
 DONE_STATUS = os.getenv('DONE_STATUS', DEFAULT_DONE_STATUS)
 CANCELLED_STATUS = os.getenv('CANCELLED_STATUS', DEFAULT_CANCELLED_STATUS)
+ABSENT_STATUS = os.getenv('ABSENT_STATUS', DEFAULT_ABSENT_STATUS)
+# Estados finales: la reserva ya no se puede modificar, cancelar ni confirmar
+FINAL_STATUSES = (DONE_STATUS, CANCELLED_STATUS, ABSENT_STATUS)
 WEEK_DAYS = os.getenv('WEEK_DAYS', DEFAULT_WEEK_DAYS).split('-')
 
 TIMEOUT_CONFIRM_BOOKING = int(os.getenv('TIMEOUT_CONFIRM_BOOKING', DEFAULT_TIMEOUT_CONFIRM_BOOKING))
@@ -378,6 +382,15 @@ WAREHOUSE_OVERLAP_MINUTES = int(os.getenv('WAREHOUSE_OVERLAP_MINUTES', 10))  # s
 WAREHOUSE_RECONCILE_DAYS = int(os.getenv('WAREHOUSE_RECONCILE_DAYS', 30))  # ventana en la que se detectan reservas borradas a mano
 WAREHOUSE_STATEMENT_TIMEOUT_S = int(os.getenv('WAREHOUSE_STATEMENT_TIMEOUT_S', 30))  # `max_statement_time` de las conexiones del almacén
 WAREHOUSE_PAUSE_MS = int(os.getenv('WAREHOUSE_PAUSE_MS', 100))  # pausa entre lotes para no estorbar a las reservas
+# Telemetría técnica (#225, docs/telemetry.md). Apagada por defecto. Escribe en las tablas `tel_*` del almacén (necesita `WAREHOUSE_DATABASE_URI`, pero NO
+# `WAREHOUSE_ENABLED`, que es solo del ETL) y corre en la cola `warehouse`. Se activa **en cada servidor**: cada uno agrega sus propios logs.
+TELEMETRY_ENABLED = os.getenv('TELEMETRY_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
+TELEMETRY_INTERVAL_S = int(os.getenv('TELEMETRY_INTERVAL_S', 300))  # cada cuánto se agregan los logs nuevos
+TELEMETRY_SAMPLE_INTERVAL_S = int(os.getenv('TELEMETRY_SAMPLE_INTERVAL_S', 60))  # cada cuánto se miden las colas y /health
+TELEMETRY_MAX_BYTES_PER_RUN = int(os.getenv('TELEMETRY_MAX_BYTES_PER_RUN', 16 * 1024 * 1024))  # tope de logs leídos por pasada (el resto, en la siguiente)
+TELEMETRY_QUEUES = os.getenv('TELEMETRY_QUEUES', 'priority,default,reminders,warehouse')  # colas de Celery cuya profundidad se mide
+TELEMETRY_RETENTION_DAYS = int(os.getenv('TELEMETRY_RETENTION_DAYS', 1095))  # 3 años (decisión del dueño, 17/12/2026); la purga diaria borra lo anterior (suelo de 90 días)
+TELEMETRY_TIMEZONE = os.getenv('TELEMETRY_TIMEZONE', 'Europe/Madrid')  # zona horaria con la que el informe habla de horas punta y ventanas
 
 # API de estadísticas (#246, docs/stats-api.md): lee solo del almacén. Límites de rango y filas, y caché en Redis (clave con la versión del almacén).
 STATS_MAX_DAYS = int(os.getenv('STATS_MAX_DAYS', 400))  # rango máximo con bucket=day
@@ -401,6 +414,31 @@ PURGE_LEGACY_TOKEN_DAYS = int(os.getenv('PURGE_LEGACY_TOKEN_DAYS', 90))  # token
 PURGE_BATCH = int(os.getenv('PURGE_BATCH', 500))  # filas por DELETE (un commit por lote)
 PURGE_PAUSE_MS = int(os.getenv('PURGE_PAUSE_MS', 200))  # pausa entre lotes para no estorbar a las reservas
 PURGE_MAX_SECONDS = int(os.getenv('PURGE_MAX_SECONDS', 600))  # tope por ejecución; lo que falte se purga en la siguiente
+# Borrado de reservas antiguas (#220). Interruptor propio y apagado: borra datos de clientes, se activa a mano tras ensayar con `--dry-run`.
+PURGE_BOOKINGS_ENABLED = os.getenv('PURGE_BOOKINGS_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
+RETENTION_BOOKING_MONTHS = int(os.getenv('RETENTION_BOOKING_MONTHS', 18))  # meses desde la cita hasta borrar la reserva (decisión del 13/12/2026)
+RETENTION_BOOKING_MONTHS_MIN = int(os.getenv('RETENTION_BOOKING_MONTHS_MIN', 6))  # rango en el que un local puede cambiar su plazo
+RETENTION_BOOKING_MONTHS_MAX = int(os.getenv('RETENTION_BOOKING_MONTHS_MAX', 36))
+
+# Derechos de acceso y supresión (#223, #224, docs/privacy-requests.md). Los endpoints públicos van apagados hasta que el frontend tenga el formulario; los de administrador no dependen de esto.
+PRIVACY_PUBLIC_ENABLED = os.getenv('PRIVACY_PUBLIC_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
+PRIVACY_LINK_TTL_HOURS = int(os.getenv('PRIVACY_LINK_TTL_HOURS', 72))  # vida del enlace de un solo uso (decisión del 13/12/2026)
+PRIVACY_HMAC_KEY = os.getenv('PRIVACY_HMAC_KEY', '')  # clave del HMAC del identificador en el registro de solicitudes; sin ella no se registra ni se envía nada
+PRIVACY_PAGE_URL = os.getenv('PRIVACY_PAGE_URL', '')  # página del frontend que recibe el enlace (`?token=...`); sin ella no se envía nada
+PRIVACY_RATE_IP_PER_HOUR = int(os.getenv('PRIVACY_RATE_IP_PER_HOUR', 10))  # solicitudes públicas por IP y hora
+# Límites de peticiones y protección anti-abuso (#204, docs/rate-limits.md). Apagado por defecto: primero `log` (cuenta sin bloquear), luego `enforce`.
+RATE_LIMIT_MODE = os.getenv('RATE_LIMIT_MODE', 'off').strip().lower()  # off | log | enforce
+RATE_LIMIT_PUBLIC_READ_PER_MINUTE = int(os.getenv('RATE_LIMIT_PUBLIC_READ_PER_MINUTE', 240))  # por IP; 0 desactiva el cubo
+RATE_LIMIT_PUBLIC_WRITE_PER_MINUTE = int(os.getenv('RATE_LIMIT_PUBLIC_WRITE_PER_MINUTE', 30))
+RATE_LIMIT_BOOKING_CREATE_PER_HOUR = int(os.getenv('RATE_LIMIT_BOOKING_CREATE_PER_HOUR', 20))  # POST /booking/local/{id} por IP y hora
+RATE_LIMIT_LOGIN_PER_HOUR = int(os.getenv('RATE_LIMIT_LOGIN_PER_HOUR', 30))  # POST /local/login por IP y hora (adivinar contraseñas)
+RATE_LIMIT_FILES_PER_MINUTE = int(os.getenv('RATE_LIMIT_FILES_PER_MINUTE', 1200))  # /public/... (imágenes)
+RATE_LIMIT_AUTH_FACTOR = int(os.getenv('RATE_LIMIT_AUTH_FACTOR', 5))  # con cabecera Authorization, lectura y escritura admiten este múltiplo (el salón comparte IP)
+RATE_LIMIT_STATS_PER_MINUTE = int(os.getenv('RATE_LIMIT_STATS_PER_MINUTE', 120))  # /stats/* por sesión y minuto (siempre activo; 0 lo apaga)
+BOOKING_MAX_ACTIVE_PER_CONTACT = int(os.getenv('BOOKING_MAX_ACTIVE_PER_CONTACT', 0))  # reservas activas por teléfono o correo en la reserva pública; 0 = apagado
+PUBLIC_BOOKING_RANGE_MAX_DAYS = int(os.getenv('PUBLIC_BOOKING_RANGE_MAX_DAYS', 62))  # rango máximo de fechas en las lecturas públicas de reservas
+CLIENT_SEARCH_RATE_PER_MINUTE = int(os.getenv('CLIENT_SEARCH_RATE_PER_MINUTE', 120))  # búsquedas de clientes por sesión y minuto (#267): tecleando con espera de 300 ms salen ~200 como mucho
+PRIVACY_RATE_ID_PER_DAY = int(os.getenv('PRIVACY_RATE_ID_PER_DAY', 3))  # solicitudes por correo (o teléfono) y día, para no usar la API como cañón de correo
 
 # Proxies inversos de confianza delante de la app (0 = ninguno: la IP es la de la conexión). Ver docs/logging.md
 TRUSTED_PROXIES = int(os.getenv('TRUSTED_PROXIES', '0'))

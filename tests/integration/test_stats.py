@@ -174,7 +174,7 @@ class TestDashboard(StatsApiCase):
         k = r.json['kpis']
         self.assertEqual((k['total'], k['active'], k['cancelled'], k['revenue']), (3, 2, 1, 30.0))
         self.assertEqual(len(r.json['series']), 30)
-        self.assertEqual(r.json['statuses'], {'C': 0, 'P': 0, 'D': 2, 'X': 1})
+        self.assertEqual(r.json['statuses'], {'C': 0, 'P': 0, 'D': 2, 'X': 1, 'N': 0})
         self.assertEqual(r.headers['X-Stats-Cache'], 'BYPASS')
         self.assertIsNotNone(r.json['freshness']['warehouse_synced_at'])
         self.assertFalse(r.json['freshness']['cached'])
@@ -182,6 +182,13 @@ class TestDashboard(StatsApiCase):
     def test_include_calculates_and_returns_only_what_is_asked(self):
         r = self.dash(include='kpis,service_pairs,reminders')
         self.assertEqual(set(r.json), {'range', 'freshness', 'kpis', 'service_pairs', 'reminders'})
+
+    def test_the_origins_section_is_opt_in_and_lists_the_creators_of_the_active_bookings(self):
+        self.assertNotIn('origins', self.dash().json)
+        r = self.dash(include='origins')
+        self.assertEqual(r.status_code, 200, r.json)
+        self.assertEqual(set(r.json), {'range', 'freshness', 'origins'})
+        self.assertEqual({o['origin'] for o in r.json['origins']}, {'W'})  # las reservas del test se crearon como web (valor por defecto)
 
     def test_compare_previous_adds_the_previous_month_and_total_view_ignores_it(self):
         r = self.dash(compare='previous', include='kpis')
@@ -251,7 +258,7 @@ class TestQueryEndpoint(StatsApiCase):
     def test_the_closed_lists_are_enforced_by_the_schema(self):
         for body in ({'metrics': ['bookings; DROP TABLE booking']}, {'metrics': ['bookings'], 'group_by': ['client_name']}, {'metrics': []}, {},
                      {'metrics': ['bookings'], 'filters': {'phone': '600'}}, {'metrics': ['bookings'], 'group_by': ['day', 'worker', 'service']},
-                     {'metrics': ['bookings'], 'limit': 0}, {'metrics': ['bookings'], 'filters': {'status': ['C'] * 5}},
+                     {'metrics': ['bookings'], 'limit': 0}, {'metrics': ['bookings'], 'filters': {'status': ['C'] * 6}},
                      {'metrics': ['bookings'], 'filters': {'worker_id': 2**40}}, {'metrics': ['bookings'], 'datetime_init': '0001-01-01'}, {'metrics': ['bookings'], 'order_by': {'metric': 'revenue', 'direction': 'sideways'}}):
             with self.subTest(body=body):
                 self.assertEqual(self.post('/query', self.token[A], body).status_code, 422)

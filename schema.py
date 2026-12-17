@@ -1,10 +1,10 @@
-from marshmallow import Schema, ValidationError, fields, validate, pre_load, post_dump
+from marshmallow import Schema, ValidationError, fields, validate, pre_load, post_dump, missing
 
 from marshmallow import Schema, fields
 from email_validator import validate_email, EmailNotValidError
 
 from globals import MIN_TIMEOUT_CONFIRM_BOOKING, TIMEOUT_CONFIRM_BOOKING
-from helpers.security import decrypt_str, encrypt_str
+from helpers.security import decrypt_str, encrypt_str, requestIsOwner
 
 class SmtpSettingsSchema(Schema):
     name = fields.Str(required=True, validate=validate.Length(min=3, max=45))
@@ -231,6 +231,10 @@ class StatusSchema(Schema):
     status = fields.Str(required=True, dump_only=True)
     name = fields.Str(dump_only=True)
     
+class BookingStatusChangeSchema(Schema):
+    id = fields.Int(dump_only=True)
+    status = fields.Nested(StatusSchema(), dump_only=True)
+
 class PublicBookingSchema(Schema):
     id = fields.Int(required=True, dump_only=True)
     datetime_init = fields.DateTime(required=True)
@@ -275,6 +279,9 @@ class WorkerBookingSchema(PublicBookingSchema):
     uuid_log = fields.Str(required=False, dump_only=True)
     services_ids = fields.List(fields.Int(), required=True, load_only=True)
     worker_id = fields.Int(required=False, load_only=True)
+    origin = fields.Str(dump_only=True, description='Quién creó la reserva: `W` web pública, `S` peluquero, `O` dueña, `A` administrador.')
+    client_email = fields.Str(dump_only=True, description='Correo del cliente. El peluquero lo ve solo en sus propias reservas (decisión del 13/12/2026, #267).')
+    client_tlf = fields.Str(dump_only=True, description='Teléfono del cliente. El peluquero lo ve solo en sus propias reservas (decisión del 13/12/2026, #267).')
 
 class BookingPatchSchema(PublicBookingPatchSchema):
     client_name = fields.Str(required=False, validate=validate.Length(min=3, max=45))
@@ -296,13 +303,31 @@ class NewBookingSchema(Schema):
     timeout = fields.Float(required=True)
     email_confirm = fields.Bool(required=True, dump_only=True)
     
-class BookingAdminSchema(BookingSchema):
+class IgnoreEchoedOriginMixin:
+    """`PUT`/`PATCH /booking/{id}` del local: si el cliente reenvía lo que devolvió el `GET` (con `origin` y `created_by`, de solo lectura), esos campos se ignoran en vez de
+    dar 422. Nunca se leen: el origen no se puede cambiar desde el cuerpo (#248). El `POST` público y el autenticado siguen rechazándolos con 422."""
+
+    @pre_load
+    def drop_echoed_origin(self, data, **kwargs):
+        if isinstance(data, dict):
+            return {key: value for key, value in data.items() if key not in ('origin', 'created_by')}
+        return data
+
+class BookingAdminSchema(IgnoreEchoedOriginMixin, BookingSchema):
     new_status = fields.Str(required=True, load_only=True)
+    origin = fields.Str(dump_only=True, description='Quién creó la reserva: `W` web pública, `S` peluquero, `O` dueña, `A` administrador.')
+    created_by = fields.Method('get_created_by', dump_only=True, description='Solo la dueña del local y solo si `origin` es `S`: peluquero que la creó (`id`, `name`, `last_name`). `null` si no la creó un peluquero; no aparece para un peluquero.')
     email_confirm = fields.Bool(required=True, dump_only=True)
     email_confirmed = fields.Bool(required=True, dump_only=True)
     email_cancelled = fields.Bool(required=True, dump_only=True)
     email_updated = fields.Bool(required=True, dump_only=True)    
-class BookingAdminPatchSchema(BookingPatchSchema):
+    def get_created_by(self, booking):
+        if not requestIsOwner():
+            return missing
+        creation = booking.staff_creation
+        return {'id': creation.worker.id, 'name': creation.worker.name, 'last_name': creation.worker.last_name} if creation else None
+
+class BookingAdminPatchSchema(IgnoreEchoedOriginMixin, BookingPatchSchema):
     new_status = fields.Str(required=False, load_only=True)
    
 class BookingListSchema(ListSchema):
@@ -341,6 +366,52 @@ class BookingAdminWeekParams(BookingWeekParams):
     email = fields.Str(required=False, description='Espefica el email del cliente para filtrar las reservas.')
     tlf = fields.Str(required=False, description='Espefica el teléfono del cliente para filtrar las reservas.')
     
+class ClientSearchParams(Schema):
+    q = fields.Str(required=True, validate=validate.Length(min=3, max=70), description='Qué buscar (mínimo 3 caracteres): con `@`, el principio de un correo; solo cifras, un teléfono (principio o final, con o sin prefijo 34); si no, un nombre (cada palabra escrita debe ser el principio de una palabra del nombre; una sola palabra también busca en el principio del correo). Los `%` y `_` son texto, no comodines.')
+    limit = fields.Int(required=False, load_default=20, validate=validate.Range(min=1, max=50), description='Resultados por página (por defecto 20, máximo 50).')
+    cursor = fields.Str(required=False, validate=validate.Length(max=200), description='`next_cursor` de la página anterior.')
+
+class ClientHistoryParams(Schema):
+    limit = fields.Int(required=False, load_default=20, validate=validate.Range(min=1, max=50), description='Reservas por página (por defecto 20, máximo 50).')
+    cursor = fields.Str(required=False, validate=validate.Length(max=200), description='`next_cursor` de la página anterior.')
+
+class ClientBookingRefSchema(Schema):
+    id = fields.Int(dump_only=True)
+    datetime_init = fields.DateTime(dump_only=True)
+
+class ClientSummarySchema(Schema):
+    client_id = fields.Int(dump_only=True)
+    name = fields.Str(dump_only=True, allow_none=True, description='Nombre de la reserva más reciente de ese cliente (entre las que quien pregunta puede ver).')
+    email = fields.Str(dump_only=True, allow_none=True, description='Correo de esa misma reserva.')
+    phone = fields.Str(dump_only=True, allow_none=True, description='Teléfono de esa misma reserva, tal como lo escribió el cliente.')
+    visits = fields.Int(dump_only=True, description='Reservas Hechas (o confirmadas y ya pasadas).')
+    last_booking = fields.Nested(ClientBookingRefSchema, dump_only=True, allow_none=True, description='La última visita.')
+    next_booking = fields.Nested(ClientBookingRefSchema, dump_only=True, allow_none=True, description='La próxima reserva confirmada o pendiente.')
+
+class ClientSearchListSchema(Schema):
+    clients = fields.Nested(ClientSummarySchema, many=True, dump_only=True)
+    next_cursor = fields.Str(dump_only=True, allow_none=True, description='Cursor de la página siguiente; `null` si no hay más.')
+    field = fields.Str(dump_only=True, description='Por qué campo se buscó: `name`, `email` o `phone`.')
+
+class ClientHistoryServiceSchema(Schema):
+    id = fields.Int(dump_only=True)
+    name = fields.Str(dump_only=True)
+    price = fields.Float(dump_only=True)
+
+class ClientHistoryBookingSchema(Schema):
+    id = fields.Int(dump_only=True)
+    datetime_init = fields.DateTime(dump_only=True)
+    datetime_end = fields.DateTime(dump_only=True)
+    status = fields.Str(dump_only=True, description='Código del estado (`P`, `C`, `D`, `X`, `N`).')
+    worker = fields.Dict(dump_only=True, allow_none=True, description='`{id, name, last_name}` del peluquero.')
+    services = fields.Nested(ClientHistoryServiceSchema, many=True, dump_only=True)
+    total_price = fields.Float(dump_only=True)
+
+class ClientDetailSchema(Schema):
+    client = fields.Nested(ClientSummarySchema, dump_only=True)
+    bookings = fields.Nested(ClientHistoryBookingSchema, many=True, dump_only=True, description='Historial, de la más reciente a la más antigua.')
+    next_cursor = fields.Str(dump_only=True, allow_none=True)
+
 class ReminderConsentInfoSchema(Schema):
     reminders_enabled = fields.Bool(required=True, description='Si el local tiene los recordatorios activados; el frontend solo muestra la casilla si es `true`.')
     consent_text = fields.Str(required=True, description='Texto de la casilla de consentimiento que debe mostrarse junto a ella.')
@@ -354,6 +425,9 @@ class DeleteParams(Schema):
     
 class NotifyParams(Schema):
     notify = fields.Bool(required=False, description='Notifica a los clientes de la acción.')
+class AbsentParams(Schema):
+    force = fields.Bool(required=False, description='Solo la dueña del local: permite marcar como ausente una reserva cuya cita aún no ha terminado. Se ignora para un peluquero.')
+
 class UpdateParams(NotifyParams):
     force = fields.Bool(required=False, description='Fuerza la actualización del item incluso si tiene reservas.')
     
@@ -422,8 +496,11 @@ class StatsFreshnessSchema(Schema):
 
 class StatsKpisSchema(Schema):
     total = fields.Int(dump_only=True)
-    active = fields.Int(dump_only=True, description='Reservas con estado distinto de X.')
+    active = fields.Int(dump_only=True, description='Reservas con estado distinto de X (cancelada) y N (ausente).')
     cancelled = fields.Int(dump_only=True)
+    no_shows = fields.Int(dump_only=True, description='Reservas marcadas como ausentes (estado N).')
+    no_show_rate = fields.Float(dump_only=True, allow_none=True, description='Ausentes / (activas + ausentes). null sin reservas.')
+    lost_revenue = fields.Float(dump_only=True, description='Precio de los servicios de las reservas ausentes.')
     revenue = fields.Float(dump_only=True)
     avg_ticket = fields.Float(dump_only=True)
     booked_minutes = fields.Int(dump_only=True)
@@ -501,6 +578,7 @@ class StatsServicePairSchema(Schema):
 class StatsRemindersSchema(Schema):
     by_channel = fields.List(fields.Dict(), dump_only=True, description='Por canal: total y recuento por estado.')
     consent = fields.Dict(dump_only=True, description='Reservas con la casilla aceptada, no aceptada o sin dato.')
+    no_show_by_consent = fields.Dict(dump_only=True, description='Por casilla (accepted, rejected, unknown): citas pasadas, ausencias y tasa.')
 
 
 class StatsDashboardSchema(Schema):
@@ -517,6 +595,7 @@ class StatsDashboardSchema(Schema):
     top_clients = fields.Nested(StatsTopClientSchema, many=True, dump_only=True)
     service_pairs = fields.Nested(StatsServicePairSchema, many=True, dump_only=True)
     reminders = fields.Nested(StatsRemindersSchema, dump_only=True)
+    origins = fields.List(fields.Dict(), dump_only=True, description='Por origen (`W` web, `S` peluquero, `O` dueña, `A` administrador): reservas activas e ingresos.')
 
 
 class StatsQueryFiltersSchema(Schema):
@@ -558,3 +637,48 @@ class StatsCatalogSchema(Schema):
     dashboard = fields.Dict(dump_only=True)
     query = fields.Dict(dump_only=True)
     limits = fields.Dict(dump_only=True)
+
+class PrivacyLinkRequestSchema(Schema):
+    """Solicitud pública de acceso o supresión (#223, #224). Siempre por correo (el enlace llega a él); el teléfono es una ayuda opcional del acceso, no una identidad (#132)."""
+    local_id = fields.Str(required=True, validate=validate.Length(min=1, max=32), description='Local al que se piden los datos.')
+    email = fields.Str(required=False, validate=[validate.Length(max=70), validate.Email()], description='Correo al que se enviará el enlace de un solo uso.')
+    phone = fields.Str(required=False, validate=validate.Length(max=20), description='Opcional, solo para el acceso: un móvil que conste en una reserva ya pasada y Hecha de ese correo. Si no cumple eso (o está en la lista de excluidos del local) se ignora sin avisar.')
+    website = fields.Str(required=False, load_default='', validate=validate.Length(max=200), description='Campo trampa: debe ir vacío (lo rellenan los bots).')
+
+
+class PrivacyAcceptedSchema(Schema):
+    message = fields.Str(dump_only=True, description='Siempre el mismo texto, haya o no datos asociados al correo.')
+
+
+class PrivacyTokenSchema(Schema):
+    token = fields.Str(required=True, validate=validate.Length(min=20, max=100), description='Token del enlace recibido por correo.')
+
+
+class PrivacyLinkStatusSchema(Schema):
+    kind = fields.Str(dump_only=True, description='`access` o `erasure`.')
+    expires = fields.Str(dump_only=True, description='Caducidad del enlace (UTC, ISO 8601).')
+
+
+class PrivacyAdminSubjectSchema(Schema):
+    local_id = fields.Str(required=True, validate=validate.Length(min=1, max=32))
+    email = fields.Str(required=False, validate=[validate.Length(max=70), validate.Email()])
+    phone = fields.Str(required=False, validate=validate.Length(max=20))
+
+class PrivacyErasureResultSchema(Schema):
+    status = fields.Str(dump_only=True, description='`erased`, `no_data` (nada que suprimir: la operación es idempotente) o `dry_run`.')
+    bookings = fields.Int(dump_only=True, description='Reservas borradas (o que se borrarían).')
+    cancelled_future = fields.Int(dump_only=True, description='De ellas, reservas futuras que se cancelaron y se avisó al cliente.')
+    clients = fields.Int(dump_only=True, description='Fichas de cliente borradas.')
+    blocklist_pseudonymized = fields.Int(dump_only=True, description='Bajas de recordatorios que se conservan seudonimizadas.')
+    excluded_phones = fields.Int(dump_only=True, description='Teléfonos excluidos del local que se borraron (solo al suprimir por teléfono: es un ajuste del salón).')
+    distinct_emails = fields.Int(dump_only=True, description='Correos distintos entre las reservas afectadas; más de uno indica un teléfono compartido.')
+
+
+class PrivacyAdminErasureSchema(Schema):
+    local_id = fields.Str(required=True, validate=validate.Length(min=1, max=32))
+    email = fields.Str(required=False, validate=[validate.Length(max=70), validate.Email()])
+    phone = fields.Str(required=False, validate=validate.Length(max=20))
+    dry_run = fields.Bool(required=False, load_default=False, description='Solo cuenta lo que se haría; no escribe nada ni envía correos.')
+    confirm = fields.Bool(required=False, load_default=False, description='Obligatorio para borrar de verdad (si no es dry_run). El borrado es irreversible salvo restaurar una copia.')
+    accept_shared = fields.Bool(required=False, load_default=False, description='Por teléfono: obligatorio si las reservas son de más de un correo (un teléfono compartido): se avisa y se borra a todas esas personas.')
+

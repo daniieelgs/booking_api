@@ -10,7 +10,7 @@ from db import db
 from helpers import WarehouseEtl
 from helpers.WarehouseEtl import create_schema, run_etl, verified_booking_ids
 from helpers.WarehouseSchema import (fact_booking, fact_booking_service, fact_reminder, dim_client, etl_state, personal_columns, sum_capacity_day,
-                                     sum_client_month, sum_consent_day, sum_day, sum_hour, sum_period_clients, sum_reminder_day,
+                                     sum_client_month, sum_consent_day, sum_day, sum_hour, sum_origin_day, sum_period_clients, sum_reminder_day,
                                      sum_service_day, sum_service_pair_day, sum_status_day, sum_worker_service_day, warehouse_metadata)
 from models.booking import BookingModel
 from models.closed import ClosedModel
@@ -29,7 +29,7 @@ from tests.unit.db_support import DbTestCase
 A, B = 'a' * 32, 'b' * 32
 NOW = datetime.datetime(2030, 6, 15, 10, 0)  # «hoy» del ETL
 T0 = datetime.datetime(2030, 6, 1, 9, 0)
-PENDING, CONFIRMED, DONE, CANCELLED = 1, 2, 3, 4
+PENDING, CONFIRMED, DONE, CANCELLED, ABSENT = 1, 2, 3, 4, 5
 
 
 class EtlTestCase(DbTestCase):
@@ -58,12 +58,12 @@ class EtlTestCase(DbTestCase):
         db.session.commit()
 
     def book(self, local_id=A, day=datetime.date(2030, 6, 20), hour=10, minutes=30, status=CONFIRMED, services=None, client=None, worker='auto',
-             updated=T0, created=None):
+             updated=T0, created=None, origin='W'):
         init = datetime.datetime.combine(day, datetime.time(hour))
         booking = BookingModel(datetime_init=init, datetime_end=init + datetime.timedelta(minutes=minutes), status_id=status, client_name='Secreto',
                                client_tlf='600111222', client_email='secreto@example.com', comment='no copiar',
                                worker_id=self.worker[local_id] if worker == 'auto' else worker, client_id=client,
-                               datetime_created=created or init - datetime.timedelta(days=2), datetime_updated=updated)
+                               datetime_created=created or init - datetime.timedelta(days=2), datetime_updated=updated, origin=origin)
         db.session.add(booking)
         db.session.flush()
         for service in (services if services is not None else [self.service[local_id]]):
@@ -250,6 +250,81 @@ class TestSummaries(EtlTestCase):
         self.assertEqual(self.count(fact_reminder), 1)
 
 
+class TestOrigin(EtlTestCase):
+    """Origen de la reserva (#248): se copia al hecho y se resume por día solo con las reservas activas."""
+
+    def test_the_fact_keeps_the_origin_and_the_summary_counts_active_bookings_and_revenue_by_origin(self):
+        day = datetime.date(2030, 6, 20)
+        web = self.book(day=day, hour=10)
+        self.book(day=day, hour=11, origin='S', services=[self.service2[A]])
+        self.book(day=day, hour=12, origin='O')
+        self.book(day=day, hour=13, origin='W', status=CANCELLED)
+        self.book(day=day, hour=14, origin='S', status=ABSENT)
+        self.etl()
+        self.assertEqual(self.fact(web).origin, 'W')
+        rows = {r.origin: (r.bookings, float(r.revenue)) for r in self.q(select(sum_origin_day))}
+        self.assertEqual(rows, {'W': (1, 15.0), 'S': (1, 40.0), 'O': (1, 15.0)})
+
+    def test_the_origin_summary_matches_the_day_summary(self):
+        day = datetime.date(2030, 6, 20)
+        for hour, origin in ((9, 'W'), (10, 'S'), (11, 'A')):
+            self.book(day=day, hour=hour, origin=origin)
+        self.etl()
+        self.assertEqual(sum(r.bookings for r in self.q(select(sum_origin_day))), sum(r.active for r in self.q(select(sum_day))))
+        self.assertEqual(sum(float(r.revenue) for r in self.q(select(sum_origin_day))), sum(float(r.revenue) for r in self.q(select(sum_day))))
+
+    def test_a_status_change_moves_the_booking_out_of_the_origin_summary_and_keeps_its_origin(self):
+        b = self.book(day=datetime.date(2030, 6, 20), origin='S')
+        self.etl()
+        self.assertEqual(sum(r.bookings for r in self.q(select(sum_origin_day))), 1)
+        self.touch(b, T0 + datetime.timedelta(hours=2), status_id=CANCELLED)
+        self.etl()
+        self.assertEqual(self.q(select(sum_origin_day)), [])
+        self.assertEqual(self.fact(b).origin, 'S')
+
+
+class TestAbsent(EtlTestCase):
+    """Ausente (#249): ni reserva activa ni ingreso ni visita; sí cuenta en el estado y se guarda con su precio (ingreso perdido)."""
+
+    def test_an_absent_booking_is_not_active_revenue_or_occupancy_but_is_counted_as_a_status(self):
+        day = datetime.date(2030, 6, 20)
+        self.book(day=day, hour=10, minutes=30, status=DONE)
+        self.book(day=day, hour=11, minutes=60, status=ABSENT, services=[self.service2[A]])
+        self.book(day=day, hour=12, status=CANCELLED)
+        self.etl()
+        row = self.q(select(sum_day).where(sum_day.c.day == day))[0]
+        self.assertEqual((row.active, row.cancelled, float(row.revenue), row.minutes), (1, 1, 15.0, 30))
+        self.assertEqual({r.hour: r.bookings for r in self.q(select(sum_hour))}, {10: 1})
+        self.assertEqual({r.status: r.bookings for r in self.q(select(sum_status_day))}, {'D': 1, 'N': 1, 'X': 1})
+        self.assertEqual({r.service_id: r.bookings for r in self.q(select(sum_service_day))}, {self.service[A]: 1})
+
+    def test_the_fact_keeps_the_absence_with_its_frozen_price_for_the_lost_revenue(self):
+        b = self.book(day=datetime.date(2030, 6, 20), status=ABSENT, services=[self.service2[A]])
+        self.etl()
+        f = self.fact(b)
+        self.assertEqual((f.status, float(f.price)), ('N', 40.0))
+
+    def test_a_confirmed_booking_marked_absent_later_leaves_the_activity_and_the_clients(self):
+        c = self.client()
+        b = self.book(day=datetime.date(2030, 6, 20), client=c)
+        self.etl()
+        self.assertEqual(self.q(select(sum_day.c.active))[0][0], 1)
+        self.touch(b, T0 + datetime.timedelta(hours=2), status_id=ABSENT)
+        self.etl()
+        self.assertEqual(sum(r[0] for r in self.q(select(sum_day.c.active))), 0)
+        self.assertEqual(self.q(select(dim_client)), [])  # una ausencia no es una visita
+
+    def test_an_absent_booking_does_not_count_for_the_clients_visits(self):
+        c = self.client()
+        self.book(day=datetime.date(2030, 6, 20), client=c)
+        self.book(day=datetime.date(2030, 6, 25), hour=11, client=c, status=ABSENT)
+        self.etl()
+        d = self.q(select(dim_client))[0]
+        self.assertEqual(d.last_booking_day, datetime.date(2030, 6, 20))
+        m = self.q(select(sum_client_month))[0]
+        self.assertEqual(m.bookings, 1)
+
+
 class TestClients(EtlTestCase):
 
     def test_dim_client_and_monthly_ranking_use_only_the_reference(self):
@@ -346,7 +421,7 @@ class TestDryRunAndGuarantees(EtlTestCase):
         db.session.commit()
         with mock.patch.object(WarehouseEtl, '_fetch_bookings_by_id', side_effect=lambda a, n: [r for r in WarehouseEtl.db.session.query(
                 BookingModel.id, BookingModel.datetime_init, BookingModel.datetime_end, BookingModel.status_id, BookingModel.worker_id,
-                BookingModel.client_id, BookingModel.datetime_created, BookingModel.datetime_updated).filter(BookingModel.id.in_([ok, changed])
+                BookingModel.client_id, BookingModel.datetime_created, BookingModel.datetime_updated, BookingModel.origin).filter(BookingModel.id.in_([ok, changed])
                                                                                                          ).filter(BookingModel.id > a).all()]):
             self.etl()
         init = lambda i: db.session.get(BookingModel, i).datetime_init  # noqa: E731
