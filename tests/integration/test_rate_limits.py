@@ -47,11 +47,13 @@ class TestClassification(AbsentCase):
         self.assertEqual(c('GET', '/api/v1/booking/local/abc'), 'read')
         self.assertEqual(c('POST', '/api/v1/booking/local/abc/week'), 'write')
         self.assertEqual(c('GET', '/public/img/a.png'), 'files')
+        self.assertEqual(c('POST', '/api/v1/local/login'), 'login')
+        self.assertEqual(c('GET', '/api/v1/local/login'), 'read')
+        self.assertEqual(c('POST', '/api/v1/privacy/link-status'), 'write')  # la privacidad también entra: sus límites propios se suman
 
     def test_exempt(self):
         c = RequestLimits.classify
-        for method, path in (('GET', '/health'), ('GET', '/version'), ('GET', '/openapi.json'), ('OPTIONS', '/api/v1/booking/local/x'),
-                             ('POST', '/api/v1/privacy/access-request'), ('GET', '/swagger-ui')):
+        for method, path in (('GET', '/health'), ('GET', '/version'), ('GET', '/openapi.json'), ('OPTIONS', '/api/v1/booking/local/x'), ('GET', '/swagger-ui')):
             self.assertIsNone(c(method, path), (method, path))
 
     def test_an_unknown_mode_is_off(self):
@@ -112,6 +114,14 @@ class TestIpLimit(Limited):
             self.assertEqual(codes[2], 429, headers)
             self.assertNotEqual(codes[1], 429)
 
+    def test_login_has_its_own_per_hour_bucket_and_the_header_does_not_raise_it(self):
+        with mock.patch.object(g, 'RATE_LIMIT_LOGIN_PER_HOUR', 3):
+            for headers in (None, {'Authorization': 'Bearer x'}):
+                RateLimit.reset_memory()
+                codes = [self.post('/api/v1/local/login', headers=headers).status_code for _ in range(4)]
+                self.assertEqual(codes[3], 429, headers)
+                self.assertNotIn(429, codes[:3])
+
     def test_exempt_paths_are_never_counted(self):
         for url in ('/health', '/version'):
             self.assertNotIn(429, [self.get(url).status_code for _ in range(12)])
@@ -134,6 +144,45 @@ class TestIpLimit(Limited):
         self.assertEqual(limited[0]['data']['bucket'], 'ip-read')
         self.assertNotIn('203.0.113.7', str(limited[0]))  # el evento no lleva la IP
         self.assertEqual(len(requests), 5)
+
+    def test_ipv4_mapped_addresses_are_the_ipv4_not_one_shared_bucket(self):
+        self.assertEqual(RateLimit.ip_key('::ffff:203.0.113.5'), '203.0.113.5')
+        self.assertNotEqual(RateLimit.ip_key('::ffff:203.0.113.5'), RateLimit.ip_key('::ffff:198.51.100.9'))
+        for i in range(4):
+            self.get(PUBLIC_GET, ip='::ffff:203.0.113.5')
+        self.assertEqual(self.get(PUBLIC_GET, ip='::ffff:203.0.113.5').status_code, 429)
+        self.assertNotEqual(self.get(PUBLIC_GET, ip='::ffff:198.51.100.9').status_code, 429)
+
+    def test_after_a_redis_failure_the_limiter_is_skipped_without_touching_redis_again(self):
+        connect = mock.Mock(side_effect=ConnectionError('down'))
+        with mock.patch('helpers.RateLimit.is_redis_test_mode', return_value=False), mock.patch('helpers.RateLimit.create_redis_connection', connect):
+            codes = [self.get(PUBLIC_GET).status_code for _ in range(6)]
+        self.assertNotIn(429, codes)
+        self.assertEqual(connect.call_count, 1)  # el cortocircuito evita esperar a Redis en cada petición
+
+    def test_the_limiter_has_its_own_fast_redis_client(self):
+        import redis
+        from helpers import Database
+        Database._limiter_pool = None
+        with mock.patch.object(Database, 'is_redis_test_mode', return_value=False):
+            pool = Database.create_limiter_connection().connection_pool
+        Database._limiter_pool = None
+        kwargs = pool.connection_kwargs
+        self.assertLessEqual(kwargs['socket_timeout'], 0.5)
+        self.assertLessEqual(kwargs['socket_connect_timeout'], 0.5)
+        self.assertNotIn('retry', kwargs)
+
+    def test_the_counter_key_is_created_with_its_expiry_in_one_transaction(self):
+        import fakeredis
+        fake = fakeredis.FakeRedis()
+        with mock.patch('helpers.RateLimit.is_redis_test_mode', return_value=False), mock.patch('helpers.RateLimit.create_redis_connection', return_value=fake):
+            for _ in range(3):
+                verdict = RateLimit.hit('probe', 'k', 2, 60)
+        self.assertFalse(verdict.allowed)
+        keys = fake.keys('ratelimit:probe:*')
+        self.assertEqual(len(keys), 1)
+        self.assertTrue(0 < fake.ttl(keys[0]) <= 60)
+        self.assertEqual(int(fake.get(keys[0])), 3)
 
     def test_redis_down_lets_requests_through(self):
         with mock.patch('helpers.RateLimit.is_redis_test_mode', return_value=False), mock.patch('helpers.RateLimit.create_redis_connection', side_effect=ConnectionError('x')):
@@ -308,6 +357,11 @@ class TestPublicDateRange(AbsentCase):
             r = self.client.get(f'{self.URL}/week?date=2030-01-01&days={days}')
             self.assertIn(r.status_code, expected, (days, r.status_code, r.json))
         self.assertIn(self.client.get(f'{self.URL}/week?date=2030-01-01').status_code, (200, 204))
+
+    def test_a_date_that_overflows_is_a_400_not_a_500(self):
+        for view in ('week', 'all/week'):
+            r = self.client.get(f'/api/v1/booking/{"local/" + A + "/" if view == "week" else ""}{view if view != "week" else "week"}?date=9999-12-31&days=7', headers=self.owner() if view != 'week' else None)
+            self.assertEqual(r.status_code, 400, (view, r.status_code, r.json))
 
     def test_the_month_view_is_bounded_by_its_nature(self):
         self.assertIn(self.client.get(f'{self.URL}/month?date=2030-02-10').status_code, (200, 204))

@@ -5,8 +5,9 @@ Un único gancho `before_request` clasifica cada petición y cuenta contra el li
 - `read` (GET/HEAD) y `write` (el resto de métodos): por IP y minuto. Con cabecera `Authorization` el límite es `RATE_LIMIT_AUTH_FACTOR` veces mayor y va en otro
   cubo: el personal del salón comparte la IP del local, pero esa cabecera no demuestra nada (los endpoints públicos la ignoran), así que nunca desactiva el límite.
 - `booking-create`: `POST /booking/local/{id}` (la reserva pública, la que bloquea huecos), por IP y hora, sin distinguir la cabecera.
+- `login`: `POST /local/login` (la dueña y los peluqueros), por IP y hora, sin distinguir la cabecera: es lo único que frena adivinar contraseñas.
 - `files`: `/public/...` (imágenes), con su propio cubo para que una página con muchas imágenes no gaste el de las lecturas.
-- Exentos: `/health`, `/version`, la documentación de OpenAPI, las respuestas `OPTIONS` (CORS) y `/api/v1/privacy/` (que ya tiene sus límites).
+- Exentos: `/health`, `/version`, la documentación de OpenAPI, y las respuestas `OPTIONS` (CORS). Los endpoints de privacidad también entran (sus límites propios por IP y correo se suman a estos).
 
 `RATE_LIMIT_MODE`: `off` (por defecto), `log` (cuenta y registra lo que bloquearía, sin bloquear: sirve para elegir los límites con tráfico real y para comprobar que
 `TRUSTED_PROXIES` da la IP del cliente y no la del proxy) o `enforce` (responde `429` con `Retry-After`). Si Redis falla, deja pasar (con un error en el log): las
@@ -23,7 +24,8 @@ from helpers import RateLimit
 
 BOOKING_CREATE = re.compile(r'/api/v[^/]+/booking/local/[^/]+/?')
 EXEMPT_EXACT = ('/health', '/version', '/openapi.json')
-EXEMPT_PREFIXES = ('/swagger', '/api/v1/privacy/', '/api/v1/privacy')
+EXEMPT_PREFIXES = ('/swagger',)
+LOGIN = re.compile(r'/api/v[^/]+/local/login/?')
 MODES = ('off', 'log', 'enforce')
 
 
@@ -35,6 +37,8 @@ def classify(method: str, path: str):
         return 'files'
     if method == 'POST' and BOOKING_CREATE.fullmatch(path):
         return 'booking-create'
+    if method == 'POST' and LOGIN.fullmatch(path):
+        return 'login'
     return 'read' if method in ('GET', 'HEAD') else 'write'
 
 
@@ -42,7 +46,7 @@ def limits_for(bucket: str, authenticated: bool):
     """`(límite, ventana en segundos)` del cubo; 0 desactiva ese cubo."""
     factor = max(1, g.RATE_LIMIT_AUTH_FACTOR) if authenticated and bucket in ('read', 'write') else 1
     table = {'read': (g.RATE_LIMIT_PUBLIC_READ_PER_MINUTE * factor, 60), 'write': (g.RATE_LIMIT_PUBLIC_WRITE_PER_MINUTE * factor, 60),
-             'booking-create': (g.RATE_LIMIT_BOOKING_CREATE_PER_HOUR, 3600), 'files': (g.RATE_LIMIT_FILES_PER_MINUTE, 60)}
+             'booking-create': (g.RATE_LIMIT_BOOKING_CREATE_PER_HOUR, 3600), 'login': (g.RATE_LIMIT_LOGIN_PER_HOUR, 3600), 'files': (g.RATE_LIMIT_FILES_PER_MINUTE, 60)}
     return table[bucket]
 
 

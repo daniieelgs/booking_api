@@ -32,7 +32,7 @@ def _owner_local(_uuid=None) -> LocalModel:
     if local is None or token is None or token.user_session.user != LOCAL_ROLE:
         log('Statistics refused: the session is not a local owner.', uuid=_uuid, level='WARNING', event='app.message')
         abort(403, message='You are not allowed to see the statistics.')
-    # Límite por sesión de local, no por IP (el salón comparte IP). Protege el Redis compartido con la cola de emails de un token que varíe filtros para llenar la caché (#265, #204).
+    # Límite por local (todas sus sesiones y pestañas suman), no por IP (el salón comparte IP). Protege el Redis compartido con la cola de emails de un token que varíe filtros para llenar la caché (#265, #204).
     if g.RATE_LIMIT_STATS_PER_MINUTE > 0:
         verdict = RateLimit.hit('stats', local.id, g.RATE_LIMIT_STATS_PER_MINUTE, 60, fail_open=True)
         if not verdict.allowed:

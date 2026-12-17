@@ -11,7 +11,7 @@ Qué protege la API de un script que la sature o llene la agenda de reservas fal
 | Límite por IP, más estricto, en la reserva pública (`POST /booking/local/{id}`) | igual | 20 por hora | `429` + `Retry-After` |
 | Tope de reservas activas por teléfono y por correo en la reserva pública | `helpers/ContactLimits.py` | `BOOKING_MAX_ACTIVE_PER_CONTACT=0` (apagado) | `409` |
 | Rango máximo de fechas en las lecturas públicas de reservas | `helpers/DataController.py` | 62 días (`PUBLIC_BOOKING_RANGE_MAX_DAYS`) | `422` |
-| Límite por sesión en `/stats/*` (ya no depende de la IP del salón) | `resources/stats.py` | 120 por minuto (`RATE_LIMIT_STATS_PER_MINUTE`), siempre activo | `429` |
+| Límite por local en `/stats/*` (ya no depende de la IP del salón) | `resources/stats.py` | 120 por minuto (`RATE_LIMIT_STATS_PER_MINUTE`), siempre activo | `429` |
 
 Ya existían, y no cambian: los límites de los endpoints de privacidad (`docs/privacy-requests.md`) y el del buscador de clientes (`docs/client-search.md`).
 
@@ -24,12 +24,15 @@ Cubos, todos por IP (las IPv6 se agrupan por /64) y con ventana fija en Redis:
 | `read` | `GET`/`HEAD` | 240 (`RATE_LIMIT_PUBLIC_READ_PER_MINUTE`) | 1 min |
 | `write` | `POST`/`PUT`/`PATCH`/`DELETE` | 30 (`RATE_LIMIT_PUBLIC_WRITE_PER_MINUTE`) | 1 min |
 | `booking-create` | `POST /booking/local/{id}` | 20 (`RATE_LIMIT_BOOKING_CREATE_PER_HOUR`) | 1 h |
+| `login` | `POST /local/login` (dueña y peluqueros) | 30 (`RATE_LIMIT_LOGIN_PER_HOUR`) | 1 h |
 | `files` | `/public/...` (imágenes) | 1200 (`RATE_LIMIT_FILES_PER_MINUTE`) | 1 min |
 
 - Con cabecera `Authorization`, `read` y `write` usan otro cubo con el límite multiplicado por `RATE_LIMIT_AUTH_FACTOR` (5): el personal del salón comparte IP, pero la
-  cabecera no demuestra nada (los endpoints públicos la ignoran), así que añadirla no quita el límite. `booking-create` no distingue la cabecera.
-- Exentos: `/health`, `/version`, la documentación de OpenAPI, `OPTIONS` (CORS) y `/api/v1/privacy/` (límites propios). Un límite en `0` desactiva su cubo.
-- Si Redis falla, **deja pasar** y registra `ratelimit.unavailable_open`: las lecturas públicas no se caen por el limitador.
+  cabecera no demuestra nada (los endpoints públicos la ignoran), así que añadirla no quita el límite. `booking-create` y `login` no distinguen la cabecera (el login no tiene otro freno contra adivinar contraseñas).
+- Exentos: `/health`, `/version`, la documentación de OpenAPI y `OPTIONS` (CORS). Los endpoints de privacidad también entran (sus límites propios se suman). Un límite en `0` desactiva su cubo.
+- Si Redis falla, **deja pasar** y registra `ratelimit.unavailable_open`: las lecturas públicas no se caen por el limitador. El limitador usa su propio cliente de Redis (timeouts de 0,2 s, sin reintentos) y, tras un fallo, se salta Redis 10 s, para no retener a cada petición.
+- Ventana fija: en el cambio de ventana puede pasar hasta el doble del límite en dos ventanas seguidas (40 reservas en dos minutos como máximo en `booking-create`). Es aceptable como freno de abuso.
+- Las IPv4 que llegan como `::ffff:a.b.c.d` (socket de doble pila) se cuentan como la IPv4, no como un /64 compartido.
 - El `429` lleva `Retry-After` (segundos); está en `expose_headers` de CORS para que el frontend pueda leerlo.
 
 ### Activarlo (en este orden)
@@ -48,8 +51,13 @@ Solo en la reserva **pública**: si el teléfono (normalizado, la misma identida
 de reservas **pendientes o confirmadas que aún no han terminado** en el local, la nueva se rechaza con `409` y un mensaje genérico (que no dice cuál de los dos coincidió).
 El personal del local no tiene este tope. Valor orientativo: 5 (una familia que reserva junta cabe). `0` = apagado.
 
-Es un tope blando: dos peticiones simultáneas del mismo contacto pueden pasarse por una. El solape de un mismo peluquero no depende de esto (lock + BD).
-Un tercero que conozca un teléfono o correo podría comprobar si ya llega al tope probando a reservar: dato de poco valor, y es el mismo número que se podría ocupar.
+Es un tope blando: peticiones simultáneas del mismo contacto pueden pasarse (hasta tantas como quepan en el límite por IP). El solape de un mismo peluquero no depende de esto (lock + BD).
+
+Límites conocidos, a tener en cuenta antes de activarlo:
+
+- **El correo y el teléfono no están verificados**: alguien podría reservar varias veces con los de otra persona y agotar su cupo hasta que esas citas pasen. Por eso un tope holgado (5 o más) y el límite por IP de `booking-create` van juntos.
+- Un tercero que conozca un teléfono o correo puede comprobar, probando a reservar, si ya llega al tope.
+- Se evade variando el correo (`a+1@x.es`, `a+2@x.es` cuentan como distintos) o con un teléfono que no sea un móvil utilizable (no se compara). Frena el uso casual, no a un abusador decidido.
 
 ## Rango de fechas en las lecturas públicas
 

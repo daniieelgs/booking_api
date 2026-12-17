@@ -25,7 +25,7 @@ def getDataRequest(request, date_search = True, datetime_init_end_search = True,
             datetime_end = datetime.strptime(datetime_end, format)
         else:
             raise UnspecifedDateException()
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: p. ej. `date=9999-12-31` más `days`
         raise ValueError('Invalid date format.')
         
     return datetime_init, datetime_end
@@ -69,7 +69,7 @@ def getWeekDataRequest(request, field_date = DATE_GET, field_format = FORMAT_GET
             datetime_end = datetime.combine(date, datetime.max.time()) + timedelta(days=days)
         else:
             raise UnspecifedDateException()
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: p. ej. `date=9999-12-31` más `days`
         raise ValueError('Invalid date format.')
     
     return datetime_init, datetime_end
@@ -95,7 +95,7 @@ def getMonthDataRequest(request, field_date = DATE_GET, field_format = FORMAT_GE
             datetime_end = last_day_of_month
         else:
             raise UnspecifedDateException()
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: p. ej. `date=9999-12-31` más `days`
         raise ValueError('Invalid date format.')
     
     return datetime_init, datetime_end

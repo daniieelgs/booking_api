@@ -12,10 +12,12 @@ from dataclasses import dataclass
 from typing import Dict, Tuple
 
 from globals import is_redis_test_mode, log
-from helpers.Database import create_redis_connection
+from helpers.Database import create_limiter_connection as create_redis_connection  # con timeouts cortos y sin reintentos
 
 _memory: Dict[str, Tuple[int, float]] = {}
 _lock = threading.Lock()
+_breaker_until = 0.0  # tras un fallo de Redis, los endpoints con `fail_open` se saltan el limitador este tiempo (no esperan a cada petición)
+BREAKER_SECONDS = 10
 
 
 @dataclass(frozen=True)
@@ -35,18 +37,25 @@ def ip_key(ip):
         address = ipaddress.ip_address(ip)
     except ValueError:
         return ip or '-'
+    if address.version == 6 and address.ipv4_mapped is not None:  # `::ffff:1.2.3.4` (socket de doble pila) es la IPv4 1.2.3.4, no un /64 compartido por todas
+        address = address.ipv4_mapped
     return str(ipaddress.ip_network(f'{address}/64', strict=False)) if address.version == 6 else str(address)
 
 
 def reset_memory():
     """Solo para tests."""
+    global _breaker_until
     with _lock:
         _memory.clear()
+        _breaker_until = 0.0
 
 
 def hit(bucket: str, key: str, limit: int, window_seconds: int, fail_open: bool = False) -> Verdict:
     """`fail_open`: si Redis no responde, deja pasar (con un error en el log) en vez de rechazar. Solo para endpoints autenticados que no envían correo (el buscador de clientes)."""
+    global _breaker_until
     name = _digest(bucket, key)
+    if fail_open and time.monotonic() < _breaker_until:
+        return Verdict(True, 0, unavailable=True)
     if is_redis_test_mode():
         now = time.time()
         with _lock:
@@ -58,16 +67,18 @@ def hit(bucket: str, key: str, limit: int, window_seconds: int, fail_open: bool 
         return Verdict(count <= limit, max(1, int(expires - now)) if count > limit else 0)
     try:
         redis = create_redis_connection()
-        pipe = redis.pipeline()
+        pipe = redis.pipeline()  # una transacción: la clave nace siempre con su caducidad (si el proceso muere a medias no queda una clave eterna)
+        pipe.set(name, 0, ex=window_seconds, nx=True)
         pipe.incr(name)
         pipe.ttl(name)
-        count, ttl = pipe.execute()
-        if ttl is None or ttl < 0:  # primera petición de la ventana (o una clave sin caducidad: se repara)
+        _, count, ttl = pipe.execute()
+        if ttl is None or ttl < 0:  # una clave sin caducidad (de una versión anterior): se repara
             redis.expire(name, window_seconds)
             ttl = window_seconds
         return Verdict(count <= limit, max(1, int(ttl)) if count > limit else 0)
     except Exception as e:
         if fail_open:
+            _breaker_until = time.monotonic() + BREAKER_SECONDS
             log('The rate limiter could not reach Redis; the request is let through.', level='ERROR', event='ratelimit.unavailable_open', error=e)
             return Verdict(True, 0, unavailable=True)
         log('The rate limiter could not reach Redis; the request is refused.', level='ERROR', event='privacy.rate_limit_unavailable', error=e)

@@ -431,6 +431,7 @@ RATE_LIMIT_MODE = os.getenv('RATE_LIMIT_MODE', 'off').strip().lower()  # off | l
 RATE_LIMIT_PUBLIC_READ_PER_MINUTE = int(os.getenv('RATE_LIMIT_PUBLIC_READ_PER_MINUTE', 240))  # por IP; 0 desactiva el cubo
 RATE_LIMIT_PUBLIC_WRITE_PER_MINUTE = int(os.getenv('RATE_LIMIT_PUBLIC_WRITE_PER_MINUTE', 30))
 RATE_LIMIT_BOOKING_CREATE_PER_HOUR = int(os.getenv('RATE_LIMIT_BOOKING_CREATE_PER_HOUR', 20))  # POST /booking/local/{id} por IP y hora
+RATE_LIMIT_LOGIN_PER_HOUR = int(os.getenv('RATE_LIMIT_LOGIN_PER_HOUR', 30))  # POST /local/login por IP y hora (adivinar contraseñas)
 RATE_LIMIT_FILES_PER_MINUTE = int(os.getenv('RATE_LIMIT_FILES_PER_MINUTE', 1200))  # /public/... (imágenes)
 RATE_LIMIT_AUTH_FACTOR = int(os.getenv('RATE_LIMIT_AUTH_FACTOR', 5))  # con cabecera Authorization, lectura y escritura admiten este múltiplo (el salón comparte IP)
 RATE_LIMIT_STATS_PER_MINUTE = int(os.getenv('RATE_LIMIT_STATS_PER_MINUTE', 120))  # /stats/* por sesión y minuto (siempre activo; 0 lo apaga)
