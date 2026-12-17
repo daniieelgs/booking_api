@@ -568,10 +568,13 @@ def _freeze(conn, local_id, period, start, end, now, dry_run) -> int:
 # Reservas borradas a mano en el origen
 # --------------------------------------------------------------------------------------------------------------------
 
+RECONCILE_MAX_DAYS = 150  # por debajo del plazo mínimo de conservación de reservas (6 meses, #220): una reserva purgada no se confunde con una borrada a mano
+
+
 def reconcile_deleted(conn, today: datetime.date, dry_run=False):
     """Marca como canceladas las reservas recientes o futuras cuyo `booking` ya no existe (borrado a mano). Solo dentro de la ventana
     `WAREHOUSE_RECONCILE_DAYS`: las más antiguas desaparecen del origen por la política de retención (#220) y su hecho **debe** quedarse."""
-    since = today - datetime.timedelta(days=g.WAREHOUSE_RECONCILE_DAYS)
+    since = today - datetime.timedelta(days=min(g.WAREHOUSE_RECONCILE_DAYS, RECONCILE_MAX_DAYS))  # nunca llega a lo que la purga ya pudo borrar
     candidates = conn.execute(select(fact_booking.c.booking_id, fact_booking.c.local_id, fact_booking.c.day, fact_booking.c.client_ref)
                               .where(and_(fact_booking.c.day >= since, fact_booking.c.source_deleted.is_(False)))).all()
     missing = []
@@ -796,9 +799,27 @@ def beat_schedule() -> dict:
 # Para el borrado de reservas (#220)
 # --------------------------------------------------------------------------------------------------------------------
 
+def verified_for_deletion(engine, bookings: Iterable[Tuple[int, str, str, datetime.datetime, datetime.datetime, Optional[datetime.datetime]]]) -> Set[int]:
+    """Verificación estricta antes de **borrar** una reserva (#220), la única barrera de un borrado irreversible. De
+    `(booking_id, local_id, estado, datetime_init, datetime_end, datetime_updated)` devuelve los ids cuyo hecho:
+    es del **mismo local** (la clave del hecho es `(local_id, booking_id)`), coincide en estado, inicio y fin, y se copió **desde la última modificación** de la reserva
+    (`source_updated == datetime_updated`, lo que escribe el ETL). Cualquier diferencia (un cambio posterior a la copia, un hecho de otro local o de otro entorno)
+    deja la reserva sin verificar y se conserva."""
+    expected = {i: (local, status, init, end, updated) for i, local, status, init, end, updated in bookings}
+    ok: Set[int] = set()
+    with engine.connect() as conn:
+        for chunk in _chunks(expected):
+            for row in conn.execute(select(fact_booking.c.booking_id, fact_booking.c.local_id, fact_booking.c.status, fact_booking.c.datetime_init,
+                                           fact_booking.c.datetime_end, fact_booking.c.source_updated)
+                                    .where(fact_booking.c.booking_id.in_(chunk))):
+                if (row.local_id, row.status, row.datetime_init, row.datetime_end, row.source_updated) == expected[row.booking_id]:
+                    ok.add(row.booking_id)
+    return ok
+
+
 def verified_booking_ids(engine, bookings: Iterable[Tuple[int, str, datetime.datetime]]) -> Set[int]:
     """De `(booking_id, estado, datetime_init)` devuelve los ids cuyo hecho ya está en el almacén y coincide en estado y hora de la cita.
-    #220 solo borra reservas de esta lista."""
+    Verificación laxa (para informes); el borrado de #220 usa `verified_for_deletion`."""
     items = list(bookings)
     expected = {i: (status, init) for i, status, init in items}
     ok: Set[int] = set()

@@ -1,7 +1,7 @@
 """Purga manual de datos caducados (#215). Ejecutar desde la raíz del repo y en el mismo entorno que la API.
 
     python scripts/purge.py --dry-run                 # cuenta lo que se borraría; no borra ni escribe nada
-    python scripts/purge.py --dry-run --step tokens   # solo un paso (se puede repetir): logs reports tokens reminders redis
+    python scripts/purge.py --dry-run --step tokens   # solo un paso (se puede repetir): logs reports tokens reminders bookings redis
     python scripts/purge.py --yes                     # borra de verdad, por lotes
 
 Borra datos: primero siempre `--dry-run`, fuera del horario de reservas, y en el secundario antes que en el primario. Qué se purga y los

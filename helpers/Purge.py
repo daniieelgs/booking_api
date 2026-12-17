@@ -1,4 +1,4 @@
-"""Purga de datos caducados (#215): ficheros de log, informes del frontend, tokens de sesión, recordatorios terminales y claves de Redis.
+"""Purga de datos caducados (#215, #220): ficheros de log, informes del frontend, tokens de sesión, recordatorios terminales, reservas antiguas y claves de Redis.
 
 Pensada para no estorbar a las reservas (la BD es compartida por los dos servidores):
 
@@ -22,10 +22,17 @@ from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional
 
 import globals as g
-from sqlalchemy import func
+from sqlalchemy import func, select
 
 from db import commit, rollback
 from models.booking import BookingModel
+from models.local import LocalModel
+from models.local_retention_settings import LocalRetentionSettingsModel
+from models.service import ServiceModel
+from models.service_booking import ServiceBookingModel
+from models.status import StatusModel
+from models.work_group import WorkGroupModel
+from models.work_group_worker import WorkGroupWorkerModel
 from models.reminder import ReminderModel
 from models.reminder_catalog import REMINDER_SENT, REMINDER_TERMINAL_SKIPPED
 from models.session_token import SessionTokenModel
@@ -36,7 +43,8 @@ REPORT_ROTATED_RE = re.compile(r'\.(\d{8}_\d{6})(\.[A-Za-z0-9]+)?$')
 # Claves de Redis sin TTL que son normales: broker de Celery (colas, kombu), sus resultados y las respuestas de control (`<uuid>.reply.celery.pidbox`)
 REDIS_EXPECTED_NO_TTL = ('celery', 'priority', 'default', 'reminders', '_kombu.', 'unacked', 'celery-task-meta-', 'celery-taskset-meta-')
 REDIS_EXPECTED_SUFFIXES = ('.pidbox',)
-STEPS = ('logs', 'reports', 'tokens', 'reminders', 'redis')
+STEPS = ('logs', 'reports', 'tokens', 'reminders', 'bookings', 'redis')
+ABSOLUTE_MIN_MONTHS = 6  # suelo fijo en código: ni una variable de entorno ni una fila de la BD pueden acortar el plazo por debajo
 
 
 @dataclass
@@ -205,6 +213,95 @@ def purge_reminders(now, dry_run, budget=None) -> StepResult:
     return _delete_in_batches('reminders', ReminderModel, ReminderModel.id, condition, dry_run, budget)
 
 
+def months_ago(moment: datetime.datetime, months: int) -> datetime.datetime:
+    """`moment` menos `months` meses de calendario (el día se acota al último del mes si hace falta: 31 de mayo - 3 meses = 28 de febrero)."""
+    index = moment.year * 12 + (moment.month - 1) - months
+    year, month = divmod(index, 12)
+    month += 1
+    last_day = (datetime.date(year + (month == 12), month % 12 + 1, 1) - datetime.timedelta(days=1)).day
+    return moment.replace(year=year, month=month, day=min(moment.day, last_day))
+
+
+def booking_retention_months(local_id: str, configured: Dict[str, int]) -> int:
+    """Meses de conservación de las reservas de un local: el suyo si tiene fila en `local_retention_settings`, si no el de `RETENTION_BOOKING_MONTHS`;
+    siempre acotado a `RETENTION_BOOKING_MONTHS_MIN..MAX` (un valor suelto en la BD no puede acortar el plazo hasta borrar reservas recientes)."""
+    months = configured.get(local_id, g.RETENTION_BOOKING_MONTHS)
+    return max(ABSOLUTE_MIN_MONTHS, g.RETENTION_BOOKING_MONTHS_MIN, min(g.RETENTION_BOOKING_MONTHS_MAX, months))
+
+
+def _belongs_to_local(local_id: str):
+    """Condición SQL «la reserva es de este local»: por el peluquero (grupo de trabajo), o, si no tiene peluquero, por el grupo de trabajo de sus servicios (igual
+    que resuelve el local el ETL)."""
+    workers = select(WorkGroupWorkerModel.worker_id).join(WorkGroupModel, WorkGroupModel.id == WorkGroupWorkerModel.work_group_id).where(WorkGroupModel.local_id == local_id)
+    by_service = (select(ServiceBookingModel.booking_id).join(ServiceModel, ServiceModel.id == ServiceBookingModel.service_id)
+                  .join(WorkGroupModel, WorkGroupModel.id == ServiceModel.work_group_id).where(WorkGroupModel.local_id == local_id))
+    return (BookingModel.worker_id.isnot(None) & BookingModel.worker_id.in_(workers)) | (BookingModel.worker_id.is_(None) & BookingModel.id.in_(by_service))
+
+
+def _belongs_to_any_local():
+    """Como `_belongs_to_local` pero para cualquier local: sirve para contar las reservas que no pertenecen a ninguno."""
+    workers = select(WorkGroupWorkerModel.worker_id).join(WorkGroupModel, WorkGroupModel.id == WorkGroupWorkerModel.work_group_id)
+    by_service = (select(ServiceBookingModel.booking_id).join(ServiceModel, ServiceModel.id == ServiceBookingModel.service_id)
+                  .join(WorkGroupModel, WorkGroupModel.id == ServiceModel.work_group_id))
+    return (BookingModel.worker_id.isnot(None) & BookingModel.worker_id.in_(workers)) | (BookingModel.worker_id.is_(None) & BookingModel.id.in_(by_service))
+
+
+def purge_bookings(now, dry_run, budget=None, sleep=time.sleep) -> StepResult:
+    """Borra las reservas cuya cita terminó hace más de los meses de conservación de su local (18 por defecto, #220): la fila entera, con nombre, correo, teléfono y
+    comentario. Sus hechos (sin datos personales) ya están en el almacén y las consultas históricas se hacen allí.
+
+    **Solo borra una reserva cuyo hecho esté en el almacén y coincida en estado y hora de la cita** (`verified_booking_ids`): si no hay almacén configurado no borra
+    nada, y las que el ETL aún no copió (o no pudo asignar a un local) se cuentan en la nota y se conservan. Recorre por local y por id (`id > último`), así lo no
+    verificable no se reprocesa en bucle dentro de la misma ejecución. `service_booking` se borra a mano además de por cascada, por si la migración
+    `retention-M1` aún no está aplicada; `reminder`, `reminder_consent` y `booking_staff_creation` se van por su `ON DELETE CASCADE`."""
+    from helpers import WarehouseEtl
+    result = StepResult('bookings')
+    engine = WarehouseEtl.warehouse_engine()
+    if engine is None:
+        result.note = 'sin almacén (WAREHOUSE_DATABASE_URI): no se borra ninguna reserva'
+        return result
+    configured = {row.local_id: row.booking_pii_months for row in LocalRetentionSettingsModel.query.all()}
+    unverified = 0
+    for (local_id,) in LocalModel.query.with_entities(LocalModel.id).order_by(LocalModel.id).all():
+        cutoff = months_ago(now, booking_retention_months(local_id, configured))
+        last_id = 0
+        while True:
+            if budget is not None and budget.expired:
+                result.note = 'tope de tiempo alcanzado; sigue en la próxima ejecución'
+                break
+            rows = (BookingModel.query.join(StatusModel, StatusModel.id == BookingModel.status_id)
+                    .with_entities(BookingModel.id, StatusModel.status, BookingModel.datetime_init, BookingModel.datetime_end, BookingModel.datetime_updated)
+                    .filter(BookingModel.id > last_id, BookingModel.datetime_end < cutoff, BookingModel.datetime_init < cutoff, _belongs_to_local(local_id))
+                    .order_by(BookingModel.id).limit(g.PURGE_BATCH).all())
+            if not rows:
+                break
+            last_id = rows[-1][0]
+            # El local del hecho en el almacén (el que decidió el ETL) debe ser el de este bucle: así el plazo aplicado es el de ese local y no el de otro.
+            ok = WarehouseEtl.verified_for_deletion(engine, [(r[0], local_id, r[1], r[2], r[3], r[4]) for r in rows])
+            unverified += len(rows) - len(ok)
+            result.found += len(ok)
+            if ok and not dry_run:
+                ids = sorted(ok)
+                try:
+                    ServiceBookingModel.query.filter(ServiceBookingModel.booking_id.in_(ids)).delete(synchronize_session=False)
+                    result.deleted += BookingModel.query.filter(BookingModel.id.in_(ids), BookingModel.datetime_end < cutoff).delete(synchronize_session=False)  # repite el corte: nada cambió entre medias
+                    commit()
+                except Exception:
+                    rollback()
+                    raise
+            if len(rows) < g.PURGE_BATCH:
+                break
+            if not dry_run:
+                sleep(g.PURGE_PAUSE_MS / 1000)
+    # Reservas caducadas que ningún local reclama (el ETL tampoco las asigna): se conservan siempre, y se cuentan para que no pasen inadvertidas.
+    orphans = BookingModel.query.filter(BookingModel.datetime_end < months_ago(now, g.RETENTION_BOOKING_MONTHS), ~_belongs_to_any_local()).count()
+    notes = [n for n in (result.note,
+                         f'{unverified} caducadas sin copia verificada en el almacén (se conservan)' if unverified else '',
+                         f'{orphans} caducadas sin local asignable (se conservan: revisar a mano)' if orphans else '') if n]
+    result.note = '; '.join(notes)
+    return result
+
+
 def purge_redis(now, dry_run, budget=None, redis_connection=None) -> StepResult:
     """Solo vigila: cuenta las claves sin TTL que no son del broker de Celery. No borra nada (ni en modo real)."""
     result = StepResult('redis')
@@ -227,12 +324,14 @@ def purge_redis(now, dry_run, budget=None, redis_connection=None) -> StepResult:
     return result
 
 
-_STEP_FUNCTIONS: Dict[str, Callable] = {'logs': purge_logs, 'reports': purge_reports, 'tokens': purge_tokens, 'reminders': purge_reminders, 'redis': purge_redis}
+_STEP_FUNCTIONS: Dict[str, Callable] = {'logs': purge_logs, 'reports': purge_reports, 'tokens': purge_tokens, 'reminders': purge_reminders, 'bookings': purge_bookings,
+                                        'redis': purge_redis}
 
 
 def run_purge(dry_run=True, steps: Optional[Iterable[str]] = None, now=None, uuid=None) -> List[StepResult]:
     """Ejecuta los pasos pedidos (todos por defecto), registra cada uno y un resumen, y devuelve los resultados."""
-    chosen = list(steps) if steps else list(STEPS)
+    # Sin pasos explícitos, `bookings` (borra datos de clientes) solo entra si `PURGE_BOOKINGS_ENABLED`; pedido con `--step bookings` corre siempre.
+    chosen = list(steps) if steps else [s for s in STEPS if s != 'bookings' or g.PURGE_BOOKINGS_ENABLED]
     unknown = [s for s in chosen if s not in _STEP_FUNCTIONS]
     if unknown:
         raise ValueError(f'paso de purga desconocido: {", ".join(unknown)}')

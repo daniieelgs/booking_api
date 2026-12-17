@@ -4,7 +4,7 @@ Fuente única de los plazos que aplica el sistema (programa de datos #212, decis
 
 | Qué | Plazo | Lo aplica | Estado |
 |---|---|---|---|
-| Reserva (fila de `booking`, con nombre, correo, teléfono y comentario) | 18 meses desde la cita (configurable por local); se borra la fila entera tras copiar sus hechos al almacén | #220 | Pendiente |
+| Reserva (fila de `booking`, con nombre, correo, teléfono y comentario) | 18 meses desde la cita (`RETENTION_BOOKING_MONTHS`; cada local puede cambiarlo en `local_retention_settings`, entre 6 y 36); se borra la fila entera, y solo si sus hechos ya están verificados en el almacén | #220 (`docs/purge.md`, paso `bookings`) | Hecho; apagado hasta activar `PURGE_BOOKINGS_ENABLED` |
 | Hechos de cada reserva en el almacén (servicio, hora, duración, importe, estado y referencia al cliente) | Sin límite. Con la referencia al cliente son datos **seudónimos** mientras la ficha del cliente tenga teléfono; al borrar la ficha la referencia queda como un número sin nadie detrás | #221, #222, #226 | Pendiente |
 | Ficha del cliente (`client`: teléfono y nombre) | Mientras esté activo; se **borra** a los 24 meses sin actividad (configurable por local) o a petición del cliente; sus estadísticas siguen en el almacén | #224, #226 | Pendiente |
 | Logs de la API, de Celery y de recordatorios (incluida la IP) | 90 días (`PURGE_LOG_DAYS`) | `docs/purge.md` | Hecho |

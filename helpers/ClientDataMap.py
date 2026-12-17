@@ -131,7 +131,7 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         columns=(),
         links=('booking_id',),
         export=('service_id',),
-        separation=Rule(Action.DELETE, reason='Se borra con su reserva. Se va por cascada: #220 añade `ON DELETE CASCADE` a su clave ajena (hoy es la única hija de `booking` sin ella).'),
+        separation=Rule(Action.DELETE, reason='Se borra con su reserva. Se va por cascada (`ON DELETE CASCADE`, #220) y el borrado la elimina además a mano.'),
         erase=Rule(Action.DELETE, reason='Se borra con su reserva (mismo motivo que a los 18 meses).'),
         inactivity=Rule(Action.NOT_APPLICABLE, reason='Sin datos personales.')),
     ClientDataEntry(
