@@ -27,5 +27,7 @@ Cómo escribir tests por nivel: skill `write-tests`. Cómo ejecutarlo todo y ana
 ## CI
 `.github/workflows/tests.yml`: en push/PR a `develop` solo corren los tests unitarios; en `master` también los de integración con SQLite, los de backup y el job `services` (MariaDB/Redis/Celery reales en Docker) sin `redelivery`. Pega la salida de lo que hayas ejecutado en el cuerpo de cada PR (el CI de `develop` es mínimo).
 
+El workflow también se lanza cuando se edita la PR (`edited`), que incluye el cambio de base: al fusionar la PR de abajo de una cadena apilada, la siguiente pasa a apuntar a `develop` y su check `tests` arranca solo (antes quedaba bloqueada hasta cerrarla y reabrirla, #285).
+
 ## Entorno Python
 El `requirements.txt` fijado necesita Python 3.11 (`lxml==5.1.0`, `greenlet==3.0.2`; el CI y `Dockerfile.base` usan 3.11). Las sesiones cloud traen 3.13: si existe `.venv/` usa `.venv/bin/python -m pytest ...`; si no, `uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python -r requirements.txt pytest` (un hook `SessionStart` en `.claude/settings.json` lo hace solo). `requirements.txt` está en UTF-16: nunca lo guardes como UTF-8.
