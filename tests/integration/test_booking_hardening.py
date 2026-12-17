@@ -155,3 +155,24 @@ class TestConcurrentStatusChange(AbsentCase):
         self.assertGreater(BookingModel.query.get(b).datetime_updated, before)
         self.assertEqual(self.delete(b).status_code, 200)
         self.assertEqual(self.status_of(b), 'D')
+
+
+class TestMissingBooking(AbsentCase):
+    """#278: `PATCH /booking/{id}` de una reserva que no existe daba 500 (se leía `uuid_log` antes de comprobarlo)."""
+
+    def test_patch_of_a_missing_booking_is_404_for_the_owner_and_for_a_worker(self):
+        for headers in (self.owner(), self.worker(self.eva)):
+            r = self.client.patch('/api/v1/booking/999999', json={'client_name': 'Cliente'}, headers=headers)
+            self.assertEqual(r.status_code, 404, r.json)
+            self.assertIn('999999', r.json['message'])
+
+    def test_put_and_delete_of_a_missing_booking_are_404_too(self):
+        body = {'client_name': 'Cliente', 'client_email': 'x@example.com', 'client_tlf': '600000000', 'datetime_init': at(3).isoformat(), 'new_status': 'C', 'services_ids': [1]}
+        self.assertEqual(self.client.put('/api/v1/booking/999999', json=body, headers=self.owner()).status_code, 404)
+        self.assertEqual(self.client.delete('/api/v1/booking/999999', headers=self.owner()).status_code, 404)
+
+    def test_patch_of_an_existing_booking_keeps_working(self):
+        b = self.booking('C', at(3))
+        r = self.client.patch(f'/api/v1/booking/{b}', json={'client_name': 'Nombre Nuevo'}, headers=self.owner())
+        self.assertNotEqual(r.status_code, 500, r.json)
+        self.assertNotIn('The booking', (r.json or {}).get('message', ''))  # no es el 404 de «reserva inexistente»

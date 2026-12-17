@@ -678,12 +678,12 @@ class BookingAdmin(MethodView):
         
         booking = BookingModel.query.get(booking_id)
 
-        log(f"<| Last UUID Log: [{booking.uuid_log}] |>")
-        booking.uuid_log = _uuid
-
         if not booking:
             log(f"Booking '{booking_id}' not found.", uuid=_uuid, level='WARNING')
             abort(404, message = f'The booking [{booking_id}] was not found.')
+
+        log(f"<| Last UUID Log: [{booking.uuid_log}] |>")
+        booking.uuid_log = _uuid
             
         if workerSession and workerId != booking.worker_id:
             log(f"Updating booking '{booking_id}'. Unauthorized.", uuid=_uuid, level='WARNING')

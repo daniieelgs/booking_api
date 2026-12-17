@@ -1,6 +1,8 @@
 
 # Endpoint changelog
 
+- **PATCH | api/v1/booking/{booking_id}** (#278; v1.8.2): con un id que no existe devuelve `404` (antes `500`), como `PUT`.
+
 - **Endpoints de reservas del backoffice** (endurecimiento, #270; v1.8.1; sin cambios de contrato en el uso normal) :
     1. `GET`, `PUT`, `PATCH`, `DELETE` de `/booking/{id}`, `GET /booking/confirm/{id}`, `DELETE /booking/cancel/{id}` y `GET /booking/all`, `/all/week`, `/all/month` devuelven **`403`** con una sesión que no sea de personal (p. ej. el token de un cliente del enlace del email, o uno de admin). Antes, `confirm` y `cancel` respondían `500`. Los frontends no los usan con esos tokens.
     2. `DELETE /booking/absent/{id}` de una cita futura (solo posible tras un `force` de la dueña): la comprobación del hueco y el cambio de estado van dentro del lock de reservas del local. Nueva respuesta `503` (local saturado, reintentar) además de `409` (hueco ocupado).
