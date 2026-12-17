@@ -15,6 +15,7 @@ from db import db, deleteAndCommit
 from default_config import DefaultConfig
 
 from helpers.RequestLogging import register_request_logging
+from helpers.RequestLimits import register_rate_limits
 from globals import log_exception
 from werkzeug.middleware.proxy_fix import ProxyFix
 from globals import STAGING_MODE, LOG_DIR, PURGE_HOUR, PURGE_MINUTE, TRUSTED_PROXIES, API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
@@ -107,13 +108,14 @@ def create_app(config: Config = DefaultConfig()):
     log(f"Building app...", uuid=UUID)
             
     app = Flask(__name__, template_folder=TEMPLATE_FOLDER)
-    CORS(app, expose_headers=['X-Request-ID', 'X-Stats-Cache'])
+    CORS(app, expose_headers=['X-Request-ID', 'X-Stats-Cache', 'Retry-After'])
     # Detrás de un proxy inverso de confianza (secundario), la IP real es la que ese proxy añade a X-Forwarded-For.
     # Solo se confía en las últimas `TRUSTED_PROXIES` entradas: nunca en lo que mande el cliente.
     if TRUSTED_PROXIES > 0:
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=TRUSTED_PROXIES, x_proto=0, x_host=0, x_port=0, x_prefix=0)
 
     register_request_logging(app)
+    register_rate_limits(app)  # después del log de peticiones: el 429 también queda registrado (#204)
 
     if STAGING_MODE:
         # Que nadie confunda el entorno de pruebas con producción (docs/staging.md): toda respuesta lo declara.

@@ -31,6 +31,7 @@ Backend de reservas multi-tenant ("locals" = negocios). Hoy hay un único client
 | Contrato de la API `/stats` (dashboard, consulta, catálogo) | `docs/stats-api.md` |
 | Buscador de clientes: reglas, roles, rendimiento | `docs/client-search.md` |
 | Telemetría técnica (logs → métricas por hora, informe, Grafana) | `docs/telemetry.md` |
+| Límites de peticiones por IP, tope por contacto, anti-abuso | `docs/rate-limits.md` |
 | Ensayar un despliegue sobre una réplica de la BD sin tocar producción | `docs/staging.md` |
 | Incidentes pasados | `docs/lessons-learned.md` |
 | Qué se registra en los logs y qué nunca (credenciales, datos personales) | `docs/logging.md` |
@@ -109,7 +110,7 @@ Dos servidores, mismo código, ambos sobre la **misma MariaDB (en el primario)**
 
 ## Sesiones cloud
 
-Mismas reglas, sin un flujo más ligero. Cloud trae Python 3.13 pero los requirements fijados necesitan 3.11: usa `.venv/bin/python -m pytest ...` (un hook `SessionStart` en `.claude/settings.json` lo crea; ver `docs/testing.md`). Los hallazgos deben sobrevivir a la sesión: `private/` está en `.gitignore` y no existe en cloud, así que los bugs van al backlog (issues) y a la descripción de la PR.
+Mismas reglas, sin un flujo más ligero. Cloud trae Python 3.13 pero los requirements fijados necesitan 3.11: usa `.venv/bin/python -m pytest ...` (un hook `SessionStart` en `.claude/settings.json` lo crea; ver `docs/testing.md`). Los bugs van al backlog y a la descripción de la PR: `private/` no existe en cloud.
 
 ## Agentes y skills
 

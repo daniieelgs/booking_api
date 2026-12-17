@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.8.2'
+VERSION = '1.9.0'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -426,6 +426,17 @@ PRIVACY_LINK_TTL_HOURS = int(os.getenv('PRIVACY_LINK_TTL_HOURS', 72))  # vida de
 PRIVACY_HMAC_KEY = os.getenv('PRIVACY_HMAC_KEY', '')  # clave del HMAC del identificador en el registro de solicitudes; sin ella no se registra ni se envía nada
 PRIVACY_PAGE_URL = os.getenv('PRIVACY_PAGE_URL', '')  # página del frontend que recibe el enlace (`?token=...`); sin ella no se envía nada
 PRIVACY_RATE_IP_PER_HOUR = int(os.getenv('PRIVACY_RATE_IP_PER_HOUR', 10))  # solicitudes públicas por IP y hora
+# Límites de peticiones y protección anti-abuso (#204, docs/rate-limits.md). Apagado por defecto: primero `log` (cuenta sin bloquear), luego `enforce`.
+RATE_LIMIT_MODE = os.getenv('RATE_LIMIT_MODE', 'off').strip().lower()  # off | log | enforce
+RATE_LIMIT_PUBLIC_READ_PER_MINUTE = int(os.getenv('RATE_LIMIT_PUBLIC_READ_PER_MINUTE', 240))  # por IP; 0 desactiva el cubo
+RATE_LIMIT_PUBLIC_WRITE_PER_MINUTE = int(os.getenv('RATE_LIMIT_PUBLIC_WRITE_PER_MINUTE', 30))
+RATE_LIMIT_BOOKING_CREATE_PER_HOUR = int(os.getenv('RATE_LIMIT_BOOKING_CREATE_PER_HOUR', 20))  # POST /booking/local/{id} por IP y hora
+RATE_LIMIT_LOGIN_PER_HOUR = int(os.getenv('RATE_LIMIT_LOGIN_PER_HOUR', 30))  # POST /local/login por IP y hora (adivinar contraseñas)
+RATE_LIMIT_FILES_PER_MINUTE = int(os.getenv('RATE_LIMIT_FILES_PER_MINUTE', 1200))  # /public/... (imágenes)
+RATE_LIMIT_AUTH_FACTOR = int(os.getenv('RATE_LIMIT_AUTH_FACTOR', 5))  # con cabecera Authorization, lectura y escritura admiten este múltiplo (el salón comparte IP)
+RATE_LIMIT_STATS_PER_MINUTE = int(os.getenv('RATE_LIMIT_STATS_PER_MINUTE', 120))  # /stats/* por sesión y minuto (siempre activo; 0 lo apaga)
+BOOKING_MAX_ACTIVE_PER_CONTACT = int(os.getenv('BOOKING_MAX_ACTIVE_PER_CONTACT', 0))  # reservas activas por teléfono o correo en la reserva pública; 0 = apagado
+PUBLIC_BOOKING_RANGE_MAX_DAYS = int(os.getenv('PUBLIC_BOOKING_RANGE_MAX_DAYS', 62))  # rango máximo de fechas en las lecturas públicas de reservas
 CLIENT_SEARCH_RATE_PER_MINUTE = int(os.getenv('CLIENT_SEARCH_RATE_PER_MINUTE', 120))  # búsquedas de clientes por sesión y minuto (#267): tecleando con espera de 300 ms salen ~200 como mucho
 PRIVACY_RATE_ID_PER_DAY = int(os.getenv('PRIVACY_RATE_ID_PER_DAY', 3))  # solicitudes por correo (o teléfono) y día, para no usar la API como cañón de correo
 

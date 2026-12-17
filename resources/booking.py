@@ -7,7 +7,9 @@ from helpers.error.ClosedDaysError.ClosedDayException import ClosedDayException
 from jwt import ExpiredSignatureError
 from helpers.BookingController import markBookingAbsent, unmarkBookingAbsent, calculatEndTimeBooking, calculateExpireBookingToken, cancelBooking, confirmBooking, createOrUpdateBooking, deserializeBooking, getBookings, getBookingBySession as getBookingBySessionHelper, unregisterBooking
 from helpers.BookingEmailController import send_cancelled_mail_async, send_confirmed_mail_async, send_updated_mail_async, start_waiter_booking_status
-from helpers.DataController import getDataRequest, getMonthDataRequest, getWeekDataRequest
+from helpers.DataController import getDataRequest, getMonthDataRequest, getWeekDataRequest, limitRange
+from helpers.ContactLimits import too_many_active
+from helpers.error.DataError.DateRangeTooLargeException import DateRangeTooLargeException
 from helpers.DatetimeHelper import naiveToAware, now
 from helpers.EmailController import send_confirm_booking_mail
 from helpers import StructuredLog
@@ -169,7 +171,7 @@ class SeePublicBooking(MethodView):
     @log_route
     @blp.arguments(BookingParams, location='query')
     @blp.response(404, description='El local no existe.')
-    @blp.response(422, description='Fecha no especificada.')
+    @blp.response(422, description='Fecha no especificada o rango mayor que `PUBLIC_BOOKING_RANGE_MAX_DAYS` (62 días).')
     @blp.response(204, description='El local no tiene reservas para la fecha indicada.')
     @blp.response(200, PublicBookingListSchema)
     def get(self, params, local_id, _uuid = None):
@@ -178,7 +180,7 @@ class SeePublicBooking(MethodView):
         """      
         
         try:
-            datetime_init, datetime_end = getDataRequest(request)
+            datetime_init, datetime_end = limitRange(*getDataRequest(request))
                         
             worker_id = request.args.get(WORKER_ID_GET, None)
             work_group_id = request.args.get(WORK_GROUP_ID_GET, None)
@@ -192,8 +194,8 @@ class SeePublicBooking(MethodView):
         except LocalNotFoundException as e:
             log(f"Local '{local_id}' not found.", uuid=_uuid, level='WARNING', error=e)
             abort(404, message=str(e))
-        except UnspecifedDateException as e:
-            log(f"Date not specified.", uuid=_uuid, level='WARNING', error=e)
+        except (UnspecifedDateException, DateRangeTooLargeException) as e:
+            log(f"Date not specified or range too large.", uuid=_uuid, level='WARNING', error=e)
             abort(422, message=str(e))    
                 
         free = params['free'] if 'free' in params else False
@@ -214,7 +216,7 @@ class SeePublicBookingWeek(MethodView):
     @log_route
     @blp.arguments(BookingWeekParams, location='query')
     @blp.response(404, description='El local no existe.')
-    @blp.response(422, description='Fecha no especificada.')
+    @blp.response(422, description='Fecha no especificada o rango mayor que `PUBLIC_BOOKING_RANGE_MAX_DAYS` (62 días).')
     @blp.response(204, description='El local no tiene reservas para la fecha indicada.')
     @blp.response(200, PublicBookingListSchema)
     def get(self, _, local_id, _uuid = None):
@@ -223,7 +225,7 @@ class SeePublicBookingWeek(MethodView):
         """
         
         try:
-            datetime_init, datetime_end = getWeekDataRequest(request)
+            datetime_init, datetime_end = limitRange(*getWeekDataRequest(request))
                                 
             worker_id = request.args.get(WORKER_ID_GET, None)
             work_group_id = request.args.get('work_group_id', None)
@@ -237,8 +239,8 @@ class SeePublicBookingWeek(MethodView):
         except LocalNotFoundException as e:
             log(f"Local '{local_id}' not found.", uuid=_uuid, level='WARNING', error=e)
             abort(404, message=str(e))
-        except UnspecifedDateException as e:
-            log(f"Date not specified.", uuid=_uuid, level='WARNING', error=e)
+        except (UnspecifedDateException, DateRangeTooLargeException) as e:
+            log(f"Date not specified or range too large.", uuid=_uuid, level='WARNING', error=e)
             abort(422, message=str(e))    
                   
         return {"bookings": bookings, "total": len(bookings)} 
@@ -249,7 +251,7 @@ class SeePublicBookingMonth(MethodView):
     @log_route
     @blp.arguments(BookingWeekParams, location='query')
     @blp.response(404, description='El local no existe.')
-    @blp.response(422, description='Fecha no especificada.')
+    @blp.response(422, description='Fecha no especificada o rango mayor que `PUBLIC_BOOKING_RANGE_MAX_DAYS` (62 días).')
     @blp.response(204, description='El local no tiene reservas para la fecha indicada.')
     @blp.response(200, PublicBookingListSchema)
     def get(self, _, local_id, _uuid = None):
@@ -258,7 +260,7 @@ class SeePublicBookingMonth(MethodView):
         """
         
         try:
-            datetime_init, datetime_end = getMonthDataRequest(request)
+            datetime_init, datetime_end = limitRange(*getMonthDataRequest(request))
             
             worker_id = request.args.get(WORKER_ID_GET, None)
             work_group_id = request.args.get('work_group_id', None)
@@ -273,8 +275,8 @@ class SeePublicBookingMonth(MethodView):
         except LocalNotFoundException as e:
             log(f"Local '{local_id}' not found.", uuid=_uuid, level='WARNING', error=e)
             abort(404, message=str(e))
-        except UnspecifedDateException as e:
-            log(f"Date not specified.", uuid=_uuid, level='WARNING', error=e)
+        except (UnspecifedDateException, DateRangeTooLargeException) as e:
+            log(f"Date not specified or range too large.", uuid=_uuid, level='WARNING', error=e)
             abort(422, message=str(e))    
                    
         return {"bookings": bookings, "total": len(bookings)}  
@@ -443,6 +445,7 @@ class Booking(MethodView):
     
     @log_route
     @blp.arguments(BookingCreateSchema)
+    @blp.response(429, description='Demasiadas reservas desde la misma IP (con `RATE_LIMIT_MODE=enforce`); lleva `Retry-After`. Ver docs/rate-limits.md.')
     @blp.response(404, description='El local no existe, el servicio no existe o el trabajador no existe.')
     @blp.response(400, description='Formato de fecha no válido o no se ha proporcionado el token de sesión.')
     @blp.response(409, description='Ya existe una reserva en ese tiempo. El trabajador no está disponible. Los servicios deben ser del mismo grupo de trabajo. El trabajador debe ser del mismo grupo de trabajo que los servicios. El local no está disponible. La fecha está en el pasado.')
@@ -455,6 +458,11 @@ class Booking(MethodView):
         local = LocalModel.query.get_or_404(local_id)
         
         reminder_opt_in = new_booking.pop('reminder_opt_in', None)
+        
+        # Que una misma persona no ocupe muchos huecos (#204, `BOOKING_MAX_ACTIVE_PER_CONTACT`; apagado por defecto). Mensaje genérico: no dice si coincidió el teléfono o el correo.
+        if too_many_active(local, new_booking.get('client_email'), new_booking.get('client_tlf')):
+            log("Public booking refused: too many active bookings for this contact.", uuid=_uuid, level='WARNING', event='booking.contact_limit', local_id=local.id)
+            abort(409, message = 'There are too many active bookings for this phone or email. Wait until one of them has passed or cancel it.')
         
         log(f"Creating a new booking for local '{local.name}'.", uuid=_uuid, local_id=local.id)
         
