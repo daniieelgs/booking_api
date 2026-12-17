@@ -183,6 +183,13 @@ class TestDashboard(StatsApiCase):
         r = self.dash(include='kpis,service_pairs,reminders')
         self.assertEqual(set(r.json), {'range', 'freshness', 'kpis', 'service_pairs', 'reminders'})
 
+    def test_the_origins_section_is_opt_in_and_lists_the_creators_of_the_active_bookings(self):
+        self.assertNotIn('origins', self.dash().json)
+        r = self.dash(include='origins')
+        self.assertEqual(r.status_code, 200, r.json)
+        self.assertEqual(set(r.json), {'range', 'freshness', 'origins'})
+        self.assertEqual({o['origin'] for o in r.json['origins']}, {'W'})  # las reservas del test se crearon como web (valor por defecto)
+
     def test_compare_previous_adds_the_previous_month_and_total_view_ignores_it(self):
         r = self.dash(compare='previous', include='kpis')
         self.assertEqual((r.json['compare']['range']['rule'], r.json['compare']['kpis']['total']), ('previous_month', 0))

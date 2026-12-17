@@ -48,7 +48,7 @@ class TestRealModels(unittest.TestCase):
         erased = {e.table for e in cdm.entries_with_action('erase', cdm.Action.DELETE)}
         self.assertTrue({'client', 'reminder', 'reminder_consent', 'reminder_enrollment'} <= erased)
         self.assertEqual({e.table for e in cdm.entries_with_action('separation', cdm.Action.DELETE)},
-                         {'booking', 'reminder_consent', 'service_booking'})
+                         {'booking', 'booking_staff_creation', 'reminder_consent', 'service_booking'})
         self.assertEqual(cdm.entries_with_action('separation', cdm.Action.NULL_COLUMNS), [])
         self.assertIn('booking', {e.table for e in cdm.exportable()})
 

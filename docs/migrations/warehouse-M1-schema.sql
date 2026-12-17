@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS fact_booking (
 	duration_min INTEGER NOT NULL,
 	lead_minutes INTEGER,
 	reminder_consent CHAR(1) NOT NULL,
+	origin CHAR(1) NOT NULL DEFAULT 'W',
 	client_ref INTEGER,
 	source_deleted BOOL NOT NULL,
 	source_updated DATETIME,
@@ -136,6 +137,15 @@ CREATE TABLE IF NOT EXISTS sum_hour (
 	bookings INTEGER NOT NULL,
 	minutes INTEGER NOT NULL,
 	PRIMARY KEY (local_id, day, hour)
+);
+
+CREATE TABLE IF NOT EXISTS sum_origin_day (
+	local_id VARCHAR(32) NOT NULL,
+	day DATE NOT NULL,
+	origin CHAR(1) NOT NULL,
+	bookings INTEGER NOT NULL,
+	revenue NUMERIC(12, 2) NOT NULL,
+	PRIMARY KEY (local_id, day, origin)
 );
 
 CREATE TABLE IF NOT EXISTS sum_period_clients (

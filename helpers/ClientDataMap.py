@@ -135,6 +135,16 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         erase=Rule(Action.DELETE, reason='Se borra con su reserva (mismo motivo que a los 18 meses).'),
         inactivity=Rule(Action.NOT_APPLICABLE, reason='Sin datos personales.')),
     ClientDataEntry(
+        table='booking_staff_creation',
+        description='Peluquero que creó la reserva desde el backoffice (#248). Solo enlaza la reserva con un peluquero: es dato del personal, no del cliente.',
+        locate=Locate('booking', ('booking_id',)),
+        columns=(),
+        links=('booking_id',),
+        export=(),
+        separation=Rule(Action.DELETE, reason='Se borra con su reserva por `ON DELETE CASCADE`.'),
+        erase=Rule(Action.DELETE, reason='Se borra con su reserva (mismo motivo que a los 18 meses).'),
+        inactivity=Rule(Action.NOT_APPLICABLE, reason='Sin datos personales del cliente.')),
+    ClientDataEntry(
         table='blocked_email',
         description='Correo que no quiere recibir recordatorios en un local (la baja del cliente).',
         locate=Locate('email', ('email_norm',), LOCAL_SCOPE),

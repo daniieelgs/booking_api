@@ -39,6 +39,7 @@ from globals import (ABSENT_STATUS, ADMIN_ROLE, CANCELLED_STATUS, CONFIRMED_STAT
                      PENDING_STATUS, SECRET_JWT, USER_ROLE, WEEK_DAYS)
 from models.reminder_catalog import (REMINDER_CHANNELS, REMINDER_STATUS_DESCRIPTIONS, ReminderChannelModel,
                                      ReminderStatusModel)
+from models.booking_origin import BOOKING_ORIGINS, BookingOriginModel
 from models.status import StatusModel
 from models.user_session import UserSessionModel
 from models.weekday import WeekdayModel
@@ -74,6 +75,8 @@ class DbTestCase(unittest.TestCase):
             db.session.add(StatusModel(id=i, status=status, name=name))
         for i, short in enumerate(WEEK_DAYS, 1):
             db.session.add(WeekdayModel(id=i, weekday=short, name=short))
+        for code, description in BOOKING_ORIGINS.items():
+            db.session.add(BookingOriginModel(code=code, description=description))
         for code, description in REMINDER_CHANNELS.items():
             db.session.add(ReminderChannelModel(code=code, description=description))
         for code, description in REMINDER_STATUS_DESCRIPTIONS.items():

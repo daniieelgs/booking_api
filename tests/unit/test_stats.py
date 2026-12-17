@@ -191,6 +191,38 @@ class TestSections(StatsTestCase):
         self.assertIsNotNone(orphan)
 
 
+class TestOrigins(StatsTestCase):
+    """Reservas e ingresos por quién las creó (#248)."""
+
+    def setUp(self):
+        super().setUp()
+        self.book(day=D(2030, 6, 12), hour=14, origin='S', services=[self.service2[A]], worker=self.w1)   # 40 €
+        self.book(day=D(2030, 6, 13), hour=14, origin='O', worker=self.w2)                                   # 15 €
+        self.book(day=D(2030, 6, 14), hour=14, origin='S', status=CANCELLED, worker=self.w1)                 # no cuenta
+        self.book(day=D(2030, 6, 15), hour=14, origin='S', status=ABSENT, worker=self.w1)                    # no cuenta
+        self.book(local_id=B, day=D(2030, 6, 12), hour=15, origin='O')                                       # otro local
+        self.etl()
+
+    def test_the_active_bookings_and_revenue_are_split_by_origin(self):
+        out = {o['origin']: (o['count'], o['revenue']) for o in self.dashboard().origins()}
+        self.assertEqual(out, {'W': (5, 115.0), 'S': (1, 40.0), 'O': (1, 15.0)})
+
+    def test_the_origins_add_up_to_the_active_bookings(self):
+        d = self.dashboard()
+        self.assertEqual(sum(o['count'] for o in d.origins()), d.kpis()['active'])
+        self.assertEqual(round(sum(o['revenue'] for o in d.origins()), 2), d.kpis()['revenue'])
+
+    def test_the_worker_filter_applies(self):
+        out = {o['origin']: o['count'] for o in self.dashboard(worker=self.w1).origins()}
+        self.assertEqual(out, {'W': 3, 'S': 1})
+
+    def test_another_local_is_not_mixed(self):
+        self.assertEqual({o['origin']: o['count'] for o in self.dashboard(local=B).origins()}, {'W': 1, 'O': 1})
+
+    def test_a_range_without_bookings_is_empty(self):
+        self.assertEqual(self.dashboard(init=D(2029, 1, 1), end=D(2029, 1, 31)).origins(), [])
+
+
 class TestAbsences(StatsTestCase):
     """Ausentes (#249): ni activas ni ingreso; cuentan aparte (`no_shows`, `no_show_rate`, `lost_revenue`) y por casilla de recordatorios."""
 
@@ -262,7 +294,7 @@ class TestIsolationAndPrivacy(StatsTestCase):
         event.listen(engine, 'before_cursor_execute', count)
         try:
             d = self.dashboard()
-            for section in ('kpis', 'series', 'statuses', 'weekdays', 'hours', 'services', 'workers', 'service_pairs', 'reminders'):
+            for section in ('kpis', 'series', 'statuses', 'weekdays', 'hours', 'services', 'workers', 'service_pairs', 'reminders', 'origins'):
                 getattr(d, section)()
             self.assertEqual([s for s in calls if 'FROM booking' in s and 'fact_booking' not in s], [])
             d.top_clients()
@@ -272,7 +304,7 @@ class TestIsolationAndPrivacy(StatsTestCase):
 
     def test_no_section_exposes_a_phone_or_an_email(self):
         d = self.dashboard()
-        payload = str({s: getattr(d, s)() for s in ('kpis', 'series', 'statuses', 'weekdays', 'hours', 'services', 'workers', 'top_clients', 'service_pairs', 'reminders')})
+        payload = str({s: getattr(d, s)() for s in ('kpis', 'series', 'statuses', 'weekdays', 'hours', 'services', 'workers', 'top_clients', 'service_pairs', 'reminders', 'origins')})
         for secret in ('600111222', 'secreto@example.com', 'no copiar'):
             self.assertNotIn(secret, payload)
 

@@ -22,12 +22,12 @@ from helpers import WarehouseEtl
 from helpers.DatetimeHelper import now as local_now
 from helpers.error.StatsError.InvalidStatsRequestException import InvalidStatsRequestException
 from helpers.WarehouseSchema import (UNASSIGNED_WORKER, dim_client, dim_service, dim_worker, etl_state, fact_booking, fact_booking_service,
-                                     fact_reminder, sum_capacity_day, sum_consent_day, sum_day, sum_hour, sum_period_clients, sum_reminder_day,
+                                     fact_reminder, sum_capacity_day, sum_consent_day, sum_day, sum_hour, sum_origin_day, sum_period_clients, sum_reminder_day,
                                      sum_service_day, sum_service_pair_day, sum_status_day, sum_worker_service_day)
 
 WEEKDAYS = ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')
-SECTIONS = ('kpis', 'series', 'statuses', 'weekdays', 'hours', 'services', 'workers', 'top_clients', 'service_pairs', 'reminders')
-DEFAULT_SECTIONS = SECTIONS[:8]  # la pantalla actual; `service_pairs` y `reminders` se piden aparte
+SECTIONS = ('kpis', 'series', 'statuses', 'weekdays', 'hours', 'services', 'workers', 'top_clients', 'service_pairs', 'reminders', 'origins')
+DEFAULT_SECTIONS = SECTIONS[:8]  # la pantalla actual; `service_pairs`, `reminders` y `origins` se piden aparte
 STATUSES = ('C', 'P', 'D', 'X', 'N')
 CANCELLED = 'X'
 ABSENT = 'N'  # «Ausente» (#249): ni activa ni ingreso; cuenta aparte (`no_shows`, `lost_revenue`)
@@ -439,6 +439,17 @@ class Dashboard:
             consent[{'A': 'accepted', 'D': 'rejected'}.get(letter, 'unknown')] += int(n or 0)
         return {'by_channel': [{'channel': c, 'total': sum(s.values()), 'statuses': dict(sorted(s.items()))} for c, s in sorted(by_channel.items())],
                 'consent': consent, 'no_show_by_consent': self._no_show_by_consent()}
+
+    def origins(self) -> List[dict]:
+        """Reservas activas e ingresos por quién las creó (#248): `W` web, `S` peluquero, `O` dueña, `A` administrador. Solo los orígenes que aparecen."""
+        if self.worker_id is None:
+            rows = self.conn.execute(select(sum_origin_day.c.origin, func.sum(sum_origin_day.c.bookings), func.sum(sum_origin_day.c.revenue))
+                                     .where(self._where(sum_origin_day)).group_by(sum_origin_day.c.origin)).all()
+        else:
+            rows = self.conn.execute(select(fact_booking.c.origin, func.count(), func.sum(fact_booking.c.price)).where(self._fact_where())
+                                     .group_by(fact_booking.c.origin)).all()
+        out = [{'origin': origin, 'count': int(n or 0), 'revenue': round(_f(revenue), 2)} for origin, n, revenue in rows if n]
+        return sorted(out, key=lambda i: (-i['count'], i['origin']))
 
     def _no_show_by_consent(self) -> dict:
         """Tasa de ausencias según la casilla de recordatorios (#249): de las citas ya pasadas confirmadas, hechas o ausentes, cuántas fueron ausencias."""
