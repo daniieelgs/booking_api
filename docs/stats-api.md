@@ -155,6 +155,14 @@ Sin parámetros. Devuelve las métricas, agrupaciones, filtros, secciones de `in
 - **Errores:** `401`, `403`, `404`, `422` (validación: fecha, rango, `include`, combinación), `429` (más de `RATE_LIMIT_STATS_PER_MINUTE` consultas por minuto del mismo local, con `Retry-After`; `docs/rate-limits.md`), `503` (sin `WAREHOUSE_DATABASE_URI` o almacén inaccesible), `500` genérico con `DEBUG` apagado. El límite por token (`429`) llegará con #204.
 - **Logs:** una línea por petición con el nombre de la ruta, secciones pedidas, duración y acierto de caché; nunca nombres de cliente.
 
+## Riesgos y límites conocidos
+
+- **La caché comparte Redis con la cola de emails (#265).** Ese Redis corre con `noeviction` y 256 MB: si se llenara, rechazaría las escrituras, también las que encolan el email de una reserva. Hoy está acotado por el TTL (`STATS_CACHE_TTL_S`), el tamaño máximo por entrada (`STATS_CACHE_MAX_BYTES`), la normalización del `limit` y del orden de métricas en la clave, y porque un fallo al guardar no repite el cálculo. **No hay tope del número de entradas ni límite de peticiones por token**: un local autenticado (o un token robado) podría llenarlo variando fechas y filtros. Con un solo local el riesgo es muy bajo; crece con más clientes o más usuarios de la API.
+- **Qué hacer antes de que importe:** que el límite de peticiones de #204 cubra también `/stats/*`; medir en producción el número de claves `stats:*` y la memoria del Redis; y, si el uso crece, mover la caché a un Redis propio (`allkeys-lru`, sin AOF), que es lo que propone #265 (y serviría también a la caché de lecturas públicas de #200). Otra base de datos lógica dentro del mismo Redis no sirve: la memoria y la política de expulsión son de la instancia.
+- **Nombres en la caché.** `top_clients` se cachea hasta 5 minutos con los nombres de los clientes, y esa entrada puede quedar en el AOF hasta el siguiente *rewrite* aunque la purga ya los haya anonimizado en la base de datos. Impacto bajo; consta en `retention.md`.
+- **Ocupación del pasado aproximada.** La capacidad (`sum_capacity_day`) se calcula con el horario y los peluqueros **actuales**, porque no hay histórico de horarios (`warehouse.md`): si cambia el horario, la `occupancy` de días ya pasados es una aproximación.
+- **Latencia desde el secundario.** Cada consulta al almacén cruza la red hasta el primario (unos 30 ms de ida y vuelta): un dashboard completo en frío tarda unos 2,4 s (medido el 13/12/2026 con los datos reales; `kpis` y `top_clients` son lo más lento) y después sale de la caché. En el primario, junto a la base de datos, es bastante menos.
+
 ## Decisiones
 
 1. **`lead_days_avg` y clientes de un rango libre** no están en los resúmenes: hay que leer `fact_booking` acotado por `(local_id, datetime_init)` (unos 12 000 filas en total hoy, milisegundos). Alternativa: guardar la suma de antelaciones en `sum_day` (cambio de esquema y del ETL). **Aplicado:** se lee `fact_booking` acotado, sin migración.

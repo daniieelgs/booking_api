@@ -16,5 +16,6 @@ Fuente única de los plazos que aplica el sistema (programa de datos #212, decis
 | Dump y binlogs sin cifrar en el primario | 2 dumps y 7 días (más cortos que el plazo declarado) | `docs/db-backups.md` | Hecho |
 | Baja de recordatorios (correo normalizado, seudonimizado) | Mientras dure la baja: es la garantía de no volver a escribir. Al suprimir al cliente se conserva solo como HMAC (`hmac:...`) | #224 (`docs/privacy-requests.md`) | Hecho |
 | Registro de solicitudes de acceso y supresión (`privacy_request`: solo HMAC del identificador, nunca el correo ni el teléfono en claro) | **Pendiente de decidir** (propuesta: 3 años). El identificador cifrado de un enlace vivo se borra al usarlo o caducar (72 h) | `docs/privacy-requests.md` | Registro hecho (#223); sin purga |
+| Caché de la API `/stats` en Redis (incluye los nombres de `top_clients`) | 5 minutos (`STATS_CACHE_TTL_S`); en el AOF de Redis hasta el siguiente *rewrite* | #265 | Aceptado (impacto bajo) |
 
 Las copias de seguridad contienen los datos hasta 35 días después de que se borren en producción: así se declara al cliente que ejerce su derecho de supresión (#224).
