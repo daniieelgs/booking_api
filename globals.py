@@ -389,6 +389,7 @@ TELEMETRY_INTERVAL_S = int(os.getenv('TELEMETRY_INTERVAL_S', 300))  # cada cuán
 TELEMETRY_SAMPLE_INTERVAL_S = int(os.getenv('TELEMETRY_SAMPLE_INTERVAL_S', 60))  # cada cuánto se miden las colas y /health
 TELEMETRY_MAX_BYTES_PER_RUN = int(os.getenv('TELEMETRY_MAX_BYTES_PER_RUN', 16 * 1024 * 1024))  # tope de logs leídos por pasada (el resto, en la siguiente)
 TELEMETRY_QUEUES = os.getenv('TELEMETRY_QUEUES', 'priority,default,reminders,warehouse')  # colas de Celery cuya profundidad se mide
+TELEMETRY_RETENTION_DAYS = int(os.getenv('TELEMETRY_RETENTION_DAYS', 1095))  # 3 años (decisión del dueño, 17/12/2026); la purga diaria borra lo anterior (suelo de 90 días)
 TELEMETRY_TIMEZONE = os.getenv('TELEMETRY_TIMEZONE', 'Europe/Madrid')  # zona horaria con la que el informe habla de horas punta y ventanas
 
 # API de estadísticas (#246, docs/stats-api.md): lee solo del almacén. Límites de rango y filas, y caché en Redis (clave con la versión del almacén).

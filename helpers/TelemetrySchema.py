@@ -108,6 +108,8 @@ tel_log_offset = Table(
     PrimaryKeyConstraint('server', 'log_file'),
 )
 
+# Series temporales (con `hour`) que purga `helpers/Purge.py` pasada `TELEMETRY_RETENTION_DAYS`; `tel_log_offset` no lo es
+TIME_SERIES = (tel_http_hour, tel_booking_hour, tel_task_hour, tel_queue_hour, tel_health_hour)
 # Tablas cuyas filas salen de leer los logs (las que borra y recalcula un reprocesado)
 LOG_TABLES = (tel_http_hour, tel_booking_hour, tel_task_hour)
 # Tablas de sumas: columnas que se suman al reprocesar o agregar una pasada, y las que guardan un máximo

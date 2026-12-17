@@ -8,7 +8,7 @@ Fuente única de los plazos que aplica el sistema (programa de datos #212, decis
 | Hechos de cada reserva en el almacén (servicio, hora, duración, importe, estado y referencia al cliente) | Sin límite. Con la referencia al cliente son datos **seudónimos** mientras la ficha del cliente tenga teléfono; al borrar la ficha la referencia queda como un número sin nadie detrás | #221, #222, #226 | Pendiente |
 | Ficha del cliente (`client`: teléfono y nombre) | Mientras esté activo; se **borra** a los 24 meses sin actividad (configurable por local) o a petición del cliente; sus estadísticas siguen en el almacén | #224, #226 | Pendiente |
 | Logs de la API, de Celery y de recordatorios (incluida la IP) | 90 días (`PURGE_LOG_DAYS`) | `docs/purge.md` | Hecho |
-| Telemetría técnica (`tel_*` en el almacén: contadores por hora de peticiones, latencias, colas y salud; **sin datos personales**, #225) | Sin purga automática por ahora (unas centenas de filas por hora); propuesta: 3 años. **Pendiente de decidir** | `docs/telemetry.md` | Pendiente |
+| Telemetría técnica (`tel_*` en el almacén: contadores por hora de peticiones, latencias, colas y salud; **sin datos personales**, #225) | **3 años** (`TELEMETRY_RETENTION_DAYS`; suelo de 90 días en código). Decisión del dueño, 17/12/2026 | `docs/purge.md` (paso `telemetry`) | Hecho |
 | Informes de error del frontend | 90 días (`PURGE_REPORT_DAYS`) | `docs/purge.md` | Hecho |
 | Recordatorios terminales (solo ids y estado) | 90 días desde la cita (`PURGE_REMINDER_DAYS`) | `docs/purge.md` | Hecho |
 | Tokens de sesión | Hasta su caducidad + 7 días (`PURGE_TOKEN_GRACE_DAYS`) | `docs/purge.md` | Hecho |

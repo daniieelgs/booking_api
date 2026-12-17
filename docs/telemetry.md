@@ -103,7 +103,7 @@ desde las mismas tablas sin cambiar el modelo; los logs ya son JSON con `uuid` d
 4. Vigilar el evento `telemetry.aggregated` (`duration_ms`, `lines`, `skipped`, `pending`) y `telemetry.failed`. `skipped` alto = líneas que no eran JSON o no tenían la forma esperada.
 5. Apagar: `TELEMETRY_ENABLED=False` y reiniciar el beat. Las tablas se pueden vaciar y reconstruir desde los logs con `--reprocess-from`.
 
-Variables (`.env.example`): `TELEMETRY_ENABLED`, `TELEMETRY_INTERVAL_S` (300), `TELEMETRY_SAMPLE_INTERVAL_S` (60), `TELEMETRY_MAX_BYTES_PER_RUN`, `TELEMETRY_QUEUES`, `TELEMETRY_TIMEZONE` (`Europe/Madrid`).
+Variables (`.env.example`): `TELEMETRY_ENABLED`, `TELEMETRY_RETENTION_DAYS` (1095), `TELEMETRY_INTERVAL_S` (300), `TELEMETRY_SAMPLE_INTERVAL_S` (60), `TELEMETRY_MAX_BYTES_PER_RUN`, `TELEMETRY_QUEUES`, `TELEMETRY_TIMEZONE` (`Europe/Madrid`).
 
 **Límites asumidos.** Las muestras de colas y de salud van en la cola `warehouse` (`--concurrency=1`): si el ETL está en un backfill largo, se retrasan. Un servidor sin logs (contenedor nuevo, `LOG_DIR` distinto)
 simplemente no aporta filas. Las líneas `http.request` de `/health` que salen bien y las `OPTIONS` se escriben a nivel `DEBUG` y por tanto no cuentan (son sondeos, no carga). Si `LOG_LEVEL` fuera `WARNING`,
@@ -111,5 +111,4 @@ no habría `http.request` que agregar: la telemetría exige nivel `INFO` en la A
 
 ## Retención
 
-Las tablas `tel_*` no tienen datos personales. Retención del resumen: **sin purga automática por ahora** (unos pocos cientos de filas por hora); propuesta: 3 años, pendiente de decidir (`docs/retention.md`). El detalle
-fino son los logs (90 días, `docs/purge.md`).
+Las tablas `tel_*` no tienen datos personales. Retención del resumen: **3 años** (`TELEMETRY_RETENTION_DAYS`, decisión del dueño del 17/12/2026), aplicada por el paso `telemetry` de la purga diaria (`docs/purge.md`; suelo de 90 días en código, entra por defecto solo con `TELEMETRY_ENABLED`). El detalle fino son los logs (90 días).

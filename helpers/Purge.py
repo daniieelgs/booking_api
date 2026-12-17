@@ -1,4 +1,4 @@
-"""Purga de datos caducados (#215, #220): ficheros de log, informes del frontend, tokens de sesión, recordatorios terminales, reservas antiguas y claves de Redis.
+"""Purga de datos caducados (#215, #220): ficheros de log, informes del frontend, tokens de sesión, recordatorios terminales, reservas antiguas, telemetría técnica y claves de Redis.
 
 Pensada para no estorbar a las reservas (la BD es compartida por los dos servidores):
 
@@ -44,8 +44,9 @@ REPORT_ROTATED_RE = re.compile(r'\.(\d{8}_\d{6})(\.[A-Za-z0-9]+)?$')
 # Claves de Redis sin TTL que son normales: broker de Celery (colas, kombu), sus resultados y las respuestas de control (`<uuid>.reply.celery.pidbox`)
 REDIS_EXPECTED_NO_TTL = ('celery', 'priority', 'default', 'reminders', '_kombu.', 'unacked', 'celery-task-meta-', 'celery-taskset-meta-')
 REDIS_EXPECTED_SUFFIXES = ('.pidbox',)
-STEPS = ('logs', 'reports', 'tokens', 'reminders', 'bookings', 'redis')
+STEPS = ('logs', 'reports', 'tokens', 'reminders', 'bookings', 'telemetry', 'redis')
 ABSOLUTE_MIN_MONTHS = 6  # suelo fijo en código: ni una variable de entorno ni una fila de la BD pueden acortar el plazo por debajo
+TELEMETRY_MIN_DAYS = 90  # suelo de la retención de telemetría: la comparación semana contra semana y las ventanas de mantenimiento necesitan semanas de datos
 
 
 @dataclass
@@ -310,6 +311,40 @@ def purge_bookings(now, dry_run, budget=None, sleep=time.sleep) -> StepResult:
     return result
 
 
+def purge_telemetry(now, dry_run, budget=None, sleep=time.sleep) -> StepResult:
+    """Telemetría técnica (#225) con más de `TELEMETRY_RETENTION_DAYS` (3 años; suelo de 90 días): filas de las tablas `tel_*` del almacén cuya hora es anterior.
+    Se borra por tramos de un día (una sentencia y un commit por tramo y tabla, con pausa) porque SQLite (tests) no admite `DELETE ... LIMIT`. No tiene datos
+    personales; los desplazamientos de lectura de logs (`tel_log_offset`) no son una serie temporal y los poda la propia agregación."""
+    from sqlalchemy import delete
+    from helpers.TelemetrySchema import TIME_SERIES
+    from helpers.WarehouseEtl import warehouse_engine
+    result = StepResult('telemetry')
+    engine = warehouse_engine()
+    if engine is None:
+        result.note = 'sin almacén (WAREHOUSE_DATABASE_URI vacío): nada que purgar'
+        return result
+    cutoff = now.replace(minute=0, second=0, microsecond=0) - datetime.timedelta(days=max(g.TELEMETRY_RETENTION_DAYS, TELEMETRY_MIN_DAYS))
+    for table in TIME_SERIES:
+        while True:
+            if budget is not None and budget.expired:
+                result.note = 'tope de tiempo alcanzado; sigue en la próxima ejecución'
+                return result
+            with engine.begin() as conn:
+                oldest = conn.execute(select(func.min(table.c.hour)).where(table.c.hour < cutoff)).scalar()
+                if oldest is None:
+                    break
+                upper = min(cutoff, oldest.replace(hour=0, minute=0, second=0, microsecond=0) + datetime.timedelta(days=1))
+                condition = (table.c.hour < upper)
+                if dry_run:
+                    result.found += conn.execute(select(func.count()).select_from(table).where(table.c.hour < cutoff)).scalar() or 0
+                    break
+                removed = conn.execute(delete(table).where(condition)).rowcount
+            result.found += removed
+            result.deleted += removed
+            sleep(g.PURGE_PAUSE_MS / 1000)
+    return result
+
+
 def purge_redis(now, dry_run, budget=None, redis_connection=None) -> StepResult:
     """Solo vigila: cuenta las claves sin TTL que no son del broker de Celery. No borra nada (ni en modo real)."""
     result = StepResult('redis')
@@ -333,13 +368,14 @@ def purge_redis(now, dry_run, budget=None, redis_connection=None) -> StepResult:
 
 
 _STEP_FUNCTIONS: Dict[str, Callable] = {'logs': purge_logs, 'reports': purge_reports, 'tokens': purge_tokens, 'reminders': purge_reminders, 'bookings': purge_bookings,
-                                        'redis': purge_redis}
+                                        'telemetry': purge_telemetry, 'redis': purge_redis}
 
 
 def run_purge(dry_run=True, steps: Optional[Iterable[str]] = None, now=None, uuid=None) -> List[StepResult]:
     """Ejecuta los pasos pedidos (todos por defecto), registra cada uno y un resumen, y devuelve los resultados."""
     # Sin pasos explícitos, `bookings` (borra datos de clientes) solo entra si `PURGE_BOOKINGS_ENABLED`; pedido con `--step bookings` corre siempre.
-    chosen = list(steps) if steps else [s for s in STEPS if s != 'bookings' or g.PURGE_BOOKINGS_ENABLED]
+    # `telemetry` solo entra por defecto si `TELEMETRY_ENABLED` (sin las tablas de la migración M1 la purga fallaría cada día); pedido con `--step telemetry` corre siempre.
+    chosen = list(steps) if steps else [s for s in STEPS if (s != 'bookings' or g.PURGE_BOOKINGS_ENABLED) and (s != 'telemetry' or g.TELEMETRY_ENABLED)]
     unknown = [s for s in chosen if s not in _STEP_FUNCTIONS]
     if unknown:
         raise ValueError(f'paso de purga desconocido: {", ".join(unknown)}')

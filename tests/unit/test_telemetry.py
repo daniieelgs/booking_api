@@ -651,3 +651,96 @@ class TestAggregateScript(TelemetryCase):
         self.assertEqual(len(prompts), 1)
         self.assertIn('SE PERDERÁN', prompts[0])
         self.assertEqual(self.one(tel_http_hour)['requests'], 1)
+
+
+class TestRetentionPurge(TelemetryCase):
+    """Paso `telemetry` de la purga (#225): 3 años, por tramos de un día, con suelo de 90 días y sin tocar lo reciente."""
+    NOW = datetime.datetime(2030, 6, 15, 12, 30)
+
+    def seed(self, days_old):
+        hour = self.NOW.replace(minute=0) - datetime.timedelta(days=days_old)
+        with self.engine.begin() as conn:
+            conn.execute(tel_http_hour.insert(), [dict(hour=hour, server=SERVER, local_id=A, route='/x', method='GET', requests=1, status_2xx=1, status_3xx=0,
+                                                       status_4xx=0, status_5xx=0, duration_ms_sum=1.0, db_ms_sum=0.0, db_queries=0, response_bytes=0,
+                                                       **{c: 0 for c in LATENCY_COLUMNS})])
+            conn.execute(tel_booking_hour.insert(), [dict(hour=hour, server=SERVER, local_id=A, created=1, lock_waited=0, lock_wait_ms_sum=0.0, lock_timeouts=0,
+                                                          slot_conflicts=0)])
+            conn.execute(tel_task_hour.insert(), [dict(hour=hour, server=SERVER, task='t', runs=1, failures=0, retries=0, duration_ms_sum=1.0, duration_ms_max=1.0)])
+            conn.execute(tel_queue_hour.insert(), [dict(hour=hour, server=SERVER, queue='default', samples=1, depth_sum=0, depth_max=0)])
+            conn.execute(tel_health_hour.insert(), [dict(hour=hour, server=SERVER, samples=1, ok=1, degraded=0, error=0, critical=0)])
+
+    def purge(self, dry_run=False, retention=1095, budget=None):
+        from helpers import Purge
+        with mock.patch('helpers.WarehouseEtl.warehouse_engine', return_value=self.engine), mock.patch.object(Purge.g, 'TELEMETRY_RETENTION_DAYS', retention), \
+                mock.patch.object(Purge.g, 'PURGE_PAUSE_MS', 0):
+            return Purge.purge_telemetry(self.NOW, dry_run, budget)
+
+    def counts(self):
+        from helpers.TelemetrySchema import TIME_SERIES
+        return {t.name: len(self.rows(t)) for t in TIME_SERIES}
+
+    def test_it_deletes_older_than_three_years_in_every_series_and_keeps_the_rest(self):
+        for days in (1200, 1100, 1096, 1000, 100, 0):
+            self.seed(days)
+        result = self.purge()
+        self.assertEqual((result.found, result.deleted), (15, 15))  # 3 filas viejas × 5 tablas
+        self.assertEqual(set(self.counts().values()), {3})
+        self.assertEqual(min(r['hour'] for r in self.rows(tel_http_hour)), self.NOW.replace(minute=0) - datetime.timedelta(days=1000))
+
+    def test_the_boundary_hour_is_kept_and_the_one_before_goes(self):
+        self.seed(1095)  # exactamente en el límite: se conserva
+        self.seed(1096)
+        self.purge()
+        self.assertEqual(set(self.counts().values()), {1})
+
+    def test_dry_run_counts_and_deletes_nothing(self):
+        for days in (1200, 1100, 10):
+            self.seed(days)
+        result = self.purge(dry_run=True)
+        self.assertEqual((result.found, result.deleted), (10, 0))
+        self.assertEqual(set(self.counts().values()), {3})
+
+    def test_running_it_twice_changes_nothing_the_second_time(self):
+        self.seed(1200)
+        self.seed(5)
+        self.purge()
+        again = self.purge()
+        self.assertEqual((again.found, again.deleted), (0, 0))
+
+    def test_a_misconfigured_short_retention_cannot_go_below_the_floor(self):
+        self.seed(200)
+        self.seed(80)
+        self.purge(retention=1)  # el suelo es 90 días
+        self.assertEqual(set(self.counts().values()), {1})
+        self.assertEqual(self.rows(tel_http_hour)[0]['hour'], self.NOW.replace(minute=0) - datetime.timedelta(days=80))
+
+    def test_the_log_offsets_are_not_a_time_series_and_are_left_alone(self):
+        with self.engine.begin() as conn:
+            conn.execute(tel_log_offset.insert(), [dict(server=SERVER, log_file='app-2020-01-01.jsonl', bytes_read=1, datetime_updated=datetime.datetime(2020, 1, 1))])
+        self.purge()
+        self.assertEqual(len(self.rows(tel_log_offset)), 1)
+
+    def test_an_expired_time_budget_stops_it_and_says_so(self):
+        self.seed(1200)
+        expired = mock.Mock(expired=True)
+        result = self.purge(budget=expired)
+        self.assertIn('tope de tiempo', result.note)
+        self.assertEqual(set(self.counts().values()), {1})
+
+    def test_without_a_warehouse_there_is_nothing_to_purge(self):
+        from helpers import Purge
+        with mock.patch('helpers.WarehouseEtl.warehouse_engine', return_value=None):
+            result = Purge.purge_telemetry(self.NOW, False)
+        self.assertEqual((result.found, result.deleted), (0, 0))
+        self.assertIn('sin almacén', result.note)
+
+    def test_the_default_run_includes_the_step_only_when_telemetry_is_on(self):
+        from helpers import Purge
+        with mock.patch.object(Purge.g, 'TELEMETRY_ENABLED', False), mock.patch.object(Purge, '_STEP_FUNCTIONS', {s: mock.Mock(return_value=Purge.StepResult(s)) for s in Purge.STEPS}) as fns:
+            Purge.run_purge(dry_run=True, now=self.NOW)
+            fns['telemetry'].assert_not_called()
+            Purge.run_purge(dry_run=True, steps=['telemetry'], now=self.NOW)
+            fns['telemetry'].assert_called_once()
+        with mock.patch.object(Purge.g, 'TELEMETRY_ENABLED', True), mock.patch.object(Purge, '_STEP_FUNCTIONS', {s: mock.Mock(return_value=Purge.StepResult(s)) for s in Purge.STEPS}) as fns:
+            Purge.run_purge(dry_run=True, now=self.NOW)
+            fns['telemetry'].assert_called_once()
