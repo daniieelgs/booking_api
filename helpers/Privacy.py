@@ -387,7 +387,7 @@ def _token_hash(token: str) -> str:
 
 
 def register_request(local_id: str, kind: str, channel: str, value: str, status: str, with_link: bool = False,
-                     admin_token_id: Optional[int] = None, phone: Optional[str] = None) -> Tuple[PrivacyRequestModel, Optional[str]]:
+                     admin_token_id: Optional[str] = None, phone: Optional[str] = None) -> Tuple[PrivacyRequestModel, Optional[str]]:
     """Registra la solicitud. Con `with_link` crea además el token (256 bits) y devuelve su texto, que solo existe aquí y en el correo. `phone` (el teléfono verificado del
     formulario de acceso) se guarda **cifrado** y solo mientras el enlace esté vivo, igual que el identificador."""
     now = utcnow()

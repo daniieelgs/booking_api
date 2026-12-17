@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS privacy_request (
     datetime_created DATETIME NOT NULL,
     datetime_expires DATETIME NULL,
     datetime_completed DATETIME NULL,
-    admin_token_id INT NULL,
+    admin_token_id CHAR(32) NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_privacy_request_token (token_hash),
     KEY ix_privacy_request_identifier (local_id, identifier_hmac),
@@ -23,5 +23,8 @@ CREATE TABLE IF NOT EXISTS privacy_request (
     CONSTRAINT ck_privacy_request_status CHECK (status IN ('sent', 'no_data', 'completed', 'failed', 'expired')),
     CONSTRAINT fk_privacy_request_local FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
 );
+
+-- `session_token.id` es CHAR(32): la columna se creó antes como INT y rompía las solicitudes por el canal administrador (500). Idempotente.
+ALTER TABLE privacy_request MODIFY admin_token_id CHAR(32) NULL;
 
 -- Reversión: DROP TABLE privacy_request;
