@@ -15,6 +15,6 @@ class BlockedPhoneModel(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     local_id = db.Column(db.String(32), db.ForeignKey('local.id', ondelete='CASCADE'), nullable=False)
-    phone_norm = db.Column(db.String(20), nullable=False)  # E.164 sin espacios ni '+'
+    phone_norm = db.Column(db.String(80), nullable=False)  # E.164 sin espacios ni '+'; o `hmac:<64 hex>` si se suprimió a su titular (#224, `helpers/PrivacyKeys.py`)
     source = db.Column(db.String(12), nullable=False)
     datetime_created = db.Column(db.DateTime, nullable=False)

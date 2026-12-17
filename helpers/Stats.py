@@ -22,14 +22,16 @@ from helpers import WarehouseEtl
 from helpers.DatetimeHelper import now as local_now
 from helpers.error.StatsError.InvalidStatsRequestException import InvalidStatsRequestException
 from helpers.WarehouseSchema import (UNASSIGNED_WORKER, dim_client, dim_service, dim_worker, etl_state, fact_booking, fact_booking_service,
-                                     fact_reminder, sum_capacity_day, sum_consent_day, sum_day, sum_hour, sum_period_clients, sum_reminder_day,
+                                     fact_reminder, sum_capacity_day, sum_consent_day, sum_day, sum_hour, sum_origin_day, sum_period_clients, sum_reminder_day,
                                      sum_service_day, sum_service_pair_day, sum_status_day, sum_worker_service_day)
 
 WEEKDAYS = ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')
-SECTIONS = ('kpis', 'series', 'statuses', 'weekdays', 'hours', 'services', 'workers', 'top_clients', 'service_pairs', 'reminders')
-DEFAULT_SECTIONS = SECTIONS[:8]  # la pantalla actual; `service_pairs` y `reminders` se piden aparte
-STATUSES = ('C', 'P', 'D', 'X')
+SECTIONS = ('kpis', 'series', 'statuses', 'weekdays', 'hours', 'services', 'workers', 'top_clients', 'service_pairs', 'reminders', 'origins')
+DEFAULT_SECTIONS = SECTIONS[:8]  # la pantalla actual; `service_pairs`, `reminders` y `origins` se piden aparte
+STATUSES = ('C', 'P', 'D', 'X', 'N')
 CANCELLED = 'X'
+ABSENT = 'N'  # «Ausente» (#249): ni activa ni ingreso; cuenta aparte (`no_shows`, `lost_revenue`)
+NOT_ACTIVE = (CANCELLED, ABSENT)
 BUCKETS = ('day', 'month')
 COMPARE = ('none', 'previous')
 TOP_CLIENTS = 8
@@ -209,7 +211,7 @@ class Dashboard:
         if self.worker_id is not None:  # `worker_id = 0` es «sin asignar» y en `fact_booking` es NULL
             conditions.append(fact_booking.c.worker_id.is_(None) if self.worker_id == UNASSIGNED_WORKER else fact_booking.c.worker_id == self.worker_id)
         if active_only:
-            conditions.append(fact_booking.c.status != CANCELLED)
+            conditions.append(fact_booking.c.status.notin_(NOT_ACTIVE))
         return and_(*conditions)
 
     # ---- nombres (diminutos: decenas de filas por local) -----------------------------------------------------------------------------
@@ -271,6 +273,12 @@ class Dashboard:
                                   .where(and_(self._fact_where(), fact_booking.c.lead_minutes.is_not(None)))).scalar()
         return round(float(value) / 1440, 1) if value is not None else None
 
+    def _absences(self) -> Tuple[int, float]:
+        """Ausencias del rango y su ingreso perdido (precio de sus servicios). Son pocas filas: se leen de `fact_booking` por el índice `(local_id, day)`."""
+        conditions = [self._fact_where(active_only=False), fact_booking.c.status == ABSENT]
+        count, lost = self.conn.execute(select(func.count(), func.coalesce(func.sum(fact_booking.c.price), 0)).where(and_(*conditions))).one()
+        return int(count or 0), round(float(lost or 0), 2)
+
     def kpis(self) -> dict:
         rows = self.day_rows
         active = sum(r[1] for r in rows)
@@ -286,8 +294,10 @@ class Dashboard:
         capacity, capacity_to_date = self._capacity()
         clients, new_clients, repeat_clients = self._clients()
         first = first_day(self.conn, self.local_id)
+        no_shows, lost_revenue = self._absences()
         return {
-            'total': active + cancelled, 'active': active, 'cancelled': cancelled,
+            'total': active + cancelled + no_shows, 'active': active, 'cancelled': cancelled,
+            'no_shows': no_shows, 'no_show_rate': _ratio(no_shows, active + no_shows), 'lost_revenue': lost_revenue,
             'revenue': round(revenue, 2), 'avg_ticket': round(revenue / active, 2) if active else 0.0,
             'booked_minutes': minutes, 'booked_minutes_to_date': minutes_to_date,
             'capacity_minutes': capacity, 'occupancy': _ratio(minutes, capacity), 'occupancy_to_date': _ratio(minutes_to_date, capacity_to_date),
@@ -428,7 +438,33 @@ class Dashboard:
         for letter, n in consent_rows:
             consent[{'A': 'accepted', 'D': 'rejected'}.get(letter, 'unknown')] += int(n or 0)
         return {'by_channel': [{'channel': c, 'total': sum(s.values()), 'statuses': dict(sorted(s.items()))} for c, s in sorted(by_channel.items())],
-                'consent': consent}
+                'consent': consent, 'no_show_by_consent': self._no_show_by_consent()}
+
+    def origins(self) -> List[dict]:
+        """Reservas activas e ingresos por quién las creó (#248): `W` web, `S` peluquero, `O` dueña, `A` administrador. Solo los orígenes que aparecen."""
+        if self.worker_id is None:
+            rows = self.conn.execute(select(sum_origin_day.c.origin, func.sum(sum_origin_day.c.bookings), func.sum(sum_origin_day.c.revenue))
+                                     .where(self._where(sum_origin_day)).group_by(sum_origin_day.c.origin)).all()
+        else:
+            rows = self.conn.execute(select(fact_booking.c.origin, func.count(), func.sum(fact_booking.c.price)).where(self._fact_where())
+                                     .group_by(fact_booking.c.origin)).all()
+        out = [{'origin': origin, 'count': int(n or 0), 'revenue': round(_f(revenue), 2)} for origin, n, revenue in rows if n]
+        return sorted(out, key=lambda i: (-i['count'], i['origin']))
+
+    def _no_show_by_consent(self) -> dict:
+        """Tasa de ausencias según la casilla de recordatorios (#249): de las citas ya pasadas confirmadas, hechas o ausentes, cuántas fueron ausencias."""
+        rows = self.conn.execute(select(fact_booking.c.reminder_consent, fact_booking.c.status, func.count())
+                                 .where(and_(self._fact_where(active_only=False), fact_booking.c.day <= self.today, fact_booking.c.status.in_(('C', 'D', ABSENT))))
+                                 .group_by(fact_booking.c.reminder_consent, fact_booking.c.status)).all()
+        out = {name: {'bookings': 0, 'no_shows': 0, 'rate': None} for name in ('accepted', 'rejected', 'unknown')}
+        for letter, status, n in rows:
+            group = out[{'A': 'accepted', 'D': 'rejected'}.get(letter, 'unknown')]
+            group['bookings'] += int(n or 0)
+            if status == ABSENT:
+                group['no_shows'] += int(n or 0)
+        for group in out.values():
+            group['rate'] = _ratio(group['no_shows'], group['bookings'])
+        return out
 
 
 def client_names(local_id: str, refs: Iterable[int]) -> Dict[int, str]:

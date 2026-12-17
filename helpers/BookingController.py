@@ -7,8 +7,9 @@ import time
 
 import pytz
 import redis
-from db import addAndCommit, addAndFlush, beginSession, deleteAndCommit, new_session, rollback
-from globals import CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, MAX_TIMEOUT_WAIT_BOOKING, PENDING_STATUS, SERVER_NAME, USER_ROLE, WEEK_DAYS, is_redis_test_mode, log
+from db import addAndCommit, addAndFlush, beginSession, db, deleteAndCommit, new_session, rollback
+from db import commit as db_commit, flush as db_flush
+from globals import ABSENT_STATUS, CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, MAX_TIMEOUT_WAIT_BOOKING, PENDING_STATUS, SERVER_NAME, USER_ROLE, WEEK_DAYS, is_redis_test_mode, log
 from helpers.Database import create_redis_connection, delete_key_value_cache, get_key_value_cache, register_key_value_cache
 from helpers.DatetimeHelper import DATETIME_NOW, naiveToAware, now
 from helpers.ReminderConsentController import sync_booking_client
@@ -20,6 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from helpers.error.BookingError.AlredyBookingException import AlredyBookingExceptionException
 from helpers.error.BookingError.BookingNotFoundError import BookingNotFoundException
 from helpers.error.BookingError.BookingsConflictException import BookingsConflictException
+from helpers.error.BookingError.BookingStatusChangedException import BookingStatusChangedException
 from helpers.error.BookingError.LocalUnavailableException import LocalUnavailableException
 from helpers.error.DataError.PastDateException import PastDateException
 from helpers.error.BookingError.WorkerUnavailable import WorkerUnavailableException
@@ -40,6 +42,8 @@ from models.booking import BookingModel
 from models.local import LocalModel
 from models.service import ServiceModel
 from models.session_token import SessionTokenModel
+from models.booking_origin import ORIGIN_WEB, ORIGIN_WORKER
+from models.booking_staff_creation import BookingStaffCreationModel
 from models.status import StatusModel
 from models.weekday import WeekdayModel
 from models.work_group import WorkGroupModel
@@ -105,7 +109,8 @@ def getBookings(local_id, datetime_init, datetime_end, status = None, worker_id 
     remove_bookings = []
     
     for booking in bookings:
-        if naiveToAware(booking.datetime_end, local.location) < now(local.location) and booking.status != done_status:
+        # Solo las confirmadas y las pendientes pasan solas a «hecha»: una cancelada o una ausente conservan su estado (#249)
+        if naiveToAware(booking.datetime_end, local.location) < now(local.location) and booking.status.status in (CONFIRMED_STATUS, PENDING_STATUS):
             
             log(f"Setting done status booking '{booking.id}'", uuid=_uuid, event='booking.done', booking_id=booking.id)
             
@@ -229,6 +234,7 @@ def waitAndRegisterBooking(local_id, date, max_timeout=MAX_TIMEOUT_WAIT_BOOKING,
     uuid = uuid or generateUUID()
     log(f"Waiting for booking for local {local_id} on date {date}.", uuid=uuid)
     time_init = datetime.now()
+    retries = 0
 
     while (datetime.now() - time_init).seconds < max_timeout:
         try:
@@ -240,7 +246,11 @@ def waitAndRegisterBooking(local_id, date, max_timeout=MAX_TIMEOUT_WAIT_BOOKING,
             continue
         if success:
             log(f"Local {local_id} registered booking for date {date}.", uuid=uuid)
+            if retries:  # solo si hubo que esperar (poco frecuente): alimenta la telemetría de contención (#225)
+                log(f"Local {local_id} waited for the booking lock.", uuid=uuid, event='booking.lock_waited', local_id=local_id,
+                    waited_ms=round((datetime.now() - time_init).total_seconds() * 1000), attempts=retries)
             return uuid
+        retries += 1
         log(f"Local {local_id} is overloaded. Retrying in {sleep_time} seconds.", uuid=uuid, level='DEBUG', event='booking.lock_wait', local_id=local_id)
         time.sleep(sleep_time)
 
@@ -278,7 +288,10 @@ def unregisterBooking(local_id, date, uuid = None):
         
     return value
 
-def createOrUpdateBooking(new_booking, local_id: int = None, bookingModel: BookingModel = None, commit = True, local:LocalModel = None, force = False, _uuid = None):
+def createOrUpdateBooking(new_booking, local_id: int = None, bookingModel: BookingModel = None, commit = True, local:LocalModel = None, force = False, _uuid = None,
+                           origin: str = ORIGIN_WEB, created_by_worker_id: int = None):
+    """Crea o actualiza una reserva. `origin` y `created_by_worker_id` (#248) solo se aplican al **crear**: modificar una reserva nunca cambia quién la creó.
+    Los fija el endpoint según la sesión; jamás vienen del cuerpo de la petición."""
     
     session = None    
             
@@ -404,6 +417,9 @@ def createOrUpdateBooking(new_booking, local_id: int = None, bookingModel: Booki
 
         if is_new_booking:
             booking.server_name = SERVER_NAME
+            booking.origin = origin
+            if origin == ORIGIN_WORKER:
+                booking.staff_creation = BookingStaffCreationModel(worker_id=created_by_worker_id)
         
         booking.uuid_log = uuid
         
@@ -502,16 +518,57 @@ def confirmBooking(booking: BookingModel, comment = None, session = None, commit
 def pendingBooking(booking: BookingModel, comment = None, session = None, commit = True) -> BookingModel:
     return changeBookingStatus(booking, PENDING_STATUS, comment, session = session, commit = commit)
 
-def changeBookingStatus(booking, status_name, comment = None, session = None, commit = True) -> BookingModel:
+def markBookingAbsent(booking: BookingModel, worker_id=None, _uuid=None) -> BookingModel:
+    """Marca la reserva como ausente. Sin comentario ni correo: no se envía nada al cliente (#249). Solo si sigue confirmada o hecha en el momento de
+    escribir (una cancelación concurrente gana: `BookingStatusChangedException`, #270)."""
+    changeBookingStatus(booking, ABSENT_STATUS, expected=(CONFIRMED_STATUS, DONE_STATUS))
+    log("Booking marked as absent.", uuid=_uuid, event='booking.absent_marked', booking_id=booking.id, worker_id=worker_id)
+    return booking
+
+def unmarkBookingAbsent(booking: BookingModel, local_id: str, worker_id=None, _uuid=None) -> BookingModel:
+    """Deshace la ausencia: vuelve a `D` si la cita ya terminó y a `C` si no. Como `N` libera el hueco (los solapes solo miran `C`/`P`), antes de volver
+    a `C` se comprueba que nadie lo haya ocupado; si lo ocupó, `BookingsConflictException`."""
+    local = LocalModel.query.get(local_id)
+    if naiveToAware(booking.datetime_end, local.location) < now(local.location):
+        changeBookingStatus(booking, DONE_STATUS, expected=(ABSENT_STATUS,))
+    else:
+        # Cita futura (solo se llega aquí tras un `force` de la dueña): el hueco que liberó la ausencia pudo ocupar una reserva pública. Comprobar y escribir
+        # van dentro del lock de la capa 1 (el mismo que usa el alta), así que ninguna reserva se cuela entre la comprobación y el commit (#270).
+        date = booking.datetime_init.date()
+        uuid = waitAndRegisterBooking(local_id, date, uuid=_uuid)
+        try:
+            overlapping = [b for b in getBookings(local_id, booking.datetime_init, booking.datetime_end, status=[CONFIRMED_STATUS, PENDING_STATUS],
+                                                  worker_id=booking.worker_id, _uuid=_uuid) if b.id != booking.id]
+            if overlapping:
+                raise BookingsConflictException(f'The worker already has another booking at that time [{overlapping[0].id}].')
+            changeBookingStatus(booking, CONFIRMED_STATUS, expected=(ABSENT_STATUS,))
+        finally:
+            unregisterBooking(local_id, date, uuid=uuid)
+    log("Absent mark removed.", uuid=_uuid, event='booking.absent_unmarked', booking_id=booking.id, worker_id=worker_id)
+    return booking
+
+def changeBookingStatus(booking, status_name, comment = None, session = None, commit = True, expected = None) -> BookingModel:
+    """Cambia el estado. Con `expected` (nombres de estado) el cambio es condicional: un `UPDATE ... WHERE status_id IN (...)` en la propia BD, para que dos
+    peticiones simultáneas no se pisen (gana la primera; la otra recibe `BookingStatusChangedException`)."""
     try:
-        status = StatusModel.query.filter_by(status=status_name).first().id
+        found = StatusModel.query.filter_by(status=status_name).first()
         
-        if not status:
+        if not found:
             raise StatusNotFoundException(f"Status '{status_name}' was not found")
         
-        booking.status_id = status
-        if comment: booking.comment = comment
-        addAndCommit(booking, session = session) if commit else addAndFlush(booking, session = session)
+        if expected:
+            expected_ids = [s.id for s in StatusModel.query.filter(StatusModel.status.in_(expected)).all()]
+            changed = BookingModel.query.filter(BookingModel.id == booking.id, BookingModel.status_id.in_(expected_ids)).update(
+                {'status_id': found.id, 'datetime_updated': datetime.utcnow()}, synchronize_session=False)
+            if not changed:
+                rollback(session)
+                raise BookingStatusChangedException()
+            db_commit(session) if commit else db_flush(session)
+            (session or db.session).refresh(booking)
+        else:
+            booking.status_id = found.id
+            if comment: booking.comment = comment
+            addAndCommit(booking, session = session) if commit else addAndFlush(booking, session = session)
         log(f"Booking status changed to '{status_name}'.", event=STATUS_EVENTS.get(status_name, 'booking.status_changed'), booking_id=booking.id)
         return booking
     except SQLAlchemyError as e:

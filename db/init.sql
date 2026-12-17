@@ -258,6 +258,18 @@ CREATE TABLE client (
     FOREIGN KEY (local_id) REFERENCES local (id) ON DELETE CASCADE
 );
 
+-- Quién creó la reserva (#248): catálogo cerrado, la clave es el código.
+CREATE TABLE booking_origin (
+    code CHAR(1) NOT NULL,
+    description VARCHAR(60) NOT NULL,
+    PRIMARY KEY (code)
+);
+INSERT INTO booking_origin (code, description) VALUES
+    ('W', 'Cliente desde la web pública'),
+    ('S', 'Peluquero desde el backoffice'),
+    ('O', 'Dueña del local desde el backoffice'),
+    ('A', 'Administrador del sistema');
+
 -- Creación de la tabla 'booking'
 CREATE TABLE booking (
     id INT PRIMARY KEY AUTO_INCREMENT,
@@ -276,15 +288,60 @@ CREATE TABLE booking (
     uuid_log CHAR(36) NOT NULL,
     server_name VARCHAR(100),
     client_id INT NULL,
+    origin CHAR(1) NOT NULL DEFAULT 'W',
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL,
     KEY ix_booking_status_datetime_init (status_id, datetime_init),
     KEY ix_booking_datetime_updated (datetime_updated, id),
     KEY ix_booking_worker_datetime_init (worker_id, datetime_init),
+    KEY ix_booking_worker_search (worker_id, client_name, client_email, client_id, datetime_init),
     KEY ix_booking_client_id (client_id),
     FOREIGN KEY (status_id) REFERENCES status(id),
     FOREIGN KEY (worker_id) REFERENCES worker(id) ON DELETE CASCADE,
-    FOREIGN KEY (client_id) REFERENCES client(id) ON DELETE SET NULL
+    FOREIGN KEY (client_id) REFERENCES client(id) ON DELETE SET NULL,
+    FOREIGN KEY (origin) REFERENCES booking_origin(code)
+);
+
+-- Peluquero que creó la reserva desde el backoffice (#248): solo existe para el origen 'S'.
+CREATE TABLE booking_staff_creation (
+    booking_id INT NOT NULL,
+    worker_id INT NOT NULL,
+    PRIMARY KEY (booking_id),
+    FOREIGN KEY (booking_id) REFERENCES booking(id) ON DELETE CASCADE,
+    FOREIGN KEY (worker_id) REFERENCES worker(id) ON DELETE CASCADE
+);
+
+-- Plazo de conservación propio de un local (#220). Sin fila = el valor por defecto del código (18 meses). El código lo acota a un rango.
+CREATE TABLE local_retention_settings (
+    local_id CHAR(32) NOT NULL,
+    booking_pii_months INT NOT NULL DEFAULT 18,
+    PRIMARY KEY (local_id),
+    CONSTRAINT ck_local_retention_booking_months CHECK (booking_pii_months > 0),
+    FOREIGN KEY (local_id) REFERENCES local(id) ON DELETE CASCADE
+);
+
+-- Registro de solicitudes de acceso y supresión (#223, #224): sin correo ni teléfono, solo el HMAC del identificador y el hash del token del enlace.
+CREATE TABLE privacy_request (
+    id INT NOT NULL AUTO_INCREMENT,
+    local_id CHAR(32) NOT NULL,
+    kind VARCHAR(10) NOT NULL,
+    channel VARCHAR(10) NOT NULL,
+    identifier_hmac CHAR(64) NOT NULL,
+    token_hash CHAR(64) NULL,
+    identifier_enc TEXT NULL,
+    phone_enc TEXT NULL,
+    status VARCHAR(10) NOT NULL,
+    datetime_created DATETIME NOT NULL,
+    datetime_expires DATETIME NULL,
+    datetime_completed DATETIME NULL,
+    admin_token_id INT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_privacy_request_token (token_hash),
+    KEY ix_privacy_request_identifier (local_id, identifier_hmac),
+    CONSTRAINT ck_privacy_request_kind CHECK (kind IN ('access', 'erasure')),
+    CONSTRAINT ck_privacy_request_channel CHECK (channel IN ('email', 'phone', 'admin')),
+    CONSTRAINT ck_privacy_request_status CHECK (status IN ('sent', 'no_data', 'completed', 'failed', 'expired')),
+    FOREIGN KEY (local_id) REFERENCES local(id) ON DELETE CASCADE
 );
 
 -- Catálogos de dominios cerrados (como `status` y `weekday`): añadir un valor es un INSERT, no un ALTER. La clave es
@@ -420,7 +477,7 @@ CREATE TABLE blocked_email (
 CREATE TABLE blocked_phone (
     id INT NOT NULL AUTO_INCREMENT,
     local_id CHAR(32) NOT NULL,
-    phone_norm VARCHAR(20) NOT NULL,
+    phone_norm VARCHAR(80) NOT NULL,
     source VARCHAR(12) NOT NULL,
     datetime_created DATETIME NOT NULL,
     PRIMARY KEY (id),
@@ -474,6 +531,7 @@ INSERT INTO status (id, status, name) VALUES (1, 'P', 'Pending');
 INSERT INTO status (id, status, name) VALUES (2, 'C', 'Confirmed');
 INSERT INTO status (id, status, name) VALUES (3, 'D', 'Done');
 INSERT INTO status (id, status, name) VALUES (4, 'X', 'Cancelled');
+INSERT INTO status (id, status, name) VALUES (5, 'N', 'Absent');
 
 -- Insertat datos en la tabla 'user_session'
 INSERT INTO user_session (id, user, name) VALUES (1, 'A', 'Admin');

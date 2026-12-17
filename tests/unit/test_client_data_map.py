@@ -48,12 +48,12 @@ class TestRealModels(unittest.TestCase):
         erased = {e.table for e in cdm.entries_with_action('erase', cdm.Action.DELETE)}
         self.assertTrue({'client', 'reminder', 'reminder_consent', 'reminder_enrollment'} <= erased)
         self.assertEqual({e.table for e in cdm.entries_with_action('separation', cdm.Action.DELETE)},
-                         {'booking', 'reminder_consent', 'service_booking'})
+                         {'booking', 'booking_staff_creation', 'reminder_consent', 'service_booking'})
         self.assertEqual(cdm.entries_with_action('separation', cdm.Action.NULL_COLUMNS), [])
         self.assertIn('booking', {e.table for e in cdm.exportable()})
 
-    def test_pending_decisions_are_listed(self):
-        self.assertIn(('blocked_email', 'erase'), cdm.pending_decisions())
+    def test_no_decision_is_pending_any_more(self):
+        self.assertEqual(cdm.pending_decisions(), [])  # #224 tomó la de las bajas de recordatorios: se seudonimizan
 
 
 class TestTheGuardFails(unittest.TestCase):
