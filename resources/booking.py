@@ -49,6 +49,7 @@ from models.weekday import WeekdayModel
 from models.worker import WorkerModel
 from helpers.ReminderConsentController import register_booking_reminder_data, sync_booking_client
 from helpers.error.BookingError.BookingsConflictException import BookingsConflictException
+from helpers.error.BookingError.BookingStatusChangedException import BookingStatusChangedException
 from schema import AbsentParams, BookingStatusChangeSchema, BookingCreateSchema, BookingAdminListSchema, BookingAdminParams, BookingAdminPatchSchema, BookingAdminSchema, BookingAdminWeekParams, BookingListSchema, BookingParams, BookingPatchSchema, BookingSchema, BookingSessionParams, BookingWeekParams, CommentSchema, NewBookingSchema, NotifyParams, PublicBookingListSchema, PublicBookingSchema, StatusSchema, UpdateParams, WorkerBookingSchema
 
 blp = Blueprint('booking', __name__, description='Control de reservas.')
@@ -122,7 +123,13 @@ def _sessionToken(request, _uuid = None) -> SessionTokenModel:
     return SessionTokenModel.query.get_or_404(id)
 
 def isWorkerSession(request, _uuid = None) -> bool:
+    """`(es peluquero, id)` de una sesión del backoffice. Los endpoints que la usan son solo del personal: cualquier otro rol (un cliente con el token de su
+    reserva, un token de admin) recibe 403 en lugar de un 500 más adelante (#270)."""
     token = _sessionToken(request, _uuid)
+    
+    if token.user_session.user not in (WORKER_ROLE, LOCAL_ROLE):
+        log("A non-staff session tried a staff-only action.", uuid=_uuid, level='WARNING')
+        abort(403, message = 'You are not allowed to do this.')
     
     return token.user_session.user == WORKER_ROLE, token.user_id
 
@@ -1202,7 +1209,7 @@ class BookingAbsentId(MethodView):
     @blp.arguments(AbsentParams, location='query')
     @blp.response(404, description='La reserva no existe.')
     @blp.response(403, description='No eres personal del local, la reserva es de otro local o (si eres peluquero) de otro peluquero.')
-    @blp.response(409, description='La reserva no está confirmada ni hecha (pendiente o cancelada), o su cita aún no ha terminado (sin `force`).')
+    @blp.response(409, description='La reserva no está confirmada ni hecha (pendiente o cancelada), su cita aún no ha terminado (sin `force`) o cambió de estado a la vez.')
     @blp.response(200, BookingStatusChangeSchema)
     @jwt_required(refresh=True)
     def put(self, params, booking_id, _uuid = None):
@@ -1228,6 +1235,9 @@ class BookingAbsentId(MethodView):
 
         try:
             return markBookingAbsent(booking, worker_id=workerId, _uuid=_uuid)
+        except BookingStatusChangedException as e:
+            log(f"Booking '{booking.id}' changed status while marking it absent.", uuid=_uuid, level='WARNING')
+            abort(409, message = str(e))
         except SQLAlchemyError as e:
             log(f"Error marking booking '{booking.id}' as absent.", uuid=_uuid, level='ERROR', error=e)
             log_exception()
@@ -1236,7 +1246,8 @@ class BookingAbsentId(MethodView):
     @log_route
     @blp.response(404, description='La reserva no existe.')
     @blp.response(403, description='No eres personal del local, la reserva es de otro local o (si eres peluquero) de otro peluquero.')
-    @blp.response(409, description='La reserva no está marcada como ausente, o su hueco ya lo ocupó otra reserva.')
+    @blp.response(409, description='La reserva no está marcada como ausente, su hueco ya lo ocupó otra reserva o cambió de estado a la vez.')
+    @blp.response(503, description='El local está saturado de reservas (no se pudo tomar el lock): reintentar.')
     @blp.response(200, BookingStatusChangeSchema)
     @jwt_required(refresh=True)
     def delete(self, booking_id, _uuid = None):
@@ -1253,6 +1264,12 @@ class BookingAbsentId(MethodView):
         except BookingsConflictException as e:
             log(f"Cannot remove the absent mark of booking '{booking.id}': the slot is taken.", uuid=_uuid, level='WARNING', error=e)
             abort(409, message = str(e))
+        except BookingStatusChangedException as e:
+            log(f"Booking '{booking.id}' changed status while removing the absent mark.", uuid=_uuid, level='WARNING')
+            abort(409, message = str(e))
+        except LocalOverloadedException as e:
+            log(f"Local overloaded while removing the absent mark of booking '{booking.id}'.", uuid=_uuid, level='ERROR', error=e)
+            abort(503, message = str(e))
         except SQLAlchemyError as e:
             log(f"Error removing the absent mark of booking '{booking.id}'.", uuid=_uuid, level='ERROR', error=e)
             log_exception()
