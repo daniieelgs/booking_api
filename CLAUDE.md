@@ -29,6 +29,7 @@ Backend de reservas multi-tenant ("locals" = negocios). Hoy hay un único client
 | Diseño del almacén de datos | `docs/warehouse.md` |
 | Contrato de la API `/stats` (dashboard, consulta, catálogo) | `docs/stats-api.md` |
 | Ensayar un despliegue sobre una réplica de la BD sin tocar producción | `docs/staging.md` |
+| Parar una API a propósito (STAGING, despliegue): mantenimiento en Uptime Kuma | `docs/uptime-kuma.md` |
 | Incidentes pasados | `docs/lessons-learned.md` |
 | Qué se registra en los logs y qué nunca (credenciales, datos personales) | `docs/logging.md` |
 
@@ -88,7 +89,7 @@ Dos servidores, mismo código, ambos sobre la **misma MariaDB (en el primario)**
 - No expongas detalles internos de errores con `DEBUG` apagado; respeta la semántica `401`/`403`/`404` de arriba; comprueba la propiedad (`local_id`) en cada recurso de un local.
 - Sin acceso a producción desde sesiones desatendidas/cloud (sin `servers.local.md` ni credenciales de `booking-db`): no pidas ni inventes credenciales. Producción, SSH y despliegues los hace el dueño o una sesión que él supervise.
 - Los agentes nunca fusionan una PR, hacen push a `master`/`develop`, despliegan, cambian ajustes del repo ni ejecutan comandos destructivos de BD/Redis sin confirmación explícita del usuario.
-- Desplegar `master` afecta a los clientes del salón: solo en horas de baja carga, fuera del horario de apertura; verifica después con `scripts/smoke_test.sh`.
+- Desplegar `master` afecta a los clientes del salón: solo en horas de baja carga, fuera del horario de apertura; verifica después con `scripts/smoke_test.sh`. Antes de parar una API, decláralo en Uptime Kuma (MCP `uptime-kuma`).
 
 ## Flujo Git (GitFlow, obligatorio para personas y agentes, en local o en cloud)
 

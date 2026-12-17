@@ -1,0 +1,6 @@
+# Dependencias de los servidores MCP locales (db_server.py y kuma_server.py): pip install -r mcp_servers/requirements.txt
+mcp>=2.3
+pymysql
+python-dotenv
+python-socketio>=5.11,<6
+websocket-client
