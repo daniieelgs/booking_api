@@ -7,7 +7,8 @@ import time
 
 import pytz
 import redis
-from db import addAndCommit, addAndFlush, beginSession, deleteAndCommit, new_session, rollback
+from db import addAndCommit, addAndFlush, beginSession, db, deleteAndCommit, new_session, rollback
+from db import commit as db_commit, flush as db_flush
 from globals import ABSENT_STATUS, CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, MAX_TIMEOUT_WAIT_BOOKING, PENDING_STATUS, SERVER_NAME, USER_ROLE, WEEK_DAYS, is_redis_test_mode, log
 from helpers.Database import create_redis_connection, delete_key_value_cache, get_key_value_cache, register_key_value_cache
 from helpers.DatetimeHelper import DATETIME_NOW, naiveToAware, now
@@ -20,6 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from helpers.error.BookingError.AlredyBookingException import AlredyBookingExceptionException
 from helpers.error.BookingError.BookingNotFoundError import BookingNotFoundException
 from helpers.error.BookingError.BookingsConflictException import BookingsConflictException
+from helpers.error.BookingError.BookingStatusChangedException import BookingStatusChangedException
 from helpers.error.BookingError.LocalUnavailableException import LocalUnavailableException
 from helpers.error.DataError.PastDateException import PastDateException
 from helpers.error.BookingError.WorkerUnavailable import WorkerUnavailableException
@@ -517,8 +519,9 @@ def pendingBooking(booking: BookingModel, comment = None, session = None, commit
     return changeBookingStatus(booking, PENDING_STATUS, comment, session = session, commit = commit)
 
 def markBookingAbsent(booking: BookingModel, worker_id=None, _uuid=None) -> BookingModel:
-    """Marca la reserva como ausente. Sin comentario ni correo: no se envía nada al cliente (#249)."""
-    changeBookingStatus(booking, ABSENT_STATUS)
+    """Marca la reserva como ausente. Sin comentario ni correo: no se envía nada al cliente (#249). Solo si sigue confirmada o hecha en el momento de
+    escribir (una cancelación concurrente gana: `BookingStatusChangedException`, #270)."""
+    changeBookingStatus(booking, ABSENT_STATUS, expected=(CONFIRMED_STATUS, DONE_STATUS))
     log("Booking marked as absent.", uuid=_uuid, event='booking.absent_marked', booking_id=booking.id, worker_id=worker_id)
     return booking
 
@@ -527,27 +530,45 @@ def unmarkBookingAbsent(booking: BookingModel, local_id: str, worker_id=None, _u
     a `C` se comprueba que nadie lo haya ocupado; si lo ocupó, `BookingsConflictException`."""
     local = LocalModel.query.get(local_id)
     if naiveToAware(booking.datetime_end, local.location) < now(local.location):
-        target = DONE_STATUS
+        changeBookingStatus(booking, DONE_STATUS, expected=(ABSENT_STATUS,))
     else:
-        target = CONFIRMED_STATUS
-        overlapping = [b for b in getBookings(local_id, booking.datetime_init, booking.datetime_end, status=[CONFIRMED_STATUS, PENDING_STATUS],
-                                              worker_id=booking.worker_id, _uuid=_uuid) if b.id != booking.id]
-        if overlapping:
-            raise BookingsConflictException(f'The worker already has another booking at that time [{overlapping[0].id}].')
-    changeBookingStatus(booking, target)
+        # Cita futura (solo se llega aquí tras un `force` de la dueña): el hueco que liberó la ausencia pudo ocupar una reserva pública. Comprobar y escribir
+        # van dentro del lock de la capa 1 (el mismo que usa el alta), así que ninguna reserva se cuela entre la comprobación y el commit (#270).
+        date = booking.datetime_init.date()
+        uuid = waitAndRegisterBooking(local_id, date, uuid=_uuid)
+        try:
+            overlapping = [b for b in getBookings(local_id, booking.datetime_init, booking.datetime_end, status=[CONFIRMED_STATUS, PENDING_STATUS],
+                                                  worker_id=booking.worker_id, _uuid=_uuid) if b.id != booking.id]
+            if overlapping:
+                raise BookingsConflictException(f'The worker already has another booking at that time [{overlapping[0].id}].')
+            changeBookingStatus(booking, CONFIRMED_STATUS, expected=(ABSENT_STATUS,))
+        finally:
+            unregisterBooking(local_id, date, uuid=uuid)
     log("Absent mark removed.", uuid=_uuid, event='booking.absent_unmarked', booking_id=booking.id, worker_id=worker_id)
     return booking
 
-def changeBookingStatus(booking, status_name, comment = None, session = None, commit = True) -> BookingModel:
+def changeBookingStatus(booking, status_name, comment = None, session = None, commit = True, expected = None) -> BookingModel:
+    """Cambia el estado. Con `expected` (nombres de estado) el cambio es condicional: un `UPDATE ... WHERE status_id IN (...)` en la propia BD, para que dos
+    peticiones simultáneas no se pisen (gana la primera; la otra recibe `BookingStatusChangedException`)."""
     try:
         found = StatusModel.query.filter_by(status=status_name).first()
         
         if not found:
             raise StatusNotFoundException(f"Status '{status_name}' was not found")
         
-        booking.status_id = found.id
-        if comment: booking.comment = comment
-        addAndCommit(booking, session = session) if commit else addAndFlush(booking, session = session)
+        if expected:
+            expected_ids = [s.id for s in StatusModel.query.filter(StatusModel.status.in_(expected)).all()]
+            changed = BookingModel.query.filter(BookingModel.id == booking.id, BookingModel.status_id.in_(expected_ids)).update(
+                {'status_id': found.id, 'datetime_updated': datetime.utcnow()}, synchronize_session=False)
+            if not changed:
+                rollback(session)
+                raise BookingStatusChangedException()
+            db_commit(session) if commit else db_flush(session)
+            (session or db.session).refresh(booking)
+        else:
+            booking.status_id = found.id
+            if comment: booking.comment = comment
+            addAndCommit(booking, session = session) if commit else addAndFlush(booking, session = session)
         log(f"Booking status changed to '{status_name}'.", event=STATUS_EVENTS.get(status_name, 'booking.status_changed'), booking_id=booking.id)
         return booking
     except SQLAlchemyError as e:
