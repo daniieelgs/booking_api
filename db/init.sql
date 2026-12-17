@@ -474,6 +474,7 @@ INSERT INTO status (id, status, name) VALUES (1, 'P', 'Pending');
 INSERT INTO status (id, status, name) VALUES (2, 'C', 'Confirmed');
 INSERT INTO status (id, status, name) VALUES (3, 'D', 'Done');
 INSERT INTO status (id, status, name) VALUES (4, 'X', 'Cancelled');
+INSERT INTO status (id, status, name) VALUES (5, 'N', 'Absent');
 
 -- Insertat datos en la tabla 'user_session'
 INSERT INTO user_session (id, user, name) VALUES (1, 'A', 'Admin');

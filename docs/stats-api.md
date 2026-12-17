@@ -52,7 +52,7 @@ Solo aparecen las secciones pedidas. Las cifras son de ejemplo; importa la forma
   "range":   { "datetime_init": "2026-01-01", "datetime_end": "2026-12-31", "bucket": "month", "worker_id": null },
   "freshness": { "warehouse_synced_at": "2026-12-12T17:05:31", "cached": false },
   "kpis": {
-    "total": 4583, "active": 4190, "cancelled": 393,
+    "total": 4600, "active": 4190, "cancelled": 393, "no_shows": 17, "no_show_rate": 0.0040, "lost_revenue": 255.00,
     "revenue": 68950.00, "avg_ticket": 16.46,
     "booked_minutes": 131400, "booked_minutes_to_date": 124300,
     "capacity_minutes": 210000, "occupancy": 0.59, "occupancy_to_date": 0.62,
@@ -81,7 +81,8 @@ Solo aparecen las secciones pedidas. Las cifras son de ejemplo; importa la forma
 
 ### Definiciones (las de la gestión actual, `private/backend-necesidades-gestion.md` §5.3)
 
-- **Activa:** estado distinto de `X`. Todo cuenta solo reservas activas salvo `total`, `cancelled` y `statuses`, que cuentan todas.
+- **Activa:** estado distinto de `X` (cancelada) y `N` (ausente). Todo cuenta solo reservas activas salvo `total`, `cancelled`, `no_shows`, `lost_revenue` y `statuses`, que cuentan todas.
+- **Ausencias (#249):** `no_shows` = reservas en estado `N`; `no_show_rate` = `no_shows / (active + no_shows)` (`null` sin reservas; las reservas futuras entran en `active`, así que un rango que llegue al futuro diluye la tasa: para una tasa limpia pide un rango ya pasado o usa `reminders.no_show_by_consent`, que solo mira citas pasadas); `lost_revenue` = precio de los servicios de las ausentes. Una ausencia **no** suma a `revenue`, a la ocupación, a las series, horas, servicios ni a las visitas de un cliente. `total = active + cancelled + no_shows`; `statuses` incluye la clave `N`.
 - **Periodo:** una reserva pertenece al rango por `datetime_init`, no por solape.
 - **`revenue`:** suma de precios de los servicios de las activas, con el precio **congelado** al cerrar la reserva. **`avg_ticket`** = ingresos / reservas activas (`0` si no hay).
 - **`occupancy`:** `booked_minutes / capacity_minutes`, con `capacity_minutes` = horario de apertura menos días cerrados, por peluquero (`sum_capacity_day`). `null` si la capacidad es `0`. `occupancy_to_date` usa solo hasta hoy, para año y total.
@@ -92,7 +93,7 @@ Solo aparecen las secciones pedidas. Las cifras son de ejemplo; importa la forma
 - **`workers`:** `id` `0` = sin asignar (`name` `null`). El nombre es del empleado, no del cliente.
 - **`top_clients`:** los 8 con más reservas (a igualdad, más ingresos). Se calcula desde `fact_booking` (por `client_ref`). `client` **no guarda nombre**: el nombre se lee de `booking.client_name` de la última reserva de cada uno de esos 8 clientes (`WHERE client_id IN (...)`, uniendo con `client.local_id` para comprobar la pertenencia). Es la **única lectura de la base operacional** de toda la API y solo ocurre si se pide `top_clients`. Un cliente sin reservas ya borradas por retención sale como `"Cliente anonimizado"` y **no se devuelve ningún identificador, teléfono ni email**. `last_day` es la fecha (no la hora) de su última reserva activa.
 - **`service_pairs`:** los 10 pares más frecuentes.
-- **`reminders`:** `by_channel[].statuses` son los estados de `reminder_status` presentes (el catálogo puede crecer sin cambiar el contrato); `consent` cuenta reservas activas: `unknown` incluye las que no tienen respuesta.
+- **`reminders`:** `by_channel[].statuses` son los estados de `reminder_status` presentes (el catálogo puede crecer sin cambiar el contrato); `no_show_by_consent` (`accepted`/`rejected`/`unknown` → `bookings`, `no_shows`, `rate`) compara la tasa de ausencias de las citas ya pasadas (confirmadas, hechas o ausentes) según la casilla de recordatorios; `consent` cuenta reservas activas: `unknown` incluye las que no tienen respuesta.
 - **Filtro `worker_id`:** las secciones que no tienen resumen por peluquero (`statuses`, `hours`, `kpis` de clientes, `service_pairs`, `reminders`) se calculan sobre `fact_booking` acotado al rango y al local; sin filtro salen de los resúmenes.
 - **Parámetros de query desconocidos** se ignoran (comportamiento estándar de webargs en toda la API); los valores no válidos de los conocidos dan `422`.
 - **`lead_days_avg`:** media de `datetime_init − datetime_created` en días, solo donde la creación es anterior al inicio.

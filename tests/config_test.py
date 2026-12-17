@@ -3,7 +3,7 @@ import shutil
 import traceback
 from access import Access
 from default_config import DefaultConfig
-from globals import ADMIN_IDENTITY, ADMIN_ROLE, CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, JWT_ALGORITHM, LOCAL_ROLE, PENDING_STATUS, SECRET_JWT, TEST_DATABASE_URI, USER_ROLE, WEEK_DAYS
+from globals import ABSENT_STATUS, ADMIN_IDENTITY, ADMIN_ROLE, CANCELLED_STATUS, CONFIRMED_STATUS, DONE_STATUS, JWT_ALGORITHM, LOCAL_ROLE, PENDING_STATUS, SECRET_JWT, TEST_DATABASE_URI, USER_ROLE, WEEK_DAYS
 from models.status import StatusModel
 from models.user_session import UserSessionModel
 from app import db as default_db
@@ -66,6 +66,10 @@ class ConfigTest(DefaultConfig):
             {
                 "status": CANCELLED_STATUS,
                 "name": "Cancelled"
+            },
+            {
+                "status": ABSENT_STATUS,
+                "name": "Absent"
             }
         ]
 

@@ -10,3 +10,4 @@ reminders-M5-unsubscribe-link.sql
 reminders-M6-excluded-phone.sql
 warehouse-M2-booking-indexes.sql
 warehouse-M1-schema.sql
+bookings-M1-absent-status.sql

@@ -93,6 +93,8 @@ Nombre `dominio.accion[.resultado]`. Un evento nuevo se añade a `helpers/LogEve
 | `booking.pending` | La reserva pasa a pendiente. |
 | `booking.status_changed` | La reserva cambia a un estado sin evento propio. |
 | `booking.done` | La reserva se marca como hecha porque su hora de fin ya pasó. |
+| `booking.absent_marked` | Una reserva se marca como ausente (el cliente no se presentó). Datos: `worker_id` de quien la marca (`null` = la dueña), sin datos personales. |
+| `booking.absent_unmarked` | Se deshace la marca de ausente (vuelve a confirmada o hecha). Datos: `worker_id` de quien lo deshace. |
 | `booking.slot_conflict` | No se pudo reservar el hueco (data: layer=redis_lock|database). |
 | `booking.lock_wait` | El local está ocupado y se reintenta el candado de reservas (solo DEBUG). |
 | `booking.lock_timeout` | El local siguió ocupado hasta agotar el tiempo de espera del candado. |
