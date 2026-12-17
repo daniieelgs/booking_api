@@ -1,4 +1,3 @@
-import ipaddress
 
 import jwt
 from flask import Response, request
@@ -45,13 +44,7 @@ def _enqueue(local_id, kind, email, phone, _uuid):
     return send_privacy_link.delay(local_id, kind, email, phone=phone, _uuid=_uuid)
 
 
-def _ip_key(ip):
-    """IPv4 tal cual; IPv6 agrupada por /64 (un atacante con un bloque /64 tiene miles de millones de direcciones)."""
-    try:
-        address = ipaddress.ip_address(ip)
-    except ValueError:
-        return ip or '-'
-    return str(ipaddress.ip_network(f'{address}/64', strict=False)) if address.version == 6 else str(address)
+_ip_key = RateLimit.ip_key  # alias: lo usan los tests
 
 
 def request_link(kind, body, _uuid):

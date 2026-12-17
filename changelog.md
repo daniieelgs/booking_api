@@ -1,6 +1,12 @@
 
 # Endpoint changelog
 
+- **Límites de peticiones y protección anti-abuso** (#204; v1.9.0; todo apagado por defecto, ver `docs/rate-limits.md`) :
+    1. **Nuevo `429 Too Many Requests` con cabecera `Retry-After` (segundos)** en cualquier endpoint, solo si el servidor tiene `RATE_LIMIT_MODE=enforce`: límite por IP en lecturas (240/min), escrituras (30/min) y en `POST /booking/local/{id}` (20/h). **Los dos frontends deben tratarlo** (avisar y reintentar tras `Retry-After`) antes de que se active; `Retry-After` va en `expose_headers` de CORS.
+    2. `POST /booking/local/{id}` puede responder **`409`** («There are too many active bookings for this phone or email...») si el teléfono o el correo ya tienen `BOOKING_MAX_ACTIVE_PER_CONTACT` reservas pendientes o confirmadas sin terminar (0 = apagado).
+    3. `GET /booking/local/{id}`, `/week` y `/month`: rango máximo de **62 días** (`422` si se supera); `days` de `/week` debe ser un entero de 1 a 31 (`400`/`422` si no; antes, indicarlo daba un `500`). Los listados del personal (`/booking/all...`) no tienen tope de rango, y `days` ahora funciona también en ellos.
+    4. `/stats/*`: `429` si un mismo local pasa de 120 consultas por minuto (siempre activo).
+
 - **PATCH | api/v1/booking/{booking_id}** (#278; v1.8.2): con un id que no existe devuelve `404` (antes `500`), como `PUT`.
 
 - **Endpoints de reservas del backoffice** (endurecimiento, #270; v1.8.1; sin cambios de contrato en el uso normal) :

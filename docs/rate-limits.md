@@ -1,0 +1,76 @@
+# Límites de peticiones y protección anti-abuso
+
+Qué protege la API de un script que la sature o llene la agenda de reservas falsas (#204), cómo activarlo sin riesgo y qué vigilar. Todo es configurable por entorno
+(`globals.py`, `.env.example`) y **está apagado por defecto**: desplegar el código no cambia nada hasta activarlo.
+
+## Qué hay
+
+| Protección | Dónde | Por defecto | Respuesta |
+|---|---|---|---|
+| Límite por IP en lecturas y escrituras públicas | `helpers/RequestLimits.py` (gancho `before_request`) | `RATE_LIMIT_MODE=off` | `429` + `Retry-After` |
+| Límite por IP, más estricto, en la reserva pública (`POST /booking/local/{id}`) | igual | 20 por hora | `429` + `Retry-After` |
+| Tope de reservas activas por teléfono y por correo en la reserva pública | `helpers/ContactLimits.py` | `BOOKING_MAX_ACTIVE_PER_CONTACT=0` (apagado) | `409` |
+| Rango máximo de fechas en las lecturas públicas de reservas | `helpers/DataController.py` | 62 días (`PUBLIC_BOOKING_RANGE_MAX_DAYS`) | `422` |
+| Límite por sesión en `/stats/*` (ya no depende de la IP del salón) | `resources/stats.py` | 120 por minuto (`RATE_LIMIT_STATS_PER_MINUTE`), siempre activo | `429` |
+
+Ya existían, y no cambian: los límites de los endpoints de privacidad (`docs/privacy-requests.md`) y el del buscador de clientes (`docs/client-search.md`).
+
+## Límite por IP (`RATE_LIMIT_MODE`)
+
+Cubos, todos por IP (las IPv6 se agrupan por /64) y con ventana fija en Redis:
+
+| Cubo | Qué entra | Límite (variable) | Ventana |
+|---|---|---|---|
+| `read` | `GET`/`HEAD` | 240 (`RATE_LIMIT_PUBLIC_READ_PER_MINUTE`) | 1 min |
+| `write` | `POST`/`PUT`/`PATCH`/`DELETE` | 30 (`RATE_LIMIT_PUBLIC_WRITE_PER_MINUTE`) | 1 min |
+| `booking-create` | `POST /booking/local/{id}` | 20 (`RATE_LIMIT_BOOKING_CREATE_PER_HOUR`) | 1 h |
+| `files` | `/public/...` (imágenes) | 1200 (`RATE_LIMIT_FILES_PER_MINUTE`) | 1 min |
+
+- Con cabecera `Authorization`, `read` y `write` usan otro cubo con el límite multiplicado por `RATE_LIMIT_AUTH_FACTOR` (5): el personal del salón comparte IP, pero la
+  cabecera no demuestra nada (los endpoints públicos la ignoran), así que añadirla no quita el límite. `booking-create` no distingue la cabecera.
+- Exentos: `/health`, `/version`, la documentación de OpenAPI, `OPTIONS` (CORS) y `/api/v1/privacy/` (límites propios). Un límite en `0` desactiva su cubo.
+- Si Redis falla, **deja pasar** y registra `ratelimit.unavailable_open`: las lecturas públicas no se caen por el limitador.
+- El `429` lleva `Retry-After` (segundos); está en `expose_headers` de CORS para que el frontend pueda leerlo.
+
+### Activarlo (en este orden)
+
+1. **Comprobar la IP del cliente.** Detrás de un proxy inverso (el secundario), `TRUSTED_PROXIES` debe ser el número de proxies de confianza; si no, todos los clientes
+   parecen venir del proxy y comparten cubo. Mira `ip` en las líneas `http.request`: debe ser la del cliente, no la del proxy.
+2. **Modo `log`** unos días (`RATE_LIMIT_MODE=log`, reinicio de `web`): cuenta y registra `ratelimit.would_limit` (una línea por IP, cubo y minuto) sin bloquear a nadie.
+   Si salen IPs legítimas (redes móviles con una IP compartida por muchos usuarios, o la del propio salón), sube el límite de ese cubo antes de pasar a `enforce`.
+3. **Modo `enforce`** (`RATE_LIMIT_MODE=enforce`): responde `429`. **El frontend debe tratar el `429`** (mensaje «inténtalo de nuevo en unos segundos» y respetar `Retry-After`)
+   antes de activarlo.
+4. Para apagarlo: `RATE_LIMIT_MODE=off` y reiniciar `web`. Un valor desconocido equivale a `off`.
+
+## Tope de reservas activas por contacto (`BOOKING_MAX_ACTIVE_PER_CONTACT`)
+
+Solo en la reserva **pública**: si el teléfono (normalizado, la misma identidad `client` de los recordatorios) o el correo (sin distinguir mayúsculas) ya tienen ese número
+de reservas **pendientes o confirmadas que aún no han terminado** en el local, la nueva se rechaza con `409` y un mensaje genérico (que no dice cuál de los dos coincidió).
+El personal del local no tiene este tope. Valor orientativo: 5 (una familia que reserva junta cabe). `0` = apagado.
+
+Es un tope blando: dos peticiones simultáneas del mismo contacto pueden pasarse por una. El solape de un mismo peluquero no depende de esto (lock + BD).
+Un tercero que conozca un teléfono o correo podría comprobar si ya llega al tope probando a reservar: dato de poco valor, y es el mismo número que se podría ocupar.
+
+## Rango de fechas en las lecturas públicas
+
+`GET /booking/local/{id}`, `/week` y `/month` aceptan como máximo `PUBLIC_BOOKING_RANGE_MAX_DAYS` días (62) entre el inicio y el final: más es `422`. `days` (semana) se
+valida como entero de 1 a 31 (antes, indicarlo daba un `500`). Los listados del personal (`/booking/all...`) no tienen tope: la dueña consulta el historial.
+
+## Anti-bots
+
+Un campo trampa o un captcha en el formulario de reserva **no está implementado**: necesita cambios en la web y decidir el proveedor (el captcha envía datos a un tercero y
+afecta al texto legal). Con los límites anteriores un script queda acotado; queda a valorar con el dueño si hace falta más.
+
+## Datos personales
+
+- Las respuestas públicas de reservas solo llevan `id`, `datetime_init`, `datetime_end` y el peluquero (nombre, imagen): nunca nombre, teléfono ni correo del cliente
+  (`PublicBookingSchema`; hay tests).
+- El log de peticiones (`http.request`) no guarda cuerpos, solo ruta, estado, duración e IP; los mensajes de error se redactan (`docs/logging.md`). Un test rechaza una
+  reserva por el tope de contacto y comprueba que ni el nombre, ni el correo, ni el teléfono llegan a ninguna línea de log.
+- El limitador guarda las claves con SHA-256 truncado, nunca la IP en claro, y caducan con su ventana.
+
+## Qué vigilar
+
+- `ratelimit.limited` / `ratelimit.would_limit` en los logs: ¿IPs legítimas?, ¿picos a ciertas horas?
+- `ratelimit.unavailable_open`: Redis no responde al limitador.
+- `429` en `http.request` (telemetría, `docs/telemetry.md`): si suben justo tras un anuncio o un pico, sube el límite.

@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 import globals as g
 from globals import LOCAL_ROLE, log
-from helpers import Stats, StatsCache
+from helpers import RateLimit, Stats, StatsCache
 from helpers.error.StatsError.InvalidStatsRequestException import InvalidStatsRequestException
 from helpers.error.StatsError.StatsUnavailableException import StatsUnavailableException
 from helpers.LoggingMiddleware import log_route
@@ -32,6 +32,12 @@ def _owner_local(_uuid=None) -> LocalModel:
     if local is None or token is None or token.user_session.user != LOCAL_ROLE:
         log('Statistics refused: the session is not a local owner.', uuid=_uuid, level='WARNING', event='app.message')
         abort(403, message='You are not allowed to see the statistics.')
+    # Límite por sesión de local, no por IP (el salón comparte IP). Protege el Redis compartido con la cola de emails de un token que varíe filtros para llenar la caché (#265, #204).
+    if g.RATE_LIMIT_STATS_PER_MINUTE > 0:
+        verdict = RateLimit.hit('stats', local.id, g.RATE_LIMIT_STATS_PER_MINUTE, 60, fail_open=True)
+        if not verdict.allowed:
+            log('Statistics rate-limited.', uuid=_uuid, level='WARNING', event='ratelimit.limited', bucket='stats', local_id=local.id, retry_after=verdict.retry_after)
+            abort(429, message='Demasiadas consultas seguidas. Espera unos segundos.', headers={'Retry-After': str(verdict.retry_after)})
     return local
 
 
@@ -103,6 +109,7 @@ class StatsDashboard(MethodView):
     @blp.response(403, description='La sesión no es de un local (peluquero, admin) o no tiene permiso.')
     @blp.response(404, description='El peluquero no existe en el local.')
     @blp.response(422, description='Fecha, rango, sección o parámetro no válidos.')
+    @blp.response(429, description='Demasiadas consultas seguidas del local (`RATE_LIMIT_STATS_PER_MINUTE`); lleva `Retry-After`.')
     @blp.response(503, description='El almacén de datos está apagado o no responde.')
     @blp.response(200, StatsDashboardSchema)
     @jwt_required(refresh=True)

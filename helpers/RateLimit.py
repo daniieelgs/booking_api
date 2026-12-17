@@ -1,10 +1,11 @@
-"""Limitador de peticiones por ventana fija sobre Redis (#204 lo generalizará; hoy solo lo usan los endpoints de privacidad, #223 y #224).
+"""Limitador de peticiones por ventana fija sobre Redis (#204): los endpoints de privacidad, el buscador de clientes, `/stats` y `helpers/RequestLimits.py`.
 
 `hit(bucket, key, limit, window_seconds)` cuenta una petición y dice si se pasó el límite. La clave se guarda con un HMAC, nunca con la IP ni el correo en claro
 más allá de la ventana. Si Redis falla, **se rechaza** (falla cerrado): estos endpoints envían correos, así que sin límite serían un cañón de correo contra un tercero.
 En modo de pruebas sin Redis (`REDIS_TEST_MODE`) se usa un contador en memoria del proceso.
 """
 import hashlib
+import ipaddress
 import threading
 import time
 from dataclasses import dataclass
@@ -26,6 +27,15 @@ class Verdict:
 
 def _digest(bucket: str, key: str) -> str:
     return f'ratelimit:{bucket}:{hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]}'
+
+
+def ip_key(ip):
+    """IPv4 tal cual; IPv6 agrupada por /64 (un atacante con un bloque /64 tiene miles de millones de direcciones)."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip or '-'
+    return str(ipaddress.ip_network(f'{address}/64', strict=False)) if address.version == 6 else str(address)
 
 
 def reset_memory():
