@@ -36,4 +36,4 @@ class PrivacyRequestModel(db.Model):
     datetime_created = db.Column(db.DateTime, nullable=False)  # UTC
     datetime_expires = db.Column(db.DateTime, nullable=True)  # UTC; NULL si no hay enlace
     datetime_completed = db.Column(db.DateTime, nullable=True)  # UTC
-    admin_token_id = db.Column(db.Integer, nullable=True)  # `session_token.id` del administrador que lo hizo (canal `admin`); sin FK: el token se purga antes que este registro
+    admin_token_id = db.Column(db.String(32), nullable=True)  # `session_token.id` del administrador que lo hizo (canal `admin`); sin FK: el token se purga antes que este registro

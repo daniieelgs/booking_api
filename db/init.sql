@@ -334,7 +334,7 @@ CREATE TABLE privacy_request (
     datetime_created DATETIME NOT NULL,
     datetime_expires DATETIME NULL,
     datetime_completed DATETIME NULL,
-    admin_token_id INT NULL,
+    admin_token_id CHAR(32) NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_privacy_request_token (token_hash),
     KEY ix_privacy_request_identifier (local_id, identifier_hmac),
