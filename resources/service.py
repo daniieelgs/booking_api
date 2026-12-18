@@ -1,5 +1,6 @@
 
 from flask_jwt_extended import get_jwt_identity, jwt_required
+from helpers.security import ownerOnly
 from flask_smorest import Blueprint, abort
 from flask.views import MethodView
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError
@@ -64,6 +65,7 @@ class ServiceById(MethodView):
     @blp.response(409, description='El servicio ya existe, el servicio tiene reservas con trabajadores en diferentes grupos de trabajo, lLa nueva duración no es compatible con las reservas o el servicio tiene reservas.')
     @blp.response(200, ServiceWorkGroup)
     @jwt_required(refresh=True)
+    @ownerOnly
     def put(self, params, service_data, service_id):
         """
         Actualiza los datos del servicio.
@@ -127,6 +129,7 @@ class ServiceById(MethodView):
     @blp.response(403, description='No tienes permisos para eliminar este servicio.')
     @blp.response(204, description='El servicio ha sido eliminado.')
     @jwt_required(fresh=True)
+    @ownerOnly
     def delete(self, params, service_id):
         """
         Elimina un servicio identificado por ID. Requiere token de acceso.
@@ -166,6 +169,7 @@ class Service(MethodView):
     @blp.response(404, description='El grupo de trabajo no existe o el grupo de trabajo no pertenece al local.')
     @blp.response(201, ServiceWorkGroup)
     @jwt_required(refresh=True)
+    @ownerOnly
     def post(self, service_data):
         """
         Crea un nuevo servicio.
@@ -201,6 +205,7 @@ class Service(MethodView):
     @blp.response(404, description='El local no existe.')
     @blp.response(204, description='Servicios eliminados.')
     @jwt_required(fresh=True)
+    @ownerOnly
     def delete(self):
         """
         Elimina todos los servicios de un local. Requiere token de acceso.

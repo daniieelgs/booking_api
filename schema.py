@@ -138,6 +138,8 @@ class LocalTokensSchema(Schema):
     access_token = fields.Str(required=False, dump_only=True)
     refresh_token = fields.Str(required=False, dump_only=True)
     local = fields.Nested(LocalSchema(), dump_only=True)
+    role = fields.Str(required=False, dump_only=True, metadata={'description': "Rol de la sesión: 'L' dueña del local, 'W' peluquero. Solo en el login."})
+    worker_id = fields.Int(required=False, dump_only=True, allow_none=True, metadata={'description': 'Id del peluquero de la sesión; null para la dueña. Solo en el login.'})
     warnings = fields.List(fields.Str(), required=False, dump_only=True)
     
 class LoginLocalSchema(Schema):

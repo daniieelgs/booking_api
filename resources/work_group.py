@@ -8,6 +8,7 @@ from models.local import LocalModel
 from schema import DeleteParams, PublicWorkGroupWorkerListSchema, PublicWorkGroupWorkerSchema, WorkGroupListSchema, WorkGroupSchema, WorkGroupServiceListSchema, WorkGroupServiceSchema, WorkGroupWorkerListSchema, WorkGroupWorkerSchema
 from db import db, addAndCommit, deleteAndCommit, rollback
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from helpers.security import ownerOnly
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 from datetime import datetime
 
@@ -80,6 +81,7 @@ class WorkGroup(MethodView):
     @blp.response(409, description='El nombre ya está en uso.')
     @blp.response(201, WorkGroupSchema)
     @jwt_required(refresh=True)
+    @ownerOnly
     def post(self, work_group_data):
         """
         Crea un nuevo grupo de trabajo en el local identificado con el token de refresco.
@@ -160,6 +162,7 @@ class WorkGroupByID(MethodView):
     @blp.response(409, description='El nombre ya está en uso.')
     @blp.response(200, WorkGroupSchema)
     @jwt_required(refresh=True)
+    @ownerOnly
     def put(self, work_group_data, work_group_id):
         """
         Actualiza los datos de un grupo de trabajo identificado por ID.
@@ -189,6 +192,7 @@ class WorkGroupByID(MethodView):
     @blp.response(409, description='El grupo de trabajo tiene trabajadores o reservas.')
     @blp.response(204, description='El grupo de trabajo ha sido eliminado.')
     @jwt_required(fresh=True)
+    @ownerOnly
     def delete(self, params, work_group_id):
         """
         Elimina un grupo de trabajo identificado por ID. Requiere token de acceso.
