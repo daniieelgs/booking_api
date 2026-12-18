@@ -64,8 +64,8 @@ def request_link(kind, body, _uuid):
         channel, value = normalize_identifier(email=body.get('email'))
     except ValueError as e:
         abort(422, message=str(e))
-    if not g.PRIVACY_HMAC_KEY or not g.PRIVACY_PAGE_URL:
-        log('Privacy requests are enabled but PRIVACY_HMAC_KEY or PRIVACY_PAGE_URL is missing.', uuid=_uuid, level='ERROR', event='privacy.not_configured')
+    if not g.PRIVACY_HMAC_KEY:  # la página de cada local se comprueba en la tarea, sin delatar qué locales la tienen (#297)
+        log('Privacy requests are enabled but PRIVACY_HMAC_KEY is missing.', uuid=_uuid, level='ERROR', event='privacy.not_configured')
         abort(503, message='Este servicio no está disponible ahora mismo.')
     # Por IP se rechaza con 429. Por correo **no**: un 429 lo podría provocar un tercero para impedir que el titular ejerza su derecho, y delataría el correo. El límite
     # por correo (sin el local, para que no se evada variándolo) se aplica en silencio: pasado el cupo no se encola nada y la respuesta sigue siendo la misma 202.

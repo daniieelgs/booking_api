@@ -19,6 +19,7 @@ from helpers.Privacy import KIND_ACCESS, RESOLVERS
 from helpers.PrivacyDelivery import render_email
 from models.booking import BookingModel
 from models.client import ClientModel
+from models.local_settings import LocalSettingsModel
 from models.blocked_email import BlockedEmailModel
 from models.privacy_request import PrivacyRequestModel
 from models.reminder_consent import ReminderConsentModel
@@ -45,11 +46,12 @@ class PrivacyCase(TestCase):
         self.other_local_id = self.a.locals[1] if len(self.a.locals) > 1 else None
         self.service = self.a.services[0]['id']
         self.worker = self.a.workers[0]['id']
-        for name, value in (('PRIVACY_PUBLIC_ENABLED', True), ('PRIVACY_HMAC_KEY', 'k' * 32), ('PRIVACY_PAGE_URL', PAGE), ('PRIVACY_LINK_TTL_HOURS', 72),
+        for name, value in (('PRIVACY_PUBLIC_ENABLED', True), ('PRIVACY_HMAC_KEY', 'k' * 32), ('PRIVACY_LINK_TTL_HOURS', 72),
                             ('PRIVACY_RATE_IP_PER_HOUR', 100), ('PRIVACY_RATE_ID_PER_DAY', 100)):
             patcher = mock.patch.object(g, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.set_pages(self.local_id, PAGE, PAGE)
         sender = mock.patch('helpers.PrivacyDelivery.mail_local_sender', return_value=True)
         self.sent = sender.start()
         self.addCleanup(sender.stop)
@@ -62,6 +64,11 @@ class PrivacyCase(TestCase):
         config_test.drop(self.locals)
 
     # ---- ayudas ----
+
+    def set_pages(self, local_id, access, erasure):
+        settings = LocalSettingsModel.query.filter_by(local_id=local_id).first()
+        settings.privacy_access_url, settings.privacy_erasure_url = access, erasure
+        db.session.commit()
 
     def add_booking(self, email=EMAIL, phone='600111222', name='Maria Lopez', comment='Con prisa', local_id=None, client_id=None, day=datetime.date(2030, 6, 20), hour=10, status='D'):
         init = datetime.datetime.combine(day, datetime.time(hour))
@@ -161,10 +168,55 @@ class TestPublicRequest(PrivacyCase):
 
     def test_without_configuration_it_answers_503_and_sends_nothing(self):
         self.add_booking()
-        for name in ('PRIVACY_HMAC_KEY', 'PRIVACY_PAGE_URL'):
-            with self.subTest(missing=name), mock.patch.object(g, name, ''):
-                self.assertEqual(self.ask().status_code, 503)
+        with mock.patch.object(g, 'PRIVACY_HMAC_KEY', ''):
+            self.assertEqual(self.ask().status_code, 503)
         self.assertEqual(self.sent.call_count, 0)
+
+    def test_a_local_without_its_page_sends_nothing_and_answers_the_same_202(self):
+        from helpers.PrivacyDelivery import process_link_request
+        self.add_booking()
+        self.set_pages(self.local_id, None, None)
+        answer = self.ask()
+        self.assertEqual(answer.status_code, 202)
+        self.assertEqual(process_link_request(self.local_id, KIND_ACCESS, EMAIL), 'not_configured')
+        self.assertEqual(self.sent.call_count, 0)
+        self.assertEqual(PrivacyRequestModel.query.count(), 0)  # ni siquiera se registra la solicitud
+
+    def test_the_local_email_page_is_used_with_its_title_as_subject_and_escaped_values(self):
+        from helpers.PrivacyDelivery import process_link_request
+        self.add_booking()
+        template = '<html><head><title>Tus datos &amp; mas</title></head><body>{local_name}|{ttl_hours}|{contact_email}|<a href="{link}">x</a></body></html>'
+        with mock.patch('helpers.PrivacyDelivery.load_local_page', return_value=template):
+            self.assertEqual(process_link_request(self.local_id, KIND_ACCESS, EMAIL), 'sent')
+        args = self.sent.call_args.args
+        self.assertEqual(args[2], 'Tus datos & mas')  # el asunto es el <title>
+        self.assertIn('|72|', args[3])
+        self.assertIn('<a href="https://example.test/privacidad#kind=access&amp;token=', args[3])
+        self.assertNotIn('{link}', args[3])
+
+    def test_a_local_page_without_the_link_marker_falls_back_to_the_default_email(self):
+        from helpers.PrivacyDelivery import process_link_request
+        self.add_booking()
+        with mock.patch('helpers.PrivacyDelivery.load_local_page', return_value='<html><title>x</title>sin enlace</html>'):
+            self.assertEqual(process_link_request(self.local_id, KIND_ACCESS, EMAIL), 'sent')
+        args = self.sent.call_args.args
+        self.assertEqual(args[2], 'Tu solicitud de acceso a tus datos personales')
+        self.assertIn('#kind=access&amp;token=', args[3])
+
+    def test_without_a_local_page_the_default_email_is_sent(self):
+        from helpers.PrivacyDelivery import load_local_page
+        self.assertIsNone(load_local_page(self.local_id, KIND_ACCESS))
+
+    def test_each_kind_uses_its_own_page_of_the_local(self):
+        from helpers.PrivacyDelivery import process_link_request
+        self.add_booking()
+        self.set_pages(self.local_id, 'https://sublime.test/descargar', 'https://sublime.test/eliminar')
+        self.assertEqual(process_link_request(self.local_id, KIND_ACCESS, EMAIL), 'sent')
+        with mock.patch.object(Privacy, 'LINK_COOLDOWN_MINUTES', 0):
+            self.assertEqual(process_link_request(self.local_id, 'erasure', EMAIL), 'sent')
+        bodies = [call.args[3] for call in self.sent.call_args_list]
+        self.assertIn('https://sublime.test/descargar#kind=access&amp;token=', bodies[0])
+        self.assertIn('https://sublime.test/eliminar#kind=erasure&amp;token=', bodies[1])
 
     def test_the_address_limit_is_silent_and_the_answer_stays_the_same(self):
         self.add_booking()

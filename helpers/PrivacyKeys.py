@@ -11,7 +11,7 @@ _ASCII_LOWER = {ord(c): ord(c.lower()) for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'}
 
 
 class PrivacyConfigError(Exception):
-    """Falta `PRIVACY_HMAC_KEY` o `PRIVACY_PAGE_URL`: no se registra ni se envía nada."""
+    """Falta `PRIVACY_HMAC_KEY`: no se registra ni se envía nada."""
 
 
 def fold_email(raw) -> str:

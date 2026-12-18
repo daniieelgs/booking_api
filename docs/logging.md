@@ -126,7 +126,7 @@ Nombre `dominio.accion[.resultado]`. Un evento nuevo se añade a `helpers/LogEve
 | `privacy.link_failed` | No se pudo enviar el enlace; queda inutilizado y la tarea reintenta (data: kind, request_id). |
 | `privacy.rate_limited` | Solicitud rechazada por el límite de peticiones (data: kind, bucket=privacy-ip\|privacy-id). |
 | `privacy.rate_limit_unavailable` | El limitador no pudo hablar con Redis: se rechaza la solicitud. |
-| `privacy.not_configured` | Las solicitudes públicas están activas pero faltan PRIVACY_HMAC_KEY o PRIVACY_PAGE_URL. |
+| `privacy.not_configured` | Las solicitudes públicas están activas pero falta PRIVACY_HMAC_KEY, o un local pidió un enlace sin tener configurada su página de privacidad (data: local_id, kind). |
 | `privacy.link_unreadable` | Un enlace no se pudo descifrar (¿CRYPTO_KEY cambiada?): se trata como inválido (data: request_id). |
 | `privacy.erasure_done` | Se suprimieron los datos de una persona (data: bookings, cancelled_future, clients, blocklist_pseudonymized, excluded_phones, notices_failed, warehouse). |
 | `privacy.erasure_notice_failed` | No se pudo enviar el aviso de cancelación de una reserva futura suprimida; la supresión sigue (data: booking_id). |

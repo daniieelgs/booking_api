@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.9.1'
+VERSION = '1.9.2'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -424,7 +424,6 @@ RETENTION_BOOKING_MONTHS_MAX = int(os.getenv('RETENTION_BOOKING_MONTHS_MAX', 36)
 PRIVACY_PUBLIC_ENABLED = os.getenv('PRIVACY_PUBLIC_ENABLED', '0').strip().lower() in ('1', 'true', 'yes')
 PRIVACY_LINK_TTL_HOURS = int(os.getenv('PRIVACY_LINK_TTL_HOURS', 72))  # vida del enlace de un solo uso (decisión del 13/12/2026)
 PRIVACY_HMAC_KEY = os.getenv('PRIVACY_HMAC_KEY', '')  # clave del HMAC del identificador en el registro de solicitudes; sin ella no se registra ni se envía nada
-PRIVACY_PAGE_URL = os.getenv('PRIVACY_PAGE_URL', '')  # página del frontend que recibe el enlace (`?token=...`); sin ella no se envía nada
 PRIVACY_RATE_IP_PER_HOUR = int(os.getenv('PRIVACY_RATE_IP_PER_HOUR', 10))  # solicitudes públicas por IP y hora
 # Límites de peticiones y protección anti-abuso (#204, docs/rate-limits.md). Apagado por defecto: primero `log` (cuenta sin bloquear), luego `enforce`.
 RATE_LIMIT_MODE = os.getenv('RATE_LIMIT_MODE', 'off').strip().lower()  # off | log | enforce
