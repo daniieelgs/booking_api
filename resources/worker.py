@@ -11,6 +11,7 @@ from models.worker import WorkerModel
 from schema import DeleteParams, PublicWorkerListSchema, PublicWorkerSchema, PublicWorkerWorkGroupSchema, PublicWorkerWorkListGroupSchema, UpdateParams, WorkerListSchema, WorkerSchema, WorkerWorkGroupSchema
 from db import addAndCommit, deleteAndCommit, rollback
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from helpers.security import ownerOnly
 from sqlalchemy.exc import SQLAlchemyError
 
 from globals import log_exception
@@ -70,6 +71,7 @@ class Worker(MethodView):
     @blp.response(404, description='El local no existe, os grupos de trabajo no fueron encontrados o no pertenecen al local de la sesión.')
     @blp.response(201, WorkerWorkGroupSchema)
     @jwt_required(refresh=True)
+    @ownerOnly
     def post(self, worker_data):
         """
         Crea un nuevo trabajador y lo asocia a los grupos de trabajo.
@@ -177,6 +179,7 @@ class PublicWorkerByID(MethodView):
     @blp.response(403, description='No tienes permiso para actualizar este trabajador.')
     @blp.response(200, WorkerWorkGroupSchema)
     @jwt_required(refresh=True)
+    @ownerOnly
     def put(self, params, worker_data, worker_id):
         """
         Actualiza un trabajador y lo asocia a los grupos de trabajo.
@@ -239,6 +242,7 @@ class PublicWorkerByID(MethodView):
     @blp.response(403, description='No tienes permiso para eliminar este trabajador.')
     @blp.response(204, description='El trabajador ha sido eliminado.')
     @jwt_required(fresh=True)
+    @ownerOnly
     def delete(self, params, worker_id):
         """
         Elimina un trabajador identificado por ID. Requiere token de acceso.
