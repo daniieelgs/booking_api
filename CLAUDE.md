@@ -115,6 +115,5 @@ Mismas reglas, sin un flujo más ligero. Cloud trae Python 3.13 pero los require
 
 ## Agentes y skills
 
-- Agentes (`.claude/agents/`): `booking-api-ops` (app + producción), `test-engineer` (QA), `scrum-master` (backlog/ramas/PR/hotfixes en GitHub), `security-reviewer` (revisión de seguridad de solo lectura), `docs-keeper` (documentación).
-- Skills (`.claude/skills/`): `backlog` (Issues/etiquetas/tablero de GitHub), `write-tests` (convenciones de tests por nivel), `test-bug-report` (ejecuta todos los niveles, analiza fallos y publica bugs al backlog), `new-endpoint` (checklist + plantilla), `release` (preparación y notas), `docs-check` (referencias rotas, presupuesto de tamaño).
+- Agentes (`.claude/agents/`): `booking-api-ops`, `test-engineer`, `scrum-master`, `security-reviewer`, `docs-keeper`. Skills (`.claude/skills/`): `backlog`, `write-tests`, `test-bug-report`, `new-endpoint`, `release`, `docs-check`. Qué hace cada uno: la tabla de arriba y su propio fichero.
 - Cuando una tarea tenga un agente o skill que sabe hacerla, no describas aquí el procedimiento: ponlo en el agente/skill.
