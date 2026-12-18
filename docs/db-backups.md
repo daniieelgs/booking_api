@@ -173,6 +173,16 @@ No para ni toca la BD de producción. Reconstruye el pasado en una BD temporal y
   `before_insert_*` ponen `datetime_created`/`datetime_updated` a la hora de la restauración.
 * El SQL generado queda en `/backups/restore/recovered-<fecha>.sql` por si se quiere revisar.
 
+## El almacén de datos (`booking_dw`, #299)
+
+El dump nocturno incluye también `booking_dw` (estadísticas y telemetría), que vive en el mismo MariaDB del primario. Importa porque, al borrarse las reservas de más de 18 meses
+(`docs/purge.md`), el almacén pasa a ser la única copia de sus hechos. Antes de #299 el dump solo llevaba `booking`.
+
+- **Qué cubre:** `booking_dw` entra en el mismo `dump-*.sql.gz`, así que se cifra y se copia al secundario como el resto, con la misma retención (35 días). El `meta.json` lleva `databases: [...]`.
+- **Qué no cubre:** la restauración al segundo con binlog (`restore.sh`) sigue siendo solo de `booking`; el almacén se recupera hasta el último dump (≤ 24 h) y el ETL rellena lo que falte desde `booking`.
+- **Restaurar solo el almacén desde un dump:** `zcat dump-AAAAMMDDTHHMMSS.sql.gz | sed -n '/^-- Current Database: `booking_dw`/,$p' | mysql ...` (el dump trae primero `booking` y luego `booking_dw`). Hazlo sobre una instancia de prueba y revisa antes de tocar la de producción.
+- **Aplicarlo:** reconstruir el contenedor `backup` (`docker compose ... up -d --build backup`) para que lea la variable nueva; el dump de esa noche ya la incluye (o fuerza uno). Comprueba con `zcat <último dump> | grep -c 'CREATE TABLE .fact_booking'`.
+
 ## Fallo grave del primario (`scripts/promote-secondary.sh`)
 
 En el **secundario** (el repo en `/home/daniieelgs/booking/backend/booking_api`, rama `develop`):
@@ -208,6 +218,7 @@ fuente `archive`), cuenta restringida y `promote-secondary.sh`. Ejecútalo antes
 | Variable | Defecto | Descripción |
 |---|---|---|
 | `BACKUP_DB_NAME`, `BACKUP_DB_USER`, `BACKUP_DB_PASSWORD` | — / `backup` / — | Usuario de solo lectura (no root) |
+| `BACKUP_DB_EXTRA_NAMES` | `booking_dw` | Otras bases del mismo servidor que entran en el dump (separadas por comas), además de `BACKUP_DB_NAME`: el almacén de datos (#299). Vacía (`BACKUP_DB_EXTRA_NAMES=`) = solo la base de la aplicación. El usuario `backup` ya tiene `SELECT` en `*.*`, no hace falta ningún permiso nuevo |
 | `BACKUP_DUMP_HOUR`, `BACKUP_DUMP_MINUTE` | 4, 0 | Hora del dump diario. Si el contenedor estaba apagado a esa hora, lo hace al arrancar |
 | `BACKUP_BINLOG_SHIP_HOURS` | 6 | Cada cuánto se archivan y envían los binlogs cerrados |
 | `BACKUP_LOCAL_KEEP_DUMPS` | 2 | Dumps locales que se conservan (los no entregados no se borran, máx. 7) |

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Mapping, Optional, Tuple
 
 
 class ConfigError(ValueError):
@@ -44,6 +45,9 @@ class Config:
     db_name: str
     db_user: str
     db_password: str
+
+    # Other databases of the same server included in the dump (e.g. the data warehouse `booking_dw`, #299). Comma-separated in DB_EXTRA_NAMES.
+    db_extra_names: Tuple[str, ...] = ()
 
     # Local storage
     backup_dir: str = '/backups'
@@ -100,6 +104,11 @@ class Config:
     def remote_enabled(self) -> bool:
         return bool(self.remote_host and self.age_recipient)
 
+    @property
+    def db_names(self) -> Tuple[str, ...]:
+        """Every database that goes into the dump: the application one first, then the extra ones."""
+        return (self.db_name,) + self.db_extra_names
+
     @classmethod
     def from_env(cls, env: Optional[Mapping[str, str]] = None) -> 'Config':
         env = os.environ if env is None else env
@@ -108,7 +117,17 @@ class Config:
         if missing:
             raise ConfigError('Missing required environment variables: ' + ', '.join(missing))
 
+        extra = []
+        for name in (env.get('DB_EXTRA_NAMES') or '').split(','):
+            name = name.strip()
+            if not name or name == env['DB_NAME'] or name in extra:
+                continue
+            if not re.fullmatch(r'[A-Za-z0-9_]+', name):
+                raise ConfigError(f'DB_EXTRA_NAMES: invalid database name {name!r}')
+            extra.append(name)
+
         return cls(
+            db_extra_names=tuple(extra),
             db_host=env.get('DB_HOST', 'database'),
             db_port=_int(env, 'DB_PORT', 3306, 1, 65535),
             db_name=env['DB_NAME'],

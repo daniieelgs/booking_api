@@ -36,7 +36,7 @@ Pendiente (otras issues): la purga de clientes inactivos (#226) y los flujos de 
 
 Es distinto de lo anterior: borra datos de clientes, así que tiene interruptor propio y arranca apagado.
 
-1. Aplicar `retention-M1-booking-purge.sql` (ensayarla antes en la réplica de `docs/staging.md`), comprobar que `booking_dw` está en la copia de seguridad (tras el borrado es la única copia de los hechos) y que el ETL del almacén va al día (`python scripts/warehouse_etl.py --dry-run` no debe encontrar reservas pendientes): solo se borra lo ya copiado.
+1. Aplicar `retention-M1-booking-purge.sql` (ensayarla antes en la réplica de `docs/staging.md`), comprobar que `booking_dw` está en la copia de seguridad (desde #299 entra en el dump nocturno; ver `docs/db-backups.md`; tras el borrado es la única copia de los hechos) y que el ETL del almacén va al día (`python scripts/warehouse_etl.py --dry-run` no debe encontrar reservas pendientes): solo se borra lo ya copiado.
 2. `python scripts/purge.py --dry-run --step bookings` y revisar `found` (lo que se borraría) y la nota de «sin copia verificada». Contrastar con una consulta a mano: reservas con `datetime_end` anterior a hoy menos 18 meses.
 3. `python scripts/purge.py --yes --step bookings` en el **secundario** (la BD es la misma): confirma con el dueño antes, porque es irreversible salvo restaurar una copia (hasta 35 días).
 4. Poner `PURGE_BOOKINGS_ENABLED=1` junto a `PURGE_ENABLED=1` y reiniciar `worker` y `beat`.

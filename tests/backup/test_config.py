@@ -14,6 +14,15 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(cfg.local_keep_dumps, 2)
         self.assertFalse(cfg.remote_enabled)
 
+    def test_extra_databases_are_parsed_deduplicated_and_validated(self):
+        self.assertEqual(Config.from_env(REQUIRED).db_extra_names, ())
+        cfg = Config.from_env({**REQUIRED, 'DB_EXTRA_NAMES': ' booking_dw, bbdd ,booking_dw,,other_db '})
+        self.assertEqual(cfg.db_extra_names, ('booking_dw', 'other_db'))  # sin la base principal ni repetidas
+        self.assertEqual(cfg.db_names, ('bbdd', 'booking_dw', 'other_db'))
+        for bad in ('x;DROP', 'a b', '`x`'):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                Config.from_env({**REQUIRED, 'DB_EXTRA_NAMES': bad})
+
     def test_missing_required_variables_are_all_reported(self):
         with self.assertRaises(ConfigError) as ctx:
             Config.from_env({'DB_NAME': 'x'})

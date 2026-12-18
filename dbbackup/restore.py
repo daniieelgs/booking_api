@@ -323,7 +323,8 @@ def run_restore(cfg: Config, until: datetime, scratch: Conn, out_path: Path, sou
     log.info('Base dump: %s (created %s, binlog %s:%s)', meta['name'], meta['created'], meta['binlog_file'], meta['binlog_pos'])
 
     wait_for_db(scratch)
-    scratch.query(f'DROP DATABASE IF EXISTS `{_ident(cfg.db_name)}`')
+    for name in cfg.db_names:
+        scratch.query(f'DROP DATABASE IF EXISTS `{_ident(name)}`')
     load_dump(scratch, dump_path)
     log.info('Dump loaded into the scratch database')
 
