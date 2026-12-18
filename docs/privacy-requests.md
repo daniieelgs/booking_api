@@ -15,7 +15,7 @@ ficha `client` tiene reservas de dos personas, no se entrega ni se borra en la s
 2. La respuesta es **siempre `202` con el mismo cuerpo**, haya o no datos. La búsqueda y el correo los hace una tarea de Celery (`send_privacy_link`, cola `default`), así
    que ni el contenido ni el tiempo de respuesta revelan quién es cliente. Un local desconocido tampoco se distingue.
 3. Si hay datos (reservas o una baja de recordatorios de ese correo en ese local) se crea un token de 256 bits, se guarda **solo su hash** y se envía el enlace
-   `PRIVACY_PAGE_URL#kind=access&token=...` al mismo correo. El token va en el fragmento (`#`): no llega a los registros del servidor del frontend ni al `Referer`.
+   `<privacy_access_url del local>#kind=access&token=...` (en la supresión, `privacy_erasure_url`) al mismo correo. El token va en el fragmento (`#`): no llega a los registros del servidor del frontend ni al `Referer`.
 4. La página del frontend llama a `POST /privacy/link-status` `{token}` (no consume el enlace) y muestra «Descargar». Abrir el enlace, o un escáner antivirus del correo, no
    lo gasta.
 5. `POST /privacy/access-request/confirm` `{token}` lo consume (de forma atómica: de dos peticiones simultáneas solo una gana) y devuelve el ZIP. Si la generación falla,
@@ -56,7 +56,7 @@ entre dos personas» que ya rige para el correo (hoy el endpoint de administrado
 ## Supresión (#224)
 
 `POST /privacy/erasure-request` (mismo formulario, mismas garantías de respuesta idéntica y de límites que el acceso) envía un enlace de un solo uso al correo. **Pedir no borra nada**: la
-página del frontend (a la que apunta `PRIVACY_PAGE_URL#kind=erasure&token=...`) debe explicar qué se borra y qué no, y solo `POST /privacy/erasure-request/confirm` `{token}` ejecuta el borrado.
+página del frontend (la `privacy_erasure_url` del local, a la que apunta `...#kind=erasure&token=...`) debe explicar qué se borra y qué no, y solo `POST /privacy/erasure-request/confirm` `{token}` ejecuta el borrado.
 Alguien que conozca el correo de otra persona puede **pedir** la supresión, pero no ejecutarla: el enlace llega a la bandeja de su titular. Un enlace de acceso no sirve para borrar ni al revés.
 
 Qué hace (`helpers/Erasure.py`; qué tablas lo dicta `helpers/ClientDataMap.py`, columna `erase`, y un test comprueba que coinciden):
@@ -103,9 +103,11 @@ resultados) y los logs no lo llevan (solo ids y resultado, `docs/logging.md`; la
 
 ## Activar (por orden)
 
-1. Aplicar `docs/migrations/privacy-M1-requests.sql` y `privacy-M2-blocklist-pseudonym.sql` **antes** del código (BD compartida; son aditivas).
-2. Definir `PRIVACY_HMAC_KEY` (aleatoria y larga; **la misma en todos los procesos**: API, `worker`, `reminder-worker` y `reminder-beat`) y `PRIVACY_PAGE_URL` (página del frontend); reiniciar `web`, `worker` y los de recordatorios.
+1. Aplicar `docs/migrations/privacy-M1-requests.sql`, `privacy-M2-blocklist-pseudonym.sql` y `privacy-M3-page-urls.sql` **antes** del código (BD compartida; son aditivas).
+2. Definir `PRIVACY_HMAC_KEY` (aleatoria y larga; **la misma en todos los procesos**: API, `worker`, `reminder-worker` y `reminder-beat`) ; reiniciar `web`, `worker` y los de recordatorios.
 3. Probar primero el endpoint de administrador con un cliente de prueba y, en el secundario o en staging (`docs/staging.md`), el flujo completo con un correo permitido.
+3b. **Páginas de cada local (#297):** la web de cada local tiene sus propias páginas, así que no hay una URL global. Se guardan en `local_settings` (`privacy_access_url`: descargar los datos; `privacy_erasure_url`: eliminarlos; `https`, sin `#`) con `PUT`/`PATCH /local` (bloque `local_settings`) o con SQL. Si una web usa una sola página, la misma URL en las dos. **Un local sin URL no envía nada** (la respuesta pública sigue siendo el mismo `202`; queda `privacy.not_configured` en los logs con su `local_id`).
+3c. **Diseño de los correos (opcional, por local):** cada local puede subir como página (`POST /files/pages`, en **cada servidor**, como `email_confirmed.html`; ver `docs/email-system.md`) `email_privacy_access.html` y `email_privacy_erasure.html`. Marcadores: `{local_name}`, `{link}` (obligatorio: sin él se ignora la página y sale el correo mínimo), `{ttl_hours}` y `{contact_email}` (`local_settings.email_contact`, o el correo del local); el asunto es el `<title>`. Los valores salen escapados. Sin página, se envía el correo mínimo por defecto (`render_email`). El diseño de cada local vive solo en su servidor, no en el repo.
 4. Cuando el frontend tenga el formulario y la página de descarga: `PRIVACY_PUBLIC_ENABLED=1` y reiniciar. Apagarlo: ponerlo a `0` y reiniciar.
 
 ## Pendiente de decidir

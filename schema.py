@@ -75,11 +75,19 @@ class PublicSettingsSchema(Schema):
     email_contact = fields.Str(required=False, validate=validate.Email())
     phone_contact = fields.Str(required=False, validate=validate.Length(min=9, max=13))
     email_support = fields.Str(required=False, validate=validate.Email())
+def _privacy_page_url(value):
+    """URL de la página de privacidad del local (#297): `https` (el enlace del correo lleva un secreto) y sin `#` (el backend añade el fragmento con el token)."""
+    validate.URL(schemes={'https'})(value)
+    if '#' in value:
+        raise ValidationError('La URL no debe llevar fragmento (#): el backend lo añade.')
+
 class _LocalSettingsSchema(PublicSettingsSchema):
     domain = fields.Str(required=False, validate=validate.Length(min=0, max=100))
     confirmation_link = fields.Str(required=False, validate=validate.URL())
     cancel_link = fields.Str(required=False, validate=validate.URL())
     update_link = fields.Str(required=False, validate=validate.URL())
+    privacy_access_url = fields.Str(required=False, allow_none=True, validate=_privacy_page_url)
+    privacy_erasure_url = fields.Str(required=False, allow_none=True, validate=_privacy_page_url)
     booking_timeout = fields.Int(required=False, load_default=TIMEOUT_CONFIRM_BOOKING, validate=validate.Range(min=-1), allow_none=True)
 class LocalSettingsSchema(_LocalSettingsSchema):
     smtp_settings = fields.Nested(SmtpSettingsSchema, many=True, required=False)

@@ -1,6 +1,11 @@
 
 # Endpoint changelog
 
+- **PUT | PATCH | GET api/v1/local** (bloque `local_settings`) y solicitudes de privacidad (#297; v1.9.2; migración `privacy-M3-page-urls.sql`) :
+    1. `local_settings` gana **`privacy_access_url`** (página de la web del local para descargar los datos) y **`privacy_erasure_url`** (página para confirmar la eliminación), como `cancel_link`/`update_link`. Se envían en `PUT`/`PATCH /local` dentro de `local_settings`; deben ser `https` y **sin `#`** (el backend añade `#kind=...&token=...`), o `null` para quitarlas (`422` si no). Si la web usa una sola página, la misma URL en las dos.
+    2. Sustituye a la variable global `PRIVACY_PAGE_URL` (eliminada). Un local **sin sus URL no envía enlaces**: `POST /privacy/access-request` y `/erasure-request` siguen respondiendo el mismo `202` (no se revela qué locales están configurados), pero no sale ningún correo y queda `privacy.not_configured` en los logs con su `local_id`. Hay que configurarlas **antes** de activar `PRIVACY_PUBLIC_ENABLED`.
+    3. Los correos de privacidad pueden llevar el diseño del local: páginas `email_privacy_access.html` y `email_privacy_erasure.html` subidas con `POST /files/pages` (marcadores `{local_name}`, `{link}` obligatorio, `{ttl_hours}`, `{contact_email}`; asunto = `<title>`). Sin ellas, correo mínimo por defecto.
+
 - **POST | api/v1/local/login** y permisos del peluquero (#295; v1.9.1; **cambio visible para la gestión**) :
     1. `POST /local/login` devuelve además **`role`** (`"L"` dueña del local, `"W"` peluquero) y **`worker_id`** (id del peluquero; `null` para la dueña). La gestión debe usarlos en vez de comparar correos. `POST /local/refresh` no los devuelve (solo lo usa la dueña).
     2. **El peluquero (`W`) recibe `403`** (`You are not allowed to do this.`) al gestionar el salón: `POST`/`PUT`/`DELETE` de `/service`, `/worker`, `/work_group` y `/timetable`; `PUT`/`PATCH /local`; y subir o borrar imágenes y páginas (`/files/...`). Antes podía hacerlo (solo se comprobaba que el recurso fuese de su local). Incluye editar sus propios datos con `PUT /worker/{id}`: lo hace la dueña.

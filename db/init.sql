@@ -109,6 +109,8 @@ CREATE TABLE local_settings (
     confirmation_link VARCHAR(500),
     cancel_link VARCHAR(500),
     update_link VARCHAR(500),
+    privacy_access_url VARCHAR(500),
+    privacy_erasure_url VARCHAR(500),
     booking_timeout INT,
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL,
