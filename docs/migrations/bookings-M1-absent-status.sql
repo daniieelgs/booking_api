@@ -6,9 +6,10 @@
 -- reservas pasaría una ausente pasada a `D` en silencio y permitiría cancelarla o modificarla (con su email al cliente). No marcar ausencias reales en el
 -- secundario hasta que el primario tenga el mismo código (probar solo con reservas de prueba), o desplegar ambos en la misma ventana.
 
-INSERT INTO status (status, name)
-SELECT 'N', 'Absent' FROM DUAL
-WHERE NOT EXISTS (SELECT 1 FROM status WHERE status = 'N');
+-- `status.id` NO es AUTO_INCREMENT (db/init.sql: `id INT PRIMARY KEY`): el id va explícito (5, el mismo que usa db/init.sql).
+INSERT INTO status (id, status, name)
+SELECT 5, 'N', 'Absent' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM status WHERE status = 'N' OR id = 5);
 
 -- Comprobación: debe devolver 5 filas (P, C, D, X, N).
 SELECT id, status, name FROM status ORDER BY id;
