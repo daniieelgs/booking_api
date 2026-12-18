@@ -1,7 +1,7 @@
 
 # Endpoint changelog
 
-- **POST | api/v1/local/login** y permisos del peluquero (#295; v1.10.0; **cambio visible para la gestión**) :
+- **POST | api/v1/local/login** y permisos del peluquero (#295; v1.9.1; **cambio visible para la gestión**) :
     1. `POST /local/login` devuelve además **`role`** (`"L"` dueña del local, `"W"` peluquero) y **`worker_id`** (id del peluquero; `null` para la dueña). La gestión debe usarlos en vez de comparar correos. `POST /local/refresh` no los devuelve (solo lo usa la dueña).
     2. **El peluquero (`W`) recibe `403`** (`You are not allowed to do this.`) al gestionar el salón: `POST`/`PUT`/`DELETE` de `/service`, `/worker`, `/work_group` y `/timetable`; `PUT`/`PATCH /local`; y subir o borrar imágenes y páginas (`/files/...`). Antes podía hacerlo (solo se comprobaba que el recurso fuese de su local). Incluye editar sus propios datos con `PUT /worker/{id}`: lo hace la dueña.
     3. **Siguen abiertos al peluquero** los `GET` que pinta la agenda (servicios, peluqueros, grupos, horario), sus reservas y la lectura de días cerrados. Sin token: `401`, como siempre.
