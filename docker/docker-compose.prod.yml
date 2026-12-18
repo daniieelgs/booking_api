@@ -214,6 +214,7 @@ services:
       - DB_HOST=database
       - DB_PORT=3306
       - DB_NAME=${BACKUP_DB_NAME}
+      - DB_EXTRA_NAMES=${BACKUP_DB_EXTRA_NAMES-booking_dw}
       - DB_USER=${BACKUP_DB_USER:-backup}
       - DB_PASSWORD=${BACKUP_DB_PASSWORD}
       - DUMP_HOUR=${BACKUP_DUMP_HOUR:-4}

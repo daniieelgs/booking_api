@@ -24,7 +24,7 @@ class DumpError(RuntimeError):
 
 
 def dump_command(cfg: Config) -> list:
-    """Hot, non-blocking dump of the application database.
+    """Hot, non-blocking dump of the application database (and of the extra ones in DB_EXTRA_NAMES, e.g. the data warehouse).
 
     --single-transaction: consistent InnoDB snapshot without locking tables.
     --master-data=2:      records the binlog file/position as a comment so the
@@ -34,7 +34,7 @@ def dump_command(cfg: Config) -> list:
     return [MYSQLDUMP, *client_args(cfg.db_host, cfg.db_port, cfg.db_user),
             '--single-transaction', '--quick', '--master-data=2', '--flush-logs',
             '--routines', '--events', '--triggers', '--hex-blob',
-            '--default-character-set=utf8mb4', '--databases', cfg.db_name]
+            '--default-character-set=utf8mb4', '--databases', *cfg.db_names]
 
 
 def parse_binlog_position(text: str) -> Optional[Tuple[str, int]]:
@@ -110,6 +110,7 @@ def make_dump(cfg: Config, now: datetime, cmd: Optional[Sequence[str]] = None, e
         'name': name,
         'created': iso(now),
         'database': cfg.db_name,
+        'databases': list(cfg.db_names),
         'binlog_file': position[0],
         'binlog_pos': position[1],
         'size': final.stat().st_size,

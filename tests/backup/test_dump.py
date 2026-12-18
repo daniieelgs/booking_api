@@ -1,3 +1,4 @@
+import dataclasses
 import gzip
 import json
 import sys
@@ -31,12 +32,19 @@ class TestParse(unittest.TestCase):
 
 
 class TestDumpCommand(TmpDirTestCase):
+    def test_extra_databases_go_into_the_same_dump(self):
+        """#299: el almacén (`booking_dw`) entra en el dump nocturno junto a la base de la aplicación."""
+        cfg = dataclasses.replace(self.cfg, db_extra_names=('booking_dw',))
+
+        self.assertEqual(dump_command(cfg)[-3:], ['--databases', 'bbdd', 'booking_dw'])
+        self.assertEqual(cfg.db_names, ('bbdd', 'booking_dw'))
+
     def test_hot_consistent_and_never_contains_password(self):
         cmd = dump_command(self.cfg)
         for flag in ('--single-transaction', '--master-data=2', '--flush-logs', '--routines', '--events', '--triggers'):
             self.assertIn(flag, cmd)
         self.assertEqual(cmd[0], 'mariadb-dump')  # the legacy mysql* aliases do not exist in 11.x clients
-        self.assertEqual(cmd[-2:], ['--databases', 'bbdd'])
+        self.assertEqual(cmd[-2:], ['--databases', 'bbdd'])  # sin DB_EXTRA_NAMES, solo la base de la aplicación
         self.assertNotIn('s3cret-pw', ' '.join(cmd))
         self.assertNotIn('-p', [c for c in cmd if c.startswith('-p')])
 
@@ -51,6 +59,7 @@ class TestMakeDump(TmpDirTestCase):
         self.assertEqual(gzip.open(data, 'rt').read(), FAKE_DUMP)
         self.assertEqual(meta['binlog_file'], 'mysql-bin.000003')
         self.assertEqual(meta['binlog_pos'], 328)
+        self.assertEqual(meta['databases'], ['bbdd'])
         self.assertEqual(meta['created'], '2026-11-07T04:00:00')
         on_disk = json.loads((self.cfg.dumps_dir / 'dump-20261107T040000.meta.json').read_text())
         self.assertEqual(on_disk, meta)
