@@ -23,8 +23,9 @@ Cada tabla tiene una regla por tarea: `DELETE` (borrar la fila), `NULL_COLUMNS` 
 | `reminder_consent` | por la reserva (`booking_id`) | — (solo enlaza) | Borrar | Borrar | No aplica |
 | `reminder` | por la reserva (`booking_id`) | — (solo enlaza) | No aplica | Borrar | No aplica |
 | `service_booking` | por la reserva (`booking_id`) | — (solo enlaza) | Borrar | Borrar | No aplica |
-| `blocked_email` | por `email_norm` + `local_id` | `email_norm` | Conservar | Seudonimizar (pendiente) | Conservar |
-| `blocked_phone` | por `phone_norm` + `local_id` | `phone_norm` | Conservar | Seudonimizar (pendiente) | Conservar |
+| `booking_staff_creation` | por la reserva (`booking_id`) | — (solo enlaza; el peluquero es personal del local, no cliente) | Borrar | Borrar | No aplica |
+| `blocked_email` | por `email_norm` + `local_id` | `email_norm` | Conservar | Seudonimizar | Conservar |
+| `blocked_phone` | por `phone_norm` + `local_id` | `phone_norm` | Conservar | Seudonimizar | Conservar |
 | `local_reminder_excluded_phone` | por `phone_norm` + `local_id` | `phone_norm` | Conservar | Borrar | No aplica |
 
 Notas:
@@ -35,7 +36,7 @@ Notas:
 - **Las reservas futuras** de un cliente suprimido se cancelan antes de borrarlas (decisión del titular, #224).
 - **Los clientes antiguos pueden tener `client_id` NULL** en sus reservas: se localizan por teléfono o correo.
 - **La casilla de recordatorios se borra con su reserva** (`reminder_consent`): cada reserva futura trae la suya, con su texto y fecha, y la decisión de una reserva de hace más de 18 meses no cambia ningún envío. **Aplazado (06/12):** una tabla de preferencias por cliente (`client_preference`, #240) no se construye hasta que exista un caso de promociones o fidelización (#238), donde sí es la única prueba de consentimiento; el trabajo hecho queda en la rama `feature/client-preference`.
-- **`service_booking` se borra por cascada con su reserva.** Hoy es la única hija de `booking` sin `ON DELETE CASCADE`; #220 se la añade (`reminder` y `reminder_consent` ya la tienen).
+- **`service_booking` se borra por cascada con su reserva.** #220 le añade `ON DELETE CASCADE` (`retention-M1-booking-purge.sql`); el código del borrado también la borra a mano, por si la migración aún no está aplicada. `reminder`, `reminder_consent` y `booking_staff_creation` ya la tenían.
 - Las inscripciones (`reminder_enrollment`) cuelgan del cliente y viven con él.
 - Pendientes de añadir cuando existan: las tablas del almacén de datos (#221, #222). Las que lleven la referencia al cliente (`client.id`) son datos **seudónimos** mientras el cliente exista y se desvinculan al borrarlo (#226): deben constar aquí.
 
@@ -49,6 +50,7 @@ Tienen teléfono, correo o columnas con nombre de cliente pero no son datos de u
 | `local_settings` | Contacto público del negocio |
 | `smtp_settings` | Credenciales y remitente del negocio |
 | `worker` | Empleados: otro interesado, con su propia actividad en el registro de tratamientos |
+| `privacy_request` | Registro de solicitudes de acceso y supresión (#223, #224): solo un HMAC del identificador, nunca el correo ni el teléfono en claro |
 | `session_token` | Identificadores de sesión; la reserva del token de usuario solo va dentro del JWT |
 
 ## Qué pasa al añadir una tabla

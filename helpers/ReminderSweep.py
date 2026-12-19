@@ -42,10 +42,8 @@ from helpers import ReminderController as rc
 from helpers.ReminderSender import utc_to_local_naive
 from helpers.Database import delete_key_value_cache, set_key_if_absent
 from helpers.PhoneHelper import normalize_phone
-from helpers.ReminderConsentController import normalize_email
-from models.blocked_email import BlockedEmailModel
+from helpers.ReminderConsentController import blocked_emails_among, blocked_phones_among, normalize_email
 from helpers.ExcludedPhones import excluded_among
-from models.blocked_phone import BlockedPhoneModel
 from models.booking import BookingModel
 from models.client import ClientModel
 from models.reminder import ReminderModel
@@ -219,10 +217,8 @@ def _lookups(session, local_id, settings, rows):
         for cid, channel in session.query(ReminderEnrollmentModel.client_id, ReminderEnrollmentModel.channel) \
                 .filter(ReminderEnrollmentModel.client_id.in_(client_ids)):
             enrolled.setdefault(cid, set()).add(channel)
-    blocked_emails = {e for (e,) in session.query(BlockedEmailModel.email_norm)
-                      .filter(BlockedEmailModel.local_id == local_id, BlockedEmailModel.email_norm.in_(emails))} if emails else set()
-    blocked_phones = {p for (p,) in session.query(BlockedPhoneModel.phone_norm)
-                      .filter(BlockedPhoneModel.local_id == local_id, BlockedPhoneModel.phone_norm.in_(phones))} if phones else set()
+    blocked_emails = blocked_emails_among(session, local_id, emails)  # en claro o seudonimizadas (#224)
+    blocked_phones = blocked_phones_among(session, local_id, phones)
     excluded = excluded_among(local_id, phones, session)  # teléfonos que no identifican a un cliente (#177)
     return clients, prefs, enrolled, blocked_emails, blocked_phones, excluded
 

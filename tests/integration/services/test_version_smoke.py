@@ -89,6 +89,6 @@ def test_init_sql_created_every_trigger():
 
 
 def test_init_sql_seeded_lookup_tables():
-    assert [r[0] for r in db_query('SELECT status FROM status ORDER BY id')] == ['P', 'C', 'D', 'X']
+    assert [r[0] for r in db_query('SELECT status FROM status ORDER BY id')] == ['P', 'C', 'D', 'X', 'N']
     assert [r[0] for r in db_query('SELECT user FROM user_session ORDER BY id')] == ['A', 'L', 'U']
     assert db_query('SELECT COUNT(*) FROM weekday') == [(7,)]

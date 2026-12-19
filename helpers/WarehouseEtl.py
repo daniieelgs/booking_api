@@ -32,7 +32,7 @@ from db import db
 from globals import log
 from helpers.DatetimeHelper import now as local_now
 from helpers.WarehouseSchema import (DAY_SUMMARIES, UNASSIGNED_WORKER, dim_client, dim_service, dim_worker, etl_state, fact_booking,
-                                     fact_booking_service, fact_reminder, sum_capacity_day, sum_client_month, sum_consent_day, sum_day,
+                                     fact_booking_service, fact_reminder, sum_capacity_day, sum_client_month, sum_consent_day, sum_day, sum_origin_day,
                                      sum_hour, sum_period_clients, sum_reminder_day, sum_service_day, sum_service_pair_day,
                                      sum_status_day, sum_worker_service_day, warehouse_metadata)
 from models.booking import BookingModel
@@ -49,8 +49,10 @@ from models.work_group import WorkGroupModel
 from models.work_group_worker import WorkGroupWorkerModel
 from models.worker import WorkerModel
 
-CLOSED_STATUSES = ('D', 'X')  # a partir de aquí precio y duración quedan congelados
+CLOSED_STATUSES = ('D', 'X', 'N')  # a partir de aquí precio y duración quedan congelados
 CANCELLED = 'X'
+ABSENT = 'N'  # «Ausente» (#249): no es actividad ni ingreso; sí cuenta en el estado y en `fact_booking` (ingreso perdido)
+NOT_ACTIVE = (CANCELLED, ABSENT)
 FREEZE_GRACE_DAYS = 7  # un mes o año se congela cuando terminó hace más de estos días
 CAPACITY_AHEAD_DAYS = 60  # la capacidad (horario) se calcula hasta estos días por delante
 CAPACITY_BEHIND_DAYS = 7  # y se refresca estos días por detrás (más atrás es historia y no cambia)
@@ -218,7 +220,7 @@ class _Catalog:
 def _fetch_bookings_after(cursor_dt, cursor_id, limit):
     """Reservas con `(datetime_updated, id)` posterior al cursor, en orden, sin columnas personales."""
     q = db.session.query(BookingModel.id, BookingModel.datetime_init, BookingModel.datetime_end, BookingModel.status_id, BookingModel.worker_id,
-                         BookingModel.client_id, BookingModel.datetime_created, BookingModel.datetime_updated)
+                         BookingModel.client_id, BookingModel.datetime_created, BookingModel.datetime_updated, BookingModel.origin)
     if cursor_dt is not None:
         q = q.filter(or_(BookingModel.datetime_updated > cursor_dt, and_(BookingModel.datetime_updated == cursor_dt, BookingModel.id > cursor_id)))
     return q.order_by(BookingModel.datetime_updated, BookingModel.id).limit(limit).all()
@@ -226,7 +228,7 @@ def _fetch_bookings_after(cursor_dt, cursor_id, limit):
 
 def _fetch_bookings_by_id(after_id, limit):
     return (db.session.query(BookingModel.id, BookingModel.datetime_init, BookingModel.datetime_end, BookingModel.status_id, BookingModel.worker_id,
-                             BookingModel.client_id, BookingModel.datetime_created, BookingModel.datetime_updated)
+                             BookingModel.client_id, BookingModel.datetime_created, BookingModel.datetime_updated, BookingModel.origin)
             .filter(BookingModel.id > after_id).order_by(BookingModel.id).limit(limit).all())
 
 
@@ -309,7 +311,7 @@ def _process_bookings(conn, catalog: _Catalog, rows, stats: EtlStats):
         facts.append({
             'local_id': local_id, 'booking_id': r.id, 'datetime_init': r.datetime_init, 'datetime_end': r.datetime_end, 'day': day,
             'weekday': _weekday(day), 'hour': r.datetime_init.hour, 'worker_id': r.worker_id, 'status': status, 'price': price,
-            'duration_min': duration, 'lead_minutes': lead, 'reminder_consent': _consent_letter(consent.get(r.id)),
+            'duration_min': duration, 'lead_minutes': lead, 'reminder_consent': _consent_letter(consent.get(r.id)), 'origin': r.origin or 'W',
             'client_ref': r.client_id, 'source_deleted': False, 'source_updated': r.datetime_updated, 'datetime_synced': now,
         })
         days.add((local_id, day))
@@ -368,7 +370,7 @@ def rebuild_days(conn, days: Set[Tuple[str, datetime.date]]) -> int:
 
 def _rebuild_chunk(conn, local_id: str, days: List[datetime.date]):
     facts = conn.execute(select(fact_booking.c.booking_id, fact_booking.c.day, fact_booking.c.hour, fact_booking.c.weekday, fact_booking.c.worker_id,
-                                fact_booking.c.status, fact_booking.c.price, fact_booking.c.duration_min, fact_booking.c.reminder_consent)
+                                fact_booking.c.status, fact_booking.c.price, fact_booking.c.duration_min, fact_booking.c.reminder_consent, fact_booking.c.origin)
                          .where(and_(fact_booking.c.local_id == local_id, fact_booking.c.day.in_(days)))).all()
     by_booking = {f.booking_id: f for f in facts}
     services: Dict[int, List] = defaultdict(list)
@@ -385,6 +387,7 @@ def _rebuild_chunk(conn, local_id: str, days: List[datetime.date]):
     d_ws = defaultdict(lambda: {'bookings': 0, 'revenue': 0.0})
     d_pair = defaultdict(int)
     d_consent = defaultdict(int)
+    d_origin = defaultdict(lambda: {'bookings': 0, 'revenue': 0.0})
 
     for f in facts:
         worker = f.worker_id or UNASSIGNED_WORKER
@@ -392,6 +395,8 @@ def _rebuild_chunk(conn, local_id: str, days: List[datetime.date]):
         agg = d_day[(f.day, worker)]
         if f.status == CANCELLED:
             agg['cancelled'] += 1
+            continue
+        if f.status == ABSENT:  # cuenta en `sum_status_day` (arriba) y en `fact_booking`, pero no como reserva activa ni ingreso
             continue
         agg['active'] += 1
         agg['revenue'] += float(f.price)
@@ -401,6 +406,9 @@ def _rebuild_chunk(conn, local_id: str, days: List[datetime.date]):
         h['minutes'] += f.duration_min
         h['weekday'] = f.weekday
         d_consent[(f.day, f.reminder_consent)] += 1
+        o = d_origin[(f.day, f.origin)]
+        o['bookings'] += 1
+        o['revenue'] += float(f.price)
         ids = []
         for s in services.get(f.booking_id, []):
             sv = d_service[(f.day, s.service_id)]
@@ -425,6 +433,7 @@ def _rebuild_chunk(conn, local_id: str, days: List[datetime.date]):
                                                   for (d, w, s), v in d_ws.items()]) if d_ws else None
     conn.execute(insert(sum_service_pair_day), [{**L, 'day': d, 'service_a': a, 'service_b': b, 'bookings': n} for (d, a, b), n in d_pair.items()]) if d_pair else None
     conn.execute(insert(sum_consent_day), [{**L, 'day': d, 'consent': c, 'bookings': n} for (d, c), n in d_consent.items()]) if d_consent else None
+    conn.execute(insert(sum_origin_day), [{**L, 'day': d, 'origin': o, **v, 'revenue': round(v['revenue'], 2)} for (d, o), v in d_origin.items()]) if d_origin else None
 
 
 def rebuild_clients(conn, clients: Set[Tuple[str, int]], months: Set[Tuple[str, datetime.date]]):
@@ -432,7 +441,7 @@ def rebuild_clients(conn, clients: Set[Tuple[str, int]], months: Set[Tuple[str, 
     for local_id, client_ref in clients:
         first, last = conn.execute(select(func.min(fact_booking.c.day), func.max(fact_booking.c.day))
                                    .where(and_(fact_booking.c.local_id == local_id, fact_booking.c.client_ref == client_ref,
-                                               fact_booking.c.status != CANCELLED))).one()
+                                               fact_booking.c.status.notin_(NOT_ACTIVE)))).one()
         if first is None:
             conn.execute(delete(dim_client).where(and_(dim_client.c.local_id == local_id, dim_client.c.client_ref == client_ref)))
         else:
@@ -442,7 +451,7 @@ def rebuild_clients(conn, clients: Set[Tuple[str, int]], months: Set[Tuple[str, 
         conn.execute(delete(sum_client_month).where(and_(sum_client_month.c.local_id == local_id, sum_client_month.c.month == month)))
         rows = conn.execute(select(fact_booking.c.client_ref, func.count(), func.sum(fact_booking.c.price))
                             .where(and_(fact_booking.c.local_id == local_id, fact_booking.c.day >= month, fact_booking.c.day < end,
-                                        fact_booking.c.status != CANCELLED, fact_booking.c.client_ref.is_not(None)))
+                                        fact_booking.c.status.notin_(NOT_ACTIVE), fact_booking.c.client_ref.is_not(None)))
                             .group_by(fact_booking.c.client_ref)).all()
         if rows:
             conn.execute(insert(sum_client_month), [{'local_id': local_id, 'month': month, 'client_ref': ref, 'bookings': n, 'revenue': round(float(rev or 0), 2)}
@@ -541,7 +550,7 @@ def freeze_closed_periods(conn, today: datetime.date, dry_run=False) -> int:
 def _freeze(conn, local_id, period, start, end, now, dry_run) -> int:
     per_client = conn.execute(select(fact_booking.c.client_ref, func.count())
                               .where(and_(fact_booking.c.local_id == local_id, fact_booking.c.day >= start, fact_booking.c.day < end,
-                                          fact_booking.c.status != CANCELLED, fact_booking.c.client_ref.is_not(None)))
+                                          fact_booking.c.status.notin_(NOT_ACTIVE), fact_booking.c.client_ref.is_not(None)))
                               .group_by(fact_booking.c.client_ref)).all()
     new = 0
     refs = [ref for ref, _ in per_client]
@@ -559,10 +568,13 @@ def _freeze(conn, local_id, period, start, end, now, dry_run) -> int:
 # Reservas borradas a mano en el origen
 # --------------------------------------------------------------------------------------------------------------------
 
+RECONCILE_MAX_DAYS = 150  # por debajo del plazo mínimo de conservación de reservas (6 meses, #220): una reserva purgada no se confunde con una borrada a mano
+
+
 def reconcile_deleted(conn, today: datetime.date, dry_run=False):
     """Marca como canceladas las reservas recientes o futuras cuyo `booking` ya no existe (borrado a mano). Solo dentro de la ventana
     `WAREHOUSE_RECONCILE_DAYS`: las más antiguas desaparecen del origen por la política de retención (#220) y su hecho **debe** quedarse."""
-    since = today - datetime.timedelta(days=g.WAREHOUSE_RECONCILE_DAYS)
+    since = today - datetime.timedelta(days=min(g.WAREHOUSE_RECONCILE_DAYS, RECONCILE_MAX_DAYS))  # nunca llega a lo que la purga ya pudo borrar
     candidates = conn.execute(select(fact_booking.c.booking_id, fact_booking.c.local_id, fact_booking.c.day, fact_booking.c.client_ref)
                               .where(and_(fact_booking.c.day >= since, fact_booking.c.source_deleted.is_(False)))).all()
     missing = []
@@ -787,9 +799,27 @@ def beat_schedule() -> dict:
 # Para el borrado de reservas (#220)
 # --------------------------------------------------------------------------------------------------------------------
 
+def verified_for_deletion(engine, bookings: Iterable[Tuple[int, str, str, datetime.datetime, datetime.datetime, Optional[datetime.datetime]]]) -> Set[int]:
+    """Verificación estricta antes de **borrar** una reserva (#220), la única barrera de un borrado irreversible. De
+    `(booking_id, local_id, estado, datetime_init, datetime_end, datetime_updated)` devuelve los ids cuyo hecho:
+    es del **mismo local** (la clave del hecho es `(local_id, booking_id)`), coincide en estado, inicio y fin, y se copió **desde la última modificación** de la reserva
+    (`source_updated == datetime_updated`, lo que escribe el ETL). Cualquier diferencia (un cambio posterior a la copia, un hecho de otro local o de otro entorno)
+    deja la reserva sin verificar y se conserva."""
+    expected = {i: (local, status, init, end, updated) for i, local, status, init, end, updated in bookings}
+    ok: Set[int] = set()
+    with engine.connect() as conn:
+        for chunk in _chunks(expected):
+            for row in conn.execute(select(fact_booking.c.booking_id, fact_booking.c.local_id, fact_booking.c.status, fact_booking.c.datetime_init,
+                                           fact_booking.c.datetime_end, fact_booking.c.source_updated)
+                                    .where(fact_booking.c.booking_id.in_(chunk))):
+                if (row.local_id, row.status, row.datetime_init, row.datetime_end, row.source_updated) == expected[row.booking_id]:
+                    ok.add(row.booking_id)
+    return ok
+
+
 def verified_booking_ids(engine, bookings: Iterable[Tuple[int, str, datetime.datetime]]) -> Set[int]:
     """De `(booking_id, estado, datetime_init)` devuelve los ids cuyo hecho ya está en el almacén y coincide en estado y hora de la cita.
-    #220 solo borra reservas de esta lista."""
+    Verificación laxa (para informes); el borrado de #220 usa `verified_for_deletion`."""
     items = list(bookings)
     expected = {i: (status, init) for i, status, init in items}
     ok: Set[int] = set()

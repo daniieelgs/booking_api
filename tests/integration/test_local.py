@@ -782,6 +782,8 @@ class TestLocal(TestCase):
             "confirmation_link": "https://www.local.com/confirm/{booking_token}",
             "cancel_link": "https://www.local.com/cancel/{booking_token}",
             "update_link": "https://www.local.com/cancel/{booking_token}",
+            "privacy_access_url": "https://www.local.com/privacidad/mis-datos",
+            "privacy_erasure_url": "https://www.local.com/privacidad/eliminar",
             "booking_timeout": 10
         }
         

@@ -131,9 +131,19 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         columns=(),
         links=('booking_id',),
         export=('service_id',),
-        separation=Rule(Action.DELETE, reason='Se borra con su reserva. Se va por cascada: #220 añade `ON DELETE CASCADE` a su clave ajena (hoy es la única hija de `booking` sin ella).'),
+        separation=Rule(Action.DELETE, reason='Se borra con su reserva. Se va por cascada (`ON DELETE CASCADE`, #220) y el borrado la elimina además a mano.'),
         erase=Rule(Action.DELETE, reason='Se borra con su reserva (mismo motivo que a los 18 meses).'),
         inactivity=Rule(Action.NOT_APPLICABLE, reason='Sin datos personales.')),
+    ClientDataEntry(
+        table='booking_staff_creation',
+        description='Peluquero que creó la reserva desde el backoffice (#248). Solo enlaza la reserva con un peluquero: es dato del personal, no del cliente.',
+        locate=Locate('booking', ('booking_id',)),
+        columns=(),
+        links=('booking_id',),
+        export=(),
+        separation=Rule(Action.DELETE, reason='Se borra con su reserva por `ON DELETE CASCADE`.'),
+        erase=Rule(Action.DELETE, reason='Se borra con su reserva (mismo motivo que a los 18 meses).'),
+        inactivity=Rule(Action.NOT_APPLICABLE, reason='Sin datos personales del cliente.')),
     ClientDataEntry(
         table='blocked_email',
         description='Correo que no quiere recibir recordatorios en un local (la baja del cliente).',
@@ -143,7 +153,7 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         export=('email_norm', 'source', 'datetime_created'),
         separation=Rule(Action.KEEP, reason='Honra la baja del cliente: sin ella se le volvería a escribir.'),
         erase=Rule(Action.PSEUDONYMIZE, ('email_norm',),
-                   reason='Se conserva solo un registro seudonimizado (HMAC) para seguir respetando la baja; se declara en la política.', pending=True),
+                   reason='Se conserva solo un registro seudonimizado (HMAC, `hmac:<64 hex>`) para seguir respetando la baja; se declara en la política (decidido el 13/12, #224).'),
         inactivity=Rule(Action.KEEP, reason='La baja se respeta mientras exista el correo; no depende del identificador de cliente.')),
     ClientDataEntry(
         table='blocked_phone',
@@ -154,7 +164,7 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         export=('phone_norm', 'source', 'datetime_created'),
         separation=Rule(Action.KEEP, reason='Honra la baja del cliente: sin ella se le volvería a escribir.'),
         erase=Rule(Action.PSEUDONYMIZE, ('phone_norm',),
-                   reason='Se conserva solo un registro seudonimizado (HMAC) para seguir respetando la baja; se declara en la política.', pending=True),
+                   reason='Se conserva solo un registro seudonimizado (HMAC, `hmac:<64 hex>`) para seguir respetando la baja; se declara en la política (decidido el 13/12, #224).'),
         inactivity=Rule(Action.KEEP, reason='La baja se respeta mientras exista el teléfono; no depende del identificador de cliente.')),
     ClientDataEntry(
         table='local_reminder_excluded_phone',
@@ -164,7 +174,7 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         links=(),
         export=('phone_norm', 'reason', 'datetime_created'),
         separation=Rule(Action.KEEP, reason='Configuración del local, no un dato de su clientela: no depende de las reservas.'),
-        erase=Rule(Action.DELETE, reason='Solo si el número es el de quien pide la supresión.'),
+        erase=Rule(Action.DELETE, reason='Solo si el número es el de quien pide la supresión, es decir, por el canal teléfono: por correo no se toca, es un ajuste del salón.'),
         inactivity=Rule(Action.NOT_APPLICABLE, reason='Configuración del local, no depende del identificador de cliente.')),
 )}
 
@@ -174,6 +184,7 @@ NOT_CLIENT_DATA: Dict[str, str] = {
     'local_settings': 'Contacto público del negocio (correos y teléfono de contacto y de soporte).',
     'smtp_settings': 'Credenciales y remitente del negocio para enviar correos.',
     'worker': 'Empleados del local: otro interesado, con su propia actividad en el registro de tratamientos (se suprimen al darlos de baja).',
+    'privacy_request': 'Registro de solicitudes de acceso y supresión (#223, #224): solo un HMAC del identificador, nunca el correo ni el teléfono en claro (el identificador cifrado de un enlace vivo se borra al usarlo o caducar).',
     'session_token': 'Identificadores de sesión: no guardan datos del cliente (la reserva del token de usuario solo va dentro del JWT); `name` es el nombre de un token de administración.',
 }
 

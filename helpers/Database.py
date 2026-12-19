@@ -114,6 +114,20 @@ def create_redis_connection() -> redis.Redis:
 
     return redis.Redis(connection_pool=_get_redis_pool())
 
+_limiter_pool = None
+
+
+def create_limiter_connection() -> redis.Redis:
+    """Cliente de Redis para el limitador de peticiones (#204): timeouts de 0,2 s y **sin reintentos**. El del resto de la app espera hasta 5 s y reintenta 3 veces; con
+    Redis colgado, cada petición pública habría esperado ~20 s a que el limitador \"dejara pasar\" y habría agotado los workers de la API."""
+    global _limiter_pool
+    if is_redis_test_mode():
+        return None
+    if _limiter_pool is None:
+        _limiter_pool = redis.ConnectionPool(host=REDIS_HOST, port=int(REDIS_PORT), password=REDIS_PASSWORD, db=0, socket_connect_timeout=0.2, socket_timeout=0.2)
+    return redis.Redis(connection_pool=_limiter_pool)
+
+
 def ping_redis() -> bool:
     if is_redis_test_mode():
         return True

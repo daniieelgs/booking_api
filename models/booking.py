@@ -7,6 +7,8 @@ from sqlalchemy import select, join, text
 from models.work_group import WorkGroupModel
 from models.work_group_worker import WorkGroupWorkerModel
 from models.worker import WorkerModel
+from models.booking_origin import BookingOriginModel  # noqa: F401  (la FK `origin` necesita la tabla en el metadata)
+from models.booking_staff_creation import BookingStaffCreationModel  # noqa: F401
 
 class BookingModel(db.Model):
     __tablename__ = 'booking'
@@ -15,6 +17,8 @@ class BookingModel(db.Model):
         db.Index('ix_booking_status_datetime_init', 'status_id', 'datetime_init'),
         db.Index('ix_booking_datetime_updated', 'datetime_updated', 'id'),  # el ETL del almacén lee por aquí (#222)
         db.Index('ix_booking_worker_datetime_init', 'worker_id', 'datetime_init'),  # agenda de un trabajador por rango
+        # buscador de clientes (#267): índice que cubre la consulta (nombre, correo, cliente y fecha de la reserva) para que buscar recorra solo el índice de los peluqueros del local, no las filas
+        db.Index('ix_booking_worker_search', 'worker_id', 'client_name', 'client_email', 'client_id', 'datetime_init'),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -36,6 +40,8 @@ class BookingModel(db.Model):
     server_name = db.Column(db.String(100), nullable=True)
     # Cliente (por teléfono normalizado) al que pertenece la reserva; NULL solo si no tiene un teléfono utilizable
     client_id = db.Column(db.Integer, db.ForeignKey('client.id', ondelete='SET NULL'), nullable=True, index=True)
+    # Quién la creó (#248): `W` web, `S` peluquero, `O` dueña, `A` administrador. Nunca cambia al modificar la reserva.
+    origin = db.Column(db.String(1), db.ForeignKey('booking_origin.code'), nullable=False, default='W', server_default='W')
     
     status = db.relationship('StatusModel', back_populates='bookings')
     services = db.relationship(
@@ -45,6 +51,8 @@ class BookingModel(db.Model):
         overlaps="booking,service_bookings,service"
     )
     worker = db.relationship('WorkerModel', back_populates='bookings')
+    staff_creation = db.relationship('BookingStaffCreationModel', back_populates='booking', uselist=False, cascade='all, delete-orphan',
+                                     passive_deletes=True, lazy='selectin')  # una consulta por lote al listar, no una por reserva
     
     @property
     def local_id(self):

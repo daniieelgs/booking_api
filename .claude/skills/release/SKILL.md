@@ -30,6 +30,7 @@ Cuerpo = la salida de `--notes` más: el impacto de despliegue agregado de los P
 
 ## 3. Lista de comprobación del despliegue (la ejecuta el dueño; el runbook de producción está en el agente `booking-api-ops`)
 - [ ] Ventana de baja carga, fuera del horario de apertura del salón.
+- [ ] Antes de reiniciar/parar la API del primario: declararla en **mantenimiento** en Uptime Kuma (MCP `uptime-kuma`, `start_maintenance("primary", ...)`) y cerrarla (`stop_maintenance`) cuando `/health` esté en `ok` (`docs/uptime-kuma.md`). Lo mismo con `"secondary"` si el ensayo en STAGING o el redespliegue lo para.
 - [ ] Fusionar el PR (dueño), `git pull` en el primario como `ubuntu`, reconstruir las imágenes solo si cambió `Dockerfile.*`/`requirements.txt`, reiniciar lo que cambió.
 - [ ] `scripts/smoke_test.sh --url <api> --expect-version X.Y.Z --worker <container>` pasa.
 - [ ] Vigilar `/health` y el log del worker durante unos minutos.

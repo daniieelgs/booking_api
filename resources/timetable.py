@@ -9,6 +9,7 @@ from helpers.error.TimetableError.TimetableTimesException import TimetableTimesE
 from models.local import LocalModel
 from db import db, addAndFlush, addAndCommit, commit, deleteAndFlush, deleteAndCommit, flush, rollback
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from helpers.security import ownerOnly
 from sqlalchemy.exc import SQLAlchemyError, OperationalError
 
 from globals import log_exception
@@ -68,6 +69,7 @@ class TimetableDayDelete(MethodView):
     @blp.response(404, description='El local no existe o el día no existe.')
     @blp.response(204, description='El horario ha sido eliminado.')
     @jwt_required(refresh=True)
+    @ownerOnly
     def delete(self, week):
         """
         Elimina el horario de un día de la semana del local.
@@ -99,6 +101,7 @@ class Timetable(MethodView):
     @blp.response(409, description='El horario se superpone, la hora de apertura es mayor que la de cierre o hay una reserva que se superpone con el horario.')
     @blp.response(200, TimetableSchema(many=True))
     @jwt_required(refresh=True)
+    @ownerOnly
     def put(self, timetables_data):
         """
         Actualiza el horario del local.

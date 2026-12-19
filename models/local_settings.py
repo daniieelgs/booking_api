@@ -20,6 +20,9 @@ class LocalSettingsModel(db.Model):
     confirmation_link = db.Column(db.String(500), unique=False, nullable=True)
     cancel_link = db.Column(db.String(500), unique=False, nullable=True)
     update_link = db.Column(db.String(500), unique=False, nullable=True) 
+    privacy_access_url = db.Column(db.String(500), unique=False, nullable=True)  # página de la web del local que descarga los datos (#297): el correo lleva `<url>#kind=access&token=...`
+    privacy_erasure_url = db.Column(db.String(500), unique=False, nullable=True)  # página que confirma la eliminación; NULL = ese local no envía enlaces de privacidad
+
     booking_timeout = db.Column(db.Integer, unique=False, nullable=True)
     datetime_created = db.Column(db.DateTime, unique=False, nullable=False)
     datetime_updated = db.Column(db.DateTime, unique=False, nullable=False)

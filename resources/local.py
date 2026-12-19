@@ -10,7 +10,7 @@ from helpers.error.SecurityError.AdminTokenRoleException import AdminTokenRoleEx
 from helpers.error.SecurityError.NoTokenProvidedException import NoTokenProvidedException
 from helpers.error.SecurityError.TokenNotFound import TokenNotFoundException
 from helpers.path import createPathFromLocal, removePath
-from helpers.security import check_admin_request, decodeJWT, generatePassword, generateTokens, generateUUID, logOutAll
+from helpers.security import ownerOnly, check_admin_request, decodeJWT, generatePassword, generateTokens, generateUUID, logOutAll
 from flask_smorest import Blueprint, abort
 from flask.views import MethodView
 from models.worker import WorkerModel
@@ -386,6 +386,7 @@ class Local(MethodView):
     @blp.response(404, description='El local no existe.')
     @blp.response(200, LocalWarningSchema)
     @jwt_required(fresh=True)
+    @ownerOnly
     def put(self, local_data, _uuid = None):
         f"""
         Actualiza los datos del local. Requiere token de acceso.
@@ -399,6 +400,7 @@ class Local(MethodView):
     @blp.response(404, description='El local no existe.')
     @blp.response(200, LocalWarningSchema)
     @jwt_required(fresh=True)
+    @ownerOnly
     def patch(self, local_data, _uuid = None):
         f"""
         Actualiza los datos indicados del local. Requiere token de acceso.
@@ -443,7 +445,7 @@ class AccessLocal(MethodView):
             
         access_token, refresh_token = generateTokens(local.id, local.id, access_token=True, refresh_token=True, user_role = WORKER_ROLE if workerId else LOCAL_ROLE, user_id = workerId)
             
-        return {'access_token': access_token, 'refresh_token': refresh_token, 'local': local}
+        return {'access_token': access_token, 'refresh_token': refresh_token, 'local': local, 'role': WORKER_ROLE if workerId else LOCAL_ROLE, 'worker_id': workerId}
         
 @blp.route('/logout')
 class LocalLogout(MethodView):

@@ -25,9 +25,15 @@ Backend de reservas multi-tenant ("locals" = negocios). Hoy hay un único client
 | Backups de la base de datos y restauración | `docs/db-backups.md` |
 | Purga de datos caducados: qué se borra, plazos, activar y vigilar | `docs/purge.md` |
 | Plazos de conservación de todos los datos (fuente única) | `docs/retention.md` |
+| Derechos de acceso y supresión (enlaces, informe, admin) | `docs/privacy-requests.md` |
 | Qué tablas guardan datos de un cliente y cómo se borran, exportan o separan | `docs/client-data-map.md` |
-| Diseño del almacén de datos y la API `/stats` | `docs/warehouse.md` |
+| Diseño del almacén de datos | `docs/warehouse.md` |
+| Contrato de la API `/stats` (dashboard, consulta, catálogo) | `docs/stats-api.md` |
+| Buscador de clientes: reglas, roles, rendimiento | `docs/client-search.md` |
+| Telemetría técnica (logs → métricas por hora, informe, Grafana) | `docs/telemetry.md` |
+| Límites de peticiones por IP, tope por contacto, anti-abuso | `docs/rate-limits.md` |
 | Ensayar un despliegue sobre una réplica de la BD sin tocar producción | `docs/staging.md` |
+| Parar una API a propósito (STAGING, despliegue): mantenimiento en Uptime Kuma | `docs/uptime-kuma.md` |
 | Incidentes pasados | `docs/lessons-learned.md` |
 | Qué se registra en los logs y qué nunca (credenciales, datos personales) | `docs/logging.md` |
 
@@ -71,11 +77,11 @@ Todos desde la raíz del repo (`booking_api/`): las rutas de ficheros se constru
 
 - **Flujo del cliente (sin registro):** elige servicio, opcionalmente un worker (si no, el backend asigna uno), un hueco libre, y rellena nombre/email/teléfono. Email de confirmación opcional solo si `local_settings.booking_timeout` (minutos) está definido; si no se confirma, se autocancela con `check_booking_status`; `NULL`/`-1` lo desactiva (**desactivado para Sublime**: las reservas pasan directas a confirmadas). Después, email de "confirmada" con un enlace con token de usuario (válido hasta que acaba la reserva) para cancelar (existe la modificación, pero está **desactivada para Sublime**); cancelar/modificar envían su propio email.
 - **Backoffice:** solo inician sesión los workers de un local (`/api/v1/local/login`): historial y próximas reservas, cancelar reservas, gestionar servicios, horarios, días cerrados, workers y sus servicios.
-- **Niveles de auth / roles:** público, local/worker (JWT), usuario (token del email, solo su reserva), admin. Roles `A` admin, `L` local, `U` usuario. Estado de reserva `P` pendiente, `C` confirmada, `D` hecha, `X` cancelada.
+- **Niveles de auth / roles:** público, local/worker (JWT), usuario (token del email, solo su reserva), admin. Roles `A` admin, `L` local, `U` usuario. Estado de reserva `P` pendiente, `C` confirmada, `D` hecha, `X` cancelada, `N` ausente.
 - **Un worker nunca puede tener dos reservas solapadas.** Capa 1: lock Redis de corta duración por local (`waitAndRegisterBooking`/`perform_atomic_booking` en `helpers/BookingController.py`, `WATCH` + `SETEX`, clave = `local_id`, caducidad `MAX_TIMEOUT_WAIT_BOOKING`). Capa 2: la BD es la fuente de verdad (`getBookings(...)` comprueba solapes `C`/`P` antes de insertar). El secundario tiene su propio Redis, así que solo la capa 2 abarca ambos servidores.
 - **Toda reserva debe acabar con su email**, incluso con caídas de SMTP o reinicios: mantén la cola duradera (Redis AOF, `noeviction`) y no descartes tareas en silencio. Detalles en `docs/email-system.md`.
 - **Recordatorio de cita por email** (aislado a propósito): cola `reminders` con su propio `reminder-worker` y `reminder-beat`; a lo sumo uno por reserva y hora de cita (`UNIQUE` + claim atómico en BD); `booking.datetime_created` lo escriben triggers con la hora del servidor de BD (`DATABASE_TIMEZONE`), no UTC. Se activa a mano por local; runbook en `docs/reminders.md`.
-- **Modelo de datos** (una tabla por concepto): `booking`, `closed`, `file`, `local`, `local_settings`, `service`, `session_token`, `smtp_settings`, `timetable`, `worker`, `work_group` (un local puede tener varios, cada uno con sus servicios y workers); tablas de unión `service_booking`, `work_group_worker`; tablas de catálogo `status`, `weekday`. **Recordatorios (#133, `docs/reminders.md`):** `client` (identidad por local y teléfono; `booking.client_id`, que se mantiene siempre), `reminder` (una fila por reserva y hora de cita), `reminder_consent`, `reminder_enrollment`, `blocked_email`, `blocked_phone`, `local_reminder_excluded_phone` (teléfonos que no cuentan como cliente, #177), `local_reminder_settings`, `local_reminder_quiet_hours`, `local_reminder_activation` y los catálogos `reminder_channel` y `reminder_status`; apagado por defecto (`REMINDER_ENABLED`).
+- **Modelo de datos** (una tabla por concepto): `booking`, `closed`, `file`, `local`, `local_settings`, `service`, `session_token`, `smtp_settings`, `timetable`, `worker`, `work_group` (un local puede tener varios, cada uno con sus servicios y workers); tablas de unión `service_booking`, `work_group_worker`; tablas de catálogo `status`, `weekday`, `booking_origin` (quién crea la reserva; `booking_staff_creation` guarda el peluquero, #248). **Recordatorios (#133, `docs/reminders.md`):** `client` (identidad por local y teléfono; `booking.client_id`, que se mantiene siempre), `reminder` (una fila por reserva y hora de cita), `reminder_consent`, `reminder_enrollment`, `blocked_email`, `blocked_phone`, `local_reminder_excluded_phone` (teléfonos que no cuentan como cliente, #177), `local_reminder_settings`, `local_reminder_quiet_hours`, `local_reminder_activation` y los catálogos `reminder_channel` y `reminder_status`; apagado por defecto (`REMINDER_ENABLED`).
 
 ## Infraestructura (resumen)
 
@@ -87,7 +93,7 @@ Dos servidores, mismo código, ambos sobre la **misma MariaDB (en el primario)**
 - No expongas detalles internos de errores con `DEBUG` apagado; respeta la semántica `401`/`403`/`404` de arriba; comprueba la propiedad (`local_id`) en cada recurso de un local.
 - Sin acceso a producción desde sesiones desatendidas/cloud (sin `servers.local.md` ni credenciales de `booking-db`): no pidas ni inventes credenciales. Producción, SSH y despliegues los hace el dueño o una sesión que él supervise.
 - Los agentes nunca fusionan una PR, hacen push a `master`/`develop`, despliegan, cambian ajustes del repo ni ejecutan comandos destructivos de BD/Redis sin confirmación explícita del usuario.
-- Desplegar `master` afecta a los clientes del salón: solo en horas de baja carga, fuera del horario de apertura; verifica después con `scripts/smoke_test.sh`.
+- Desplegar `master` afecta a los clientes del salón: solo en horas de baja carga, fuera del horario de apertura; verifica después con `scripts/smoke_test.sh`. Antes de parar una API, decláralo en Uptime Kuma (MCP `uptime-kuma`).
 
 ## Flujo Git (GitFlow, obligatorio para personas y agentes, en local o en cloud)
 
@@ -105,10 +111,9 @@ Dos servidores, mismo código, ambos sobre la **misma MariaDB (en el primario)**
 
 ## Sesiones cloud
 
-Mismas reglas, sin un flujo más ligero. Cloud trae Python 3.13 pero los requirements fijados necesitan 3.11: usa `.venv/bin/python -m pytest ...` (un hook `SessionStart` en `.claude/settings.json` lo crea; ver `docs/testing.md`). Los hallazgos deben sobrevivir a la sesión: `private/` está en `.gitignore` y no existe en cloud, así que los bugs van al backlog (issues) y a la descripción de la PR.
+Mismas reglas, sin un flujo más ligero. Cloud trae Python 3.13 pero los requirements fijados necesitan 3.11: usa `.venv/bin/python -m pytest ...` (un hook `SessionStart` en `.claude/settings.json` lo crea; ver `docs/testing.md`). Los bugs van al backlog y a la descripción de la PR: `private/` no existe en cloud.
 
 ## Agentes y skills
 
-- Agentes (`.claude/agents/`): `booking-api-ops` (app + producción), `test-engineer` (QA), `scrum-master` (backlog/ramas/PR/hotfixes en GitHub), `security-reviewer` (revisión de seguridad de solo lectura), `docs-keeper` (documentación).
-- Skills (`.claude/skills/`): `backlog` (Issues/etiquetas/tablero de GitHub; scripts `issue.py`, `setup_repo.py`), `write-tests` (convenciones de tests por nivel, guarda `check_tests.py`), `test-bug-report` (ejecuta todos los niveles, analiza fallos en `private/reports/tests/*.json` + HTML, publica/enlaza bugs al backlog), `new-endpoint` (checklist de convenciones + plantilla), `release` (`release_check.py`: preparación y notas), `docs-check` (`check_docs.py`: referencias rotas, presupuesto de tamaño).
+- Agentes (`.claude/agents/`): `booking-api-ops`, `test-engineer`, `scrum-master`, `security-reviewer`, `docs-keeper`. Skills (`.claude/skills/`): `backlog`, `write-tests`, `test-bug-report`, `new-endpoint`, `release`, `docs-check`. Qué hace cada uno: la tabla de arriba y su propio fichero.
 - Cuando una tarea tenga un agente o skill que sabe hacerla, no describas aquí el procedimiento: ponlo en el agente/skill.

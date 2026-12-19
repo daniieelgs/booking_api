@@ -9,7 +9,7 @@ import jwt
 from cryptography.fernet import Fernet
 
 
-from globals import log_exception
+from globals import log, log_exception
 from globals import ADMIN_IDENTITY, ADMIN_ROLE, CRYPTO_KEY, DEFAULT_CRYPTO_JWT, JWT_ALGORITHM, LOCAL_ROLE, PASSWORD_SIZE, EXPIRE_TOKEN, EXPIRE_ACCESS, SECRET_JWT
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -60,6 +60,42 @@ def generateTokens(identity, localId, access_token = False, refresh_token = True
 
     return token_fresh if token_fresh else token_refresh
  
+def requestIsOwner() -> bool:
+    """La sesión de la petición en curso es la de la dueña del local (rol `L`). Falla cerrado: sin petición, sin token o con cualquier error, `False`.
+    Se calcula una vez por petición. Sirve a los schemas que ocultan un campo a los peluqueros (p. ej. `created_by`)."""
+    from flask import g, has_request_context
+    if not has_request_context():
+        return False
+    try:
+        from flask_jwt_extended import get_jwt
+        token_id = get_jwt()['token']
+    except Exception:
+        return False
+    cached = getattr(g, 'owner_session', None)  # (id del token, es dueña): ligado al token, así nunca se reutiliza con otra identidad
+    if cached is None or cached[0] != token_id:
+        try:
+            token = SessionTokenModel.query.get(token_id)
+            owner = bool(token and token.user_session.user == LOCAL_ROLE)
+        except Exception:
+            owner = False
+        cached = g.owner_session = (token_id, owner)
+    return cached[1]
+
+def ownerOnly(func):
+    """Decorador para los handlers que solo puede hacer la dueña del local (rol `L`): gestionar servicios, peluqueros, grupos de trabajo, horario, datos del
+    local y ficheros. El peluquero (`W`) y cualquier otro rol reciben 403 (#295). Va **debajo** de `@jwt_required`, pegado a la función: falla cerrado
+    (sin token válido en la base de datos, 403). Los `GET` que pinta la agenda no lo llevan."""
+    from functools import wraps
+    from flask_smorest import abort
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        if not requestIsOwner():
+            log('A non-owner session tried an owner-only action.', level='WARNING', event='app.message')
+            abort(403, message = 'You are not allowed to do this.')
+        return func(*args, **kwargs)
+    return wrapper
+
 def tokenExpiry(decoded):
     """Caducidad del JWT como UTC naive, o None si el token no caduca (sin `exp`): la purga (#215) nunca borra esos."""
     exp = decoded.get('exp')

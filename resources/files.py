@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from flask import request
 
 from flask_jwt_extended import get_jwt_identity, jwt_required
+from helpers.security import ownerOnly
 from flask_smorest import Blueprint, abort
 from flask.views import MethodView
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError
@@ -116,6 +117,7 @@ class LogosImagesUpload(MethodView):
     @blp.response(409, description='La imagen ya existe.')
     @blp.response(400, description='La imagen no es válida, el nombre de la imagen no es válido o la extensión no es válida.')
     @blp.response(201, FileSchema) 
+    @ownerOnly
     def post(self):
         f"""
         Obtiene todas las imágenes de logos. Parameter name: {PARAM_FILE_NAME}
@@ -128,6 +130,7 @@ class LogosImagesUpload(MethodView):
     @jwt_required(refresh=True)   
     @blp.response(404, description='La imagen no existe.')
     @blp.response(204, description='La imagen ha sido eliminada.') 
+    @ownerOnly
     def delete(self, name):
         f"""
         Elimina una imagen de logo.
@@ -152,6 +155,7 @@ class GalleryImagesUpload(MethodView):
     @blp.response(409, description='La imagen ya existe.')
     @blp.response(400, description='El archivo no es válido, el nombre de la imagen no es válido o la extensión no es válida.')
     @blp.response(201, FileSchema) 
+    @ownerOnly
     def post(self):
         f"""
         Sube una nueva imagen de galería. Parameter name: {PARAM_FILE_NAME}
@@ -164,6 +168,7 @@ class GalleryImagesDelete(MethodView):
     @jwt_required(refresh=True)   
     @blp.response(404, description='La imagen no existe.')
     @blp.response(204, description='La imagen ha sido eliminada.') 
+    @ownerOnly
     def delete(self, name):
         """
         Elimina una imagen de la galería.
@@ -180,6 +185,7 @@ class PagesUpload(MethodView):
     @blp.response(400, description='El archivo no es válido, el nombre del archivo no es válido o la extensión no es válida.')
     @blp.response(201, FileSchema) 
     @jwt_required(refresh=True)
+    @ownerOnly
     def post(self):
         f"""
         Sube una nueva página. Parameter name: {PARAM_FILE_NAME}
@@ -192,6 +198,7 @@ class PagesDelete(MethodView):
     @jwt_required(refresh=True)   
     @blp.response(404, description='La página no existe.')
     @blp.response(204, description='La página ha sido eliminada.') 
+    @ownerOnly
     def delete(self, name):
         f"""
         Elimina una página.

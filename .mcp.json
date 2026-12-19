@@ -2,7 +2,15 @@
   "mcpServers": {
     "booking-db": {
       "command": "python",
-      "args": ["mcp_servers/db_server.py"]
+      "args": [
+        "mcp_servers/db_server.py"
+      ]
+    },
+    "uptime-kuma": {
+      "command": "python",
+      "args": [
+        "mcp_servers/kuma_server.py"
+      ]
     }
   }
 }

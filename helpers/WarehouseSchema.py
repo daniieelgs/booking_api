@@ -79,11 +79,12 @@ fact_booking = Table(
     Column('weekday', SmallInteger, nullable=False),  # 0 = lunes
     Column('hour', SmallInteger, nullable=False),
     Column('worker_id', Integer, nullable=True),
-    Column('status', CHAR(1), nullable=False),  # P, C, D, X (más N cuando exista «no presentado», #249)
+    Column('status', CHAR(1), nullable=False),  # P, C, D, X, N (ausente, #249)
     Column('price', Numeric(12, 2), nullable=False),  # se congela al cerrar la reserva (D o X)
     Column('duration_min', Integer, nullable=False),
     Column('lead_minutes', Integer, nullable=True),  # cita menos creación; NULL si la creación es posterior o falta
     Column('reminder_consent', CHAR(1), nullable=False),  # A aceptó, D no aceptó, - sin dato
+    Column('origin', CHAR(1), nullable=False, default='W', server_default='W'),  # quién creó la reserva: W web, S peluquero, O dueña, A admin (#248)
     Column('client_ref', Integer, nullable=True),
     Column('source_deleted', Boolean, nullable=False, default=False),  # la fila operacional se borró a mano
     Column('source_updated', DateTime, nullable=True),
@@ -169,6 +170,11 @@ sum_consent_day = Table(
     LOCAL(), Column('day', Date, nullable=False), Column('consent', CHAR(1), nullable=False), COUNT('bookings'),
     PrimaryKeyConstraint('local_id', 'day', 'consent'),
 )
+sum_origin_day = Table(
+    'sum_origin_day', warehouse_metadata,
+    LOCAL(), Column('day', Date, nullable=False), Column('origin', CHAR(1), nullable=False), COUNT('bookings'), PRICE('revenue'),  # solo reservas activas
+    PrimaryKeyConstraint('local_id', 'day', 'origin'),
+)
 sum_client_month = Table(
     'sum_client_month', warehouse_metadata,
     LOCAL(), Column('month', Date, nullable=False), Column('client_ref', Integer, nullable=False),
@@ -186,7 +192,7 @@ sum_period_clients = Table(
 )
 
 # Tablas que se reconstruyen por (local, día) desde `fact_booking`
-DAY_SUMMARIES = (sum_day, sum_hour, sum_service_day, sum_status_day, sum_worker_service_day, sum_service_pair_day, sum_consent_day)
+DAY_SUMMARIES = (sum_day, sum_hour, sum_service_day, sum_status_day, sum_worker_service_day, sum_service_pair_day, sum_consent_day, sum_origin_day)
 
 
 def personal_columns():

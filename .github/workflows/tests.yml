@@ -9,6 +9,9 @@ on:
     branches: [master, develop]
   pull_request:
     branches: [master, develop]
+    # `edited` incluye el cambio de base: al fusionar la PR de abajo de una cadena de PR apiladas, GitHub reapunta la siguiente a `develop` y sin este tipo el
+    # check `tests` que exigen los rulesets no se ejecutaba nunca (la PR quedaba bloqueada hasta cerrarla y reabrirla, #285).
+    types: [opened, synchronize, reopened, edited]
 
 concurrency:
   group: tests-${{ github.ref }}

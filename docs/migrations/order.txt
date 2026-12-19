@@ -10,3 +10,13 @@ reminders-M5-unsubscribe-link.sql
 reminders-M6-excluded-phone.sql
 warehouse-M2-booking-indexes.sql
 warehouse-M1-schema.sql
+bookings-M1-absent-status.sql
+bookings-M2-origin.sql
+warehouse-M3-origin.sql
+retention-M1-booking-purge.sql
+privacy-M1-requests.sql
+privacy-M2-blocklist-pseudonym.sql
+privacy-M3-page-urls.sql
+search-M1-client-search-index.sql
+telemetry-M1-schema.sql
+telemetry-M2-views.sql
