@@ -4,6 +4,7 @@ Quién puede (peluquero de la reserva o dueña del local), cuándo (en cualquier
 correcto sin pisar un hueco ya ocupado, que una ausencia sea un estado final, que no se envíe nada al cliente y que el paso automático a «hecha» no la pise.
 """
 import datetime
+import pytz
 from unittest import mock
 
 from flask_testing import TestCase
@@ -157,7 +158,8 @@ class TestTransitions(AbsentCase):
         self.assertEqual((r.status_code, r.json['status']['status']), (200, 'N'), r.json)
 
     def test_a_booking_that_has_not_ended_yet_counts_as_future(self):
-        now = datetime.datetime.now()
+        # Hora de reloj del local (Europe/Madrid), no la del proceso: en CI el reloj es UTC y la prueba fallaba en invierno.
+        now = datetime.datetime.now(pytz.timezone('Europe/Madrid')).replace(tzinfo=None)
         running = self.booking('C', now - datetime.timedelta(minutes=5), minutes=60)
         self.assertEqual(self.put(running).status_code, 409)
         ended = self.booking('C', now - datetime.timedelta(minutes=90), minutes=60, worker=self.luis)
