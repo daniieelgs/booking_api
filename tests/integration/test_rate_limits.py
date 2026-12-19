@@ -1,6 +1,7 @@
 """Límites de peticiones y protección anti-abuso (#204, docs/rate-limits.md): límite por IP, tope de reservas activas por contacto, rango de fechas
 y límite por sesión de `/stats`. Todo apagado por defecto."""
 import datetime
+import pytz
 from unittest import mock
 
 import globals as g
@@ -265,7 +266,8 @@ class TestActiveBookingsOfContact(ContactCase):
         self.assertEqual(active_bookings_of_contact(self.local(), 'secreto@example.com', None), 2)
 
     def test_a_booking_in_progress_still_counts_and_one_that_ended_does_not(self):
-        now = datetime.datetime.now()
+        # Hora de reloj del local (Europe/Madrid), no la del proceso: en CI el reloj es UTC y la prueba fallaba en invierno.
+        now = datetime.datetime.now(pytz.timezone('Europe/Madrid')).replace(tzinfo=None)
         self.booking('C', now - datetime.timedelta(minutes=10), minutes=60)
         self.booking('C', now - datetime.timedelta(hours=5), minutes=30)
         self.assertEqual(active_bookings_of_contact(self.local(), 'secreto@example.com', None), 1)
