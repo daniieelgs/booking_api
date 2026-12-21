@@ -272,6 +272,15 @@ class TestActiveBookingsOfContact(ContactCase):
         self.booking('C', now - datetime.timedelta(hours=5), minutes=30)
         self.assertEqual(active_bookings_of_contact(self.local(), 'secreto@example.com', None), 1)
 
+    def test_bookings_made_by_the_staff_do_not_count(self):
+        for days, origin in ((2, 'O'), (3, 'S'), (4, 'A'), (5, 'W')):
+            b = self.booking('C', at(days))
+            self.link(b)
+            db.session.execute(db.text('update booking set origin = :origin where id = :id'), {'origin': origin, 'id': b})
+        db.session.commit()
+        self.assertEqual(active_bookings_of_contact(self.local(), 'secreto@example.com', None), 1)
+        self.assertEqual(active_bookings_of_contact(self.local(), None, '600111222'), 1)
+
     def test_other_locals_bookings_do_not_count(self):
         self.booking('C', at(2), worker=self.workers[B][0])
         self.assertEqual(active_bookings_of_contact(self.local(A), 'secreto@example.com', None), 0)

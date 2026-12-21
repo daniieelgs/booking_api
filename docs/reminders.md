@@ -6,7 +6,7 @@ Recordatorio por email, ~24 h antes de la cita, con consentimiento del cliente. 
 
 ## 1. Cómo funciona (en 30 segundos)
 
-1. Al reservar, el frontend manda `reminder_opt_in` (casilla opcional). El backend guarda la decisión en `reminder_consent` (con el texto que vio el cliente) y enlaza la reserva a su `client` por teléfono (esto último se hace **siempre**, esté o no activado el sistema).
+1. Al reservar, el frontend manda `reminder_opt_in` (casilla opcional). El backend guarda la decisión en `reminder_consent` (con el texto que vio el cliente) y enlaza la reserva a su `client` por teléfono (esto último se hace **siempre**, esté o no activado el sistema). Desde el backoffice (`POST /booking`) el personal puede mandar el mismo campo para registrar lo que le ha dicho el cliente: `true`/`false` solo si lo ha dicho; si no, se omite. El texto guardado es el de la casilla web; la reserva queda identificada como del personal por `booking.origin`.
 2. Cada `REMINDER_SWEEP_MINUTES` (5) el **barrido** (`reminder_sweep`, cola `reminders`) busca reservas confirmadas, con consentimiento y dentro de la ventana, crea su fila `reminder` (una por reserva y hora de cita) y encola el envío de las que ya vencen.
 3. `send_reminder_task` reclama la fila (atómicamente), **revalida con los datos de ahora** (reserva confirmada y a la misma hora, email, consentimiento vigente, email no bloqueado, más de `min_minutes` de antelación) y envía. Si falla, reintenta con espera lineal (`REMINDER_RETRY_MINUTES` × nº de intento, hasta `REMINDER_MAX_ATTEMPTS`) y después queda `abandoned`.
 4. El cliente puede darse de baja desde el enlace del correo (se bloquea ese email en ese local) y cancelar la cita desde el botón.
