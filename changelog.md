@@ -1,6 +1,9 @@
 
 # Endpoint changelog
 
+- **Reservas desde el backoffice** (v1.10.0) :
+    1. `POST /booking/local/{id}`: el tope `BOOKING_MAX_ACTIVE_PER_CONTACT` cuenta solo las reservas hechas en la web. Las creadas por el personal o el administrador ya no gastan el cupo del cliente.
+
 - **GET api/v1/booking/all | /all/week | /all/month y las vistas públicas de reservas** (#305; v1.9.3; sin cambios de contrato): el listado cargaba los servicios de cada reserva con una consulta propia (N+1) y un mes con ~470 reservas hacía ~950 consultas y tardaba ~9 s. Ahora los carga todos en una consulta y el número de consultas no depende de cuántas reservas haya. La respuesta es idéntica (`services`, `total_price`).
 
 - **PUT | PATCH | GET api/v1/local** (bloque `local_settings`) y solicitudes de privacidad (#297; v1.9.2; migración `privacy-M3-page-urls.sql`) :
