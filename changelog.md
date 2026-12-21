@@ -1,6 +1,8 @@
 
 # Endpoint changelog
 
+- **Todas las respuestas JSON** (#308; v1.9.4; sin cambios de contrato): van comprimidas con gzip (`Content-Encoding: gzip`, `Vary: Accept-Encoding`) cuando el cliente manda `Accept-Encoding: gzip`. El frontend no cambia: el navegador y `fetch` descomprimen solos. Ver `docs/infrastructure.md`.
+
 - **GET api/v1/booking/all | /all/week | /all/month y las vistas públicas de reservas** (#305; v1.9.3; sin cambios de contrato): el listado cargaba los servicios de cada reserva con una consulta propia (N+1) y un mes con ~470 reservas hacía ~950 consultas y tardaba ~9 s. Ahora los carga todos en una consulta y el número de consultas no depende de cuántas reservas haya. La respuesta es idéntica (`services`, `total_price`).
 
 - **PUT | PATCH | GET api/v1/local** (bloque `local_settings`) y solicitudes de privacidad (#297; v1.9.2; migración `privacy-M3-page-urls.sql`) :
