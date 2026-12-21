@@ -31,6 +31,12 @@ ServerName ${SERVER_NAME}
         Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
     </IfModule>
 
+    # Compresión gzip de las respuestas JSON (#308): un mes de reservas pasa de ~520 kB a ~40 kB. mod_deflate solo comprime
+    # si el cliente manda `Accept-Encoding: gzip` (todos los navegadores lo hacen) y añade `Vary: Accept-Encoding` solo.
+    <IfModule mod_deflate.c>
+        AddOutputFilterByType DEFLATE application/json
+    </IfModule>
+
     # Configuración de WSGI
     WSGIPassAuthorization On
     WSGIDaemonProcess booking-api python-path=/app home=/app user=apiuser group=apiuser
