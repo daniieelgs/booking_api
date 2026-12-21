@@ -979,6 +979,9 @@ class BookingSession(MethodView):
         """
         Crea una nueva reserva identificada por parte del local, identificado por el token de sesión refresco. Queda registrada como creada desde el backoffice
         (`origin` `S` con el peluquero de la sesión, o `O` si es la dueña); el origen no se puede indicar en el cuerpo.
+
+        Cualquier peluquero puede reservar para cualquier peluquero del local (`worker_id`); sin `worker_id` se asigna uno libre del grupo de los servicios.
+        `force` es solo de la dueña.
         """
         
         role, creatorId = staffSession(request, _uuid)
@@ -990,8 +993,7 @@ class BookingSession(MethodView):
         session = None
         
         if workerSession:
-            new_booking['worker_id'] = workerId
-            force = False
+            force = False  # un peluquero elige para quién es la reserva, pero no puede saltarse las comprobaciones
                     
         try:
             

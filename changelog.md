@@ -3,6 +3,7 @@
 
 - **Reservas desde el backoffice** (v1.10.0) :
     1. `POST /booking/local/{id}`: el tope `BOOKING_MAX_ACTIVE_PER_CONTACT` cuenta solo las reservas hechas en la web. Las creadas por el personal o el administrador ya no gastan el cupo del cliente.
+    2. `POST /booking` (personal): **cambio de comportamiento** para el peluquero. Antes su `worker_id` se sustituía siempre por el suyo; ahora puede reservar para cualquier peluquero del local, y **sin `worker_id` se asigna uno libre** (ya no él mismo). El panel debe enviar `worker_id` si quiere que sea para quien reserva. `force` sigue siendo solo de la dueña. El peluquero sigue sin poder ver ni cancelar reservas de otros.
 
 - **GET api/v1/booking/all | /all/week | /all/month y las vistas públicas de reservas** (#305; v1.9.3; sin cambios de contrato): el listado cargaba los servicios de cada reserva con una consulta propia (N+1) y un mes con ~470 reservas hacía ~950 consultas y tardaba ~9 s. Ahora los carga todos en una consulta y el número de consultas no depende de cuántas reservas haya. La respuesta es idéntica (`services`, `total_price`).
 
