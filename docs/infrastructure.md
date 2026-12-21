@@ -30,6 +30,23 @@ El secundario es un servidor personal del dueño con servicios confidenciales aj
 ### Acceso Docker restringido para el desarrollador del proyecto (secundario)
 La cuenta del desarrollador no tiene grupo `docker` ni sudo general. Ejecuta `sudo booking-docker <acción>`, un wrapper propiedad de root (`/usr/local/bin/booking-docker`, permitido por `/etc/sudoers.d/booking-docker`) que solo acepta `ps` (lista los contenedores `docker-*` de este proyecto), `logs <contenedor> [1-2000 líneas]` y `restart <contenedor>` (solo `docker-web-1`, `docker-worker-1`, `docker-beat-1`). Todo lo demás se rechaza; los nombres de contenedor son una lista cerrada. **Estos dos ficheros viven solo en el secundario y no están en el repo a propósito**; si cambian los nombres de contenedor o la ruta del proyecto, edita el wrapper allí con `sudo`.
 
+## Compresión de las respuestas JSON (#308)
+
+Las respuestas `application/json` van comprimidas con gzip (un mes de reservas: ~520 kB → ~40 kB, unos 6 ms de CPU). Solo se comprime si el cliente manda `Accept-Encoding: gzip`, que es lo que hacen todos los navegadores; los demás reciben el JSON sin comprimir. El frontend no cambia.
+
+- **Primario:** viene de `apache-flask.conf.template` (se regenera al arrancar el contenedor `web`): basta `git pull` y reiniciar `web`.
+- **Secundario:** el Apache del sistema es el que responde y se comparte con otros proyectos, así que **no está en el repo** y requiere `sudo`. Añade dentro del `<VirtualHost *:443>` de `/etc/apache2/sites-enabled/booking-api.conf`:
+
+  ```apache
+  <IfModule mod_deflate.c>
+      AddOutputFilterByType DEFLATE application/json
+  </IfModule>
+  ```
+
+  y aplica con `sudo apachectl configtest && sudo systemctl reload apache2` (**reload, nunca restart**: reiniciaría los demás sitios). `mod_deflate` ya está cargado.
+- **Comprobar:** `curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' https://<api>/api/v1/booking/status | grep -i content-encoding` debe dar `content-encoding: gzip`.
+- **Deshacer:** quitar el bloque y reiniciar `web` (primario) o recargar Apache (secundario).
+
 ## Recordatorios de reserva: contenedores aislados
 
 Los recordatorios (#133; runbook en [`reminders.md`](reminders.md)) corren en **dos contenedores propios**, `reminder-worker` y `reminder-beat` (imagen `booking-base`, sin reconstruir nada), para que un fallo o una ráfaga de recordatorios no toque a las reservas ni a sus emails. Mismo Redis y misma MariaDB, pero:
