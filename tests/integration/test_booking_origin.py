@@ -169,7 +169,7 @@ class TestWhoSeesWhat(OriginCase):
     def setUp(self):
         super().setUp()
         self.creator = self.worker_ids[0]
-        self.booking_id = self.create(self.worker(self.creator)).json['id']
+        self.booking_id = self.create(self.worker(self.creator), extra={'worker_id': self.creator}).json['id']  # sin worker_id podría tocarle a otro
 
     def test_the_owner_sees_the_creator_in_the_detail_and_in_the_listing(self):
         day = (datetime.datetime.now() + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
