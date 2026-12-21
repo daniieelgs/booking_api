@@ -16,6 +16,7 @@ class TestGetBookingsLocking(unittest.TestCase):
     def run_get_bookings(self, **kwargs):
         query = mock.MagicMock()
         query.filter.return_value = query
+        query.options.return_value = query
         query.with_for_update.return_value = query
         query.all.return_value = []
         with mock.patch.object(BookingController, 'LocalModel') as local_model, \

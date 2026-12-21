@@ -1,6 +1,8 @@
 
 # Endpoint changelog
 
+- **GET api/v1/booking/all | /all/week | /all/month y las vistas públicas de reservas** (#305; v1.9.3; sin cambios de contrato): el listado cargaba los servicios de cada reserva con una consulta propia (N+1) y un mes con ~470 reservas hacía ~950 consultas y tardaba ~9 s. Ahora los carga todos en una consulta y el número de consultas no depende de cuántas reservas haya. La respuesta es idéntica (`services`, `total_price`).
+
 - **PUT | PATCH | GET api/v1/local** (bloque `local_settings`) y solicitudes de privacidad (#297; v1.9.2; migración `privacy-M3-page-urls.sql`) :
     1. `local_settings` gana **`privacy_access_url`** (página de la web del local para descargar los datos) y **`privacy_erasure_url`** (página para confirmar la eliminación), como `cancel_link`/`update_link`. Se envían en `PUT`/`PATCH /local` dentro de `local_settings`; deben ser `https` y **sin `#`** (el backend añade `#kind=...&token=...`), o `null` para quitarlas (`422` si no). Si la web usa una sola página, la misma URL en las dos.
     2. Sustituye a la variable global `PRIVACY_PAGE_URL` (eliminada). Un local **sin sus URL no envía enlaces**: `POST /privacy/access-request` y `/erasure-request` siguen respondiendo el mismo `202` (no se revela qué locales están configurados), pero no sale ningún correo y queda `privacy.not_configured` en los logs con su `local_id`. Hay que configurarlas **antes** de activar `PRIVACY_PUBLIC_ENABLED`.

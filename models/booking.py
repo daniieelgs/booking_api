@@ -84,5 +84,5 @@ class BookingModel(db.Model):
         
     @property
     def total_price(self):
-        total_price = sum(service_booking.service.price for service_booking in self.service_bookings)
-        return total_price
+        # Suma sobre `services` (que el listado ya trae cargado), no sobre `service_bookings`: así no hay una consulta más por reserva
+        return sum(service.price for service in self.services)
