@@ -968,7 +968,7 @@ class BookingSession(MethodView):
                 
     @log_route
     @blp.arguments(UpdateParams, location='query')
-    @blp.arguments(BookingSchema)
+    @blp.arguments(BookingCreateSchema)
     @blp.response(404, description='El local no existe, el servicio no existe, el trabajador no existe o la reserva no existe.')
     @blp.response(400, description='Fecha no válida o no se ha proporcionado el token de sesión.')
     @blp.response(403, description='No tienes permisos para crear la reserva.')
@@ -979,6 +979,12 @@ class BookingSession(MethodView):
         """
         Crea una nueva reserva identificada por parte del local, identificado por el token de sesión refresco. Queda registrada como creada desde el backoffice
         (`origin` `S` con el peluquero de la sesión, o `O` si es la dueña); el origen no se puede indicar en el cuerpo.
+
+        Cualquier peluquero puede reservar para cualquier peluquero del local (`worker_id`); sin `worker_id` se asigna uno libre del grupo de los servicios.
+        `force` es solo de la dueña.
+
+        El campo opcional `reminder_opt_in` registra que el cliente pidió (`true`) o rechazó (`false`) el recordatorio. Enviarlo solo si el cliente lo ha dicho:
+        `false` cuenta como rechazo suyo. Sin el campo no se registra nada y la reserva no recibirá recordatorio.
         """
         
         role, creatorId = staffSession(request, _uuid)
@@ -987,11 +993,12 @@ class BookingSession(MethodView):
         force = 'force' in params and params['force'] and not workerSession
         notify = 'notify' in params and params['notify']
         
+        reminder_opt_in = new_booking.pop('reminder_opt_in', None)
+        
         session = None
         
         if workerSession:
-            new_booking['worker_id'] = workerId
-            force = False
+            force = False  # un peluquero elige para quién es la reserva, pero no puede saltarse las comprobaciones
                     
         try:
             
@@ -1025,7 +1032,7 @@ class BookingSession(MethodView):
             log("Booking created.", uuid=_uuid, event='booking.created', booking_id=booking.id, local_id=local_id, source='backoffice',
                 worker_assigned=booking.worker_id is not None, services=len(booking.services))
 
-            sync_booking_client(booking, local_id, _uuid=_uuid)
+            register_booking_reminder_data(booking, local_id, reminder_opt_in, _uuid=_uuid)
             
             if notify:
                 log(f"Sending confirmation email for booking '{booking.id}'.", uuid=_uuid)

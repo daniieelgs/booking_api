@@ -49,7 +49,7 @@ Cubos, todos por IP (las IPv6 se agrupan por /64) y con ventana fija en Redis:
 
 Solo en la reserva **pública**: si el teléfono (normalizado, la misma identidad `client` de los recordatorios) o el correo (sin distinguir mayúsculas) ya tienen ese número
 de reservas **pendientes o confirmadas que aún no han terminado** en el local, la nueva se rechaza con `409` y un mensaje genérico (que no dice cuál de los dos coincidió).
-El personal del local no tiene este tope. Valor orientativo: 5 (una familia que reserva junta cabe). `0` = apagado.
+El personal del local no tiene este tope, y las reservas que crea desde el backoffice (o el administrador) **no cuentan** para el cupo del cliente: solo cuentan las hechas en la web. Valor orientativo: 5 (una familia que reserva junta cabe). `0` = apagado.
 
 Es un tope blando: peticiones simultáneas del mismo contacto pueden pasarse (hasta tantas como quepan en el límite por IP). El solape de un mismo peluquero no depende de esto (lock + BD).
 

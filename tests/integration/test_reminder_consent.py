@@ -135,6 +135,27 @@ class TestBookingOptIn(ReminderConsentTestCase):
         self.assertFalse([c for c in BookingModel.__table__.columns.keys() if c.startswith('reminder')])
 
 
+class TestStaffBookingOptIn(ReminderConsentTestCase):
+    """`POST /booking` (backoffice): el personal registra lo que le ha dicho el cliente."""
+
+    def staff_booking(self, **overrides):
+        return self.client.post(getUrl('booking'), headers={'Authorization': f'Bearer {self.local.refresh_token}'},
+                                data=json.dumps(self.booking_data(**overrides)), content_type='application/json')
+
+    def test_true_records_an_accepting_decision_and_links_the_client(self):
+        r = self.staff_booking(reminder_opt_in=True)
+
+        self.assertEqual(r.status_code, 201, r.json)
+        self.assertIs(self.consent_of(r.json['id']).accepted, True)
+        self.assertEqual(db.session.get(ClientModel, db.session.get(BookingModel, r.json['id']).client_id).phone_norm, PHONE_NORM)
+
+    def test_without_the_field_no_decision_is_recorded(self):
+        r = self.staff_booking()
+
+        self.assertEqual(r.status_code, 201, r.json)
+        self.assertIsNone(self.consent_of(r.json['id']))
+
+
 class TestClientLink(ReminderConsentTestCase):
 
     def test_booking_is_linked_to_a_client_created_from_the_normalized_phone(self):

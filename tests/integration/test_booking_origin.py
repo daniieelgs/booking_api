@@ -95,6 +95,21 @@ class TestOriginByCreator(OriginCase):
         self.assertEqual(seen['created_by']['id'], creator)
         self.assertEqual(db.session.get(BookingStaffCreationModel, r.json['id']).worker_id, creator)
 
+    def test_a_worker_can_book_for_another_worker_and_is_still_the_creator(self):
+        creator, other = self.worker_ids[0], self.worker_ids[1]
+        r = self.create(self.worker(creator), extra={'worker_id': other})
+        self.assertEqual(r.status_code, 201, r.json)
+        booking = db.session.get(BookingModel, r.json['id'])
+        self.assertEqual((booking.worker_id, booking.origin, booking.staff_creation.worker_id), (other, 'S', creator))
+
+    def test_a_worker_cannot_force_over_a_busy_slot(self):
+        creator, other = self.worker_ids[0], self.worker_ids[1]
+        self.assertEqual(self.create(self.owner(), extra={'worker_id': other}).status_code, 201)
+        r = self.client.post(getUrl('booking') + '?force=true', headers=self.worker(creator), data=json.dumps(self.body(worker_id=other)),
+                             content_type='application/json')
+        self.assertEqual(r.status_code, 409, r.json)
+        self.assertEqual(BookingModel.query.count(), 1)
+
     def test_the_body_of_an_authenticated_create_cannot_set_it_either(self):
         for headers in (self.owner(), self.worker(self.worker_ids[0])):
             r = self.create(headers, extra={'origin': 'W'})
@@ -154,7 +169,7 @@ class TestWhoSeesWhat(OriginCase):
     def setUp(self):
         super().setUp()
         self.creator = self.worker_ids[0]
-        self.booking_id = self.create(self.worker(self.creator)).json['id']
+        self.booking_id = self.create(self.worker(self.creator), extra={'worker_id': self.creator}).json['id']  # sin worker_id podría tocarle a otro
 
     def test_the_owner_sees_the_creator_in_the_detail_and_in_the_listing(self):
         day = (datetime.datetime.now() + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
