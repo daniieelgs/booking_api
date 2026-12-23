@@ -1,14 +1,14 @@
 
 # Endpoint changelog
 
-- **Protección ante ráfagas de peticiones** (#322; v1.12.0; ver `docs/rate-limits.md`) :
+- **Protección ante ráfagas de peticiones** (#322; v1.10.0; ver `docs/rate-limits.md`) :
     1. Cualquier petición con cuerpo de más de **16 MB** recibe `413`; sin un token válido, el tope es de **128 KB** (`413`; `411` si llega sin `Content-Length`).
     2. Con el servidor saturado, el primario responde `503` o `504` con `Retry-After` y cabeceras CORS. Conviene tratarlos como el `429`: avisar y reintentar.
     3. Con `RATE_LIMIT_FLOOD_MODE=enforce` (apagado por defecto), más de 300 peticiones en 10 s desde una IP reciben `429` con `Retry-After`.
     4. El margen extra de `RATE_LIMIT_AUTH_FACTOR` exige un token con firma válida; antes bastaba la cabecera `Authorization`.
     5. `GET /health` puede devolver un estado de hasta 3 s de antigüedad.
 
-- **Sincronización de ficheros públicos entre servidores** (v1.11.0) :
+- **Sincronización de ficheros públicos entre servidores** (v1.10.0) :
     1. Basta con subir un logo, una imagen o una página en un servidor: el otro lo descarga al pedirlo y una tarea diaria actualiza los cambiados y retira los borrados. Apagada hasta `FILE_SYNC_ENABLED=1`. Ver `docs/file-sync.md`.
     2. `POST /api/v1/admin/files/sync` (`dry_run`): sincronización manual del servidor llamado, con token de administrador.
     3. `POST /api/v1/files/logos` y `/gallery` con un fichero ya registrado devuelven `409` sin escribir en disco (antes podían responder `500`); `DELETE` funciona aunque ese servidor no tenga el fichero.
