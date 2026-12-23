@@ -1,4 +1,6 @@
-FROM python:3.11-slim
+# La distribución va fijada (#323): Dockerfile.flask instala el mod_wsgi de Debian, que solo ve las dependencias si el Python del sistema
+# es la misma versión que el de esta imagen (bookworm = 3.11; trixie trae 3.13 y Apache responde 500 a todo).
+FROM python:3.11-slim-bookworm
 
 WORKDIR /app
 
