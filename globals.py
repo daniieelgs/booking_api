@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.11.1'
+VERSION = '1.12.0'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -432,7 +432,13 @@ RATE_LIMIT_PUBLIC_WRITE_PER_MINUTE = int(os.getenv('RATE_LIMIT_PUBLIC_WRITE_PER_
 RATE_LIMIT_BOOKING_CREATE_PER_HOUR = int(os.getenv('RATE_LIMIT_BOOKING_CREATE_PER_HOUR', 20))  # POST /booking/local/{id} por IP y hora
 RATE_LIMIT_LOGIN_PER_HOUR = int(os.getenv('RATE_LIMIT_LOGIN_PER_HOUR', 30))  # POST /local/login por IP y hora (adivinar contraseñas)
 RATE_LIMIT_FILES_PER_MINUTE = int(os.getenv('RATE_LIMIT_FILES_PER_MINUTE', 1200))  # /public/... (imágenes)
-RATE_LIMIT_AUTH_FACTOR = int(os.getenv('RATE_LIMIT_AUTH_FACTOR', 5))  # con cabecera Authorization, lectura y escritura admiten este múltiplo (el salón comparte IP)
+RATE_LIMIT_AUTH_FACTOR = int(os.getenv('RATE_LIMIT_AUTH_FACTOR', 5))  # con un JWT válido, lectura y escritura admiten este múltiplo (el salón comparte IP)
+# Topes anti-DoS (#322). El techo anti-flood va muy por encima del uso normal y tiene su propio modo, independiente de RATE_LIMIT_MODE.
+RATE_LIMIT_FLOOD_MODE = os.getenv('RATE_LIMIT_FLOOD_MODE', 'off').strip().lower()  # off | log | enforce
+RATE_LIMIT_FLOOD_PER_10_SECONDS = int(os.getenv('RATE_LIMIT_FLOOD_PER_10_SECONDS', 300))  # por IP; 0 lo apaga
+RATE_LIMIT_FLOOD_FILES_PER_10_SECONDS = int(os.getenv('RATE_LIMIT_FLOOD_FILES_PER_10_SECONDS', 600))  # el mismo techo para `/public/...`
+MAX_UPLOAD_BYTES = int(os.getenv('MAX_UPLOAD_BYTES', 16 * 1024 * 1024))  # cuerpo máximo de cualquier petición (subida de imágenes); 0 = sin tope
+MAX_ANONYMOUS_BODY_BYTES = int(os.getenv('MAX_ANONYMOUS_BODY_BYTES', 128 * 1024))  # cuerpo máximo sin un JWT válido; 0 = sin tope propio
 RATE_LIMIT_STATS_PER_MINUTE = int(os.getenv('RATE_LIMIT_STATS_PER_MINUTE', 120))  # /stats/* por sesión y minuto (siempre activo; 0 lo apaga)
 BOOKING_MAX_ACTIVE_PER_CONTACT = int(os.getenv('BOOKING_MAX_ACTIVE_PER_CONTACT', 0))  # reservas activas por teléfono o correo en la reserva pública; 0 = apagado
 PUBLIC_BOOKING_RANGE_MAX_DAYS = int(os.getenv('PUBLIC_BOOKING_RANGE_MAX_DAYS', 62))  # rango máximo de fechas en las lecturas públicas de reservas

@@ -1,7 +1,8 @@
 # Límites de peticiones y protección anti-abuso
 
 Qué protege la API de un script que la sature o llene la agenda de reservas falsas (#204), cómo activarlo sin riesgo y qué vigilar. Todo es configurable por entorno
-(`globals.py`, `.env.example`) y **está apagado por defecto**: desplegar el código no cambia nada hasta activarlo.
+(`globals.py`, `.env.example`). Los límites por IP que responden `429` **están apagados por defecto**; los topes que protegen los recursos del servidor (tamaño del cuerpo,
+colas y clientes lentos) actúan desde el despliegue (ver «Protección de recursos»).
 
 ## Qué hay
 
@@ -27,8 +28,8 @@ Cubos, todos por IP (las IPv6 se agrupan por /64) y con ventana fija en Redis:
 | `login` | `POST /local/login` (dueña y peluqueros) | 30 (`RATE_LIMIT_LOGIN_PER_HOUR`) | 1 h |
 | `files` | `/public/...` (imágenes) | 1200 (`RATE_LIMIT_FILES_PER_MINUTE`) | 1 min |
 
-- Con cabecera `Authorization`, `read` y `write` usan otro cubo con el límite multiplicado por `RATE_LIMIT_AUTH_FACTOR` (5): el personal del salón comparte IP, pero la
-  cabecera no demuestra nada (los endpoints públicos la ignoran), así que añadirla no quita el límite. `booking-create` y `login` no distinguen la cabecera (el login no tiene otro freno contra adivinar contraseñas).
+- Con un token válido del salón o de administrador en `Authorization: Bearer` (el de una reserva pública no cuenta), `read` y `write` usan otro cubo con el límite multiplicado por `RATE_LIMIT_AUTH_FACTOR` (5): el
+  personal del salón comparte IP. Una cabecera inventada no sube el límite (se comprueba la firma, sin consultar la BD). `booking-create` y `login` no distinguen el token (el login no tiene otro freno contra adivinar contraseñas).
 - Exentos: `/health`, `/version`, la documentación de OpenAPI y `OPTIONS` (CORS). Los endpoints de privacidad también entran (sus límites propios se suman). Un límite en `0` desactiva su cubo.
 - Si Redis falla, **deja pasar** y registra `ratelimit.unavailable_open`: las lecturas públicas no se caen por el limitador. El limitador usa su propio cliente de Redis (timeouts de 0,2 s, sin reintentos) y, tras un fallo, se salta Redis 10 s, para no retener a cada petición.
 - Ventana fija: en el cambio de ventana puede pasar hasta el doble del límite en dos ventanas seguidas (40 reservas en dos minutos como máximo en `booking-create`). Es aceptable como freno de abuso.
@@ -44,6 +45,36 @@ Cubos, todos por IP (las IPv6 se agrupan por /64) y con ventana fija en Redis:
 3. **Modo `enforce`** (`RATE_LIMIT_MODE=enforce`): responde `429`. **El frontend debe tratar el `429`** (mensaje «inténtalo de nuevo en unos segundos» y respetar `Retry-After`)
    antes de activarlo.
 4. Para apagarlo: `RATE_LIMIT_MODE=off` y reiniciar `web`. Un valor desconocido equivale a `off`.
+
+## Techo anti-flood por IP (`RATE_LIMIT_FLOOD_MODE`)
+
+Un segundo límite, con modo propio (`off` por defecto | `log` | `enforce`), pensado solo para cortar ráfagas: `RATE_LIMIT_FLOOD_PER_10_SECONDS` (300) peticiones por IP cada
+10 s, sumando todos los endpoints. Ningún frontend legítimo se acerca, así que **puede activarse antes de que los frontends traten el `429`**, a diferencia de `RATE_LIMIT_MODE`.
+
+- Exentos: `OPTIONS` y `/health`. Las imágenes (`/public/...`) tienen su propio techo, `RATE_LIMIT_FLOOD_FILES_PER_10_SECONDS` (600). Responde `429` + `Retry-After`.
+- Las peticiones que rechaza **no escriben línea `http.request`** (para no llenar el disco): queda una `ratelimit.limited` (`bucket: ip-flood`, con la `ip`) por IP y minuto.
+  Por eso la telemetría no las cuenta: vigila ese evento.
+- Activarlo: primero `TRUSTED_PROXIES` correcto (si no, todos los clientes comparten la IP del proxy y se cortan entre sí), luego `log` unos días, y `enforce`. Reinicia `web`.
+
+## Protección de recursos (actúa sin activar nada)
+
+Un límite por IP no basta si el ataque llega desde muchas IPs: estos topes hacen que la API rechace el exceso en vez de caerse.
+
+| Protección | Dónde | Por defecto | Respuesta |
+|---|---|---|---|
+| Cuerpo máximo de una petición | `MAX_UPLOAD_BYTES` (app y `LimitRequestBody` de Apache) | 16 MB | `413` |
+| Cuerpo máximo sin sesión del salón o de administrador | `MAX_ANONYMOUS_BODY_BYTES` | 128 KB | `413` (`411` si no declara `Content-Length`) |
+| `/health` cacheado | `HEALTH_CACHE_SECONDS`, como mucho 3 s para la base de datos y Redis | 3 s | igual que siempre |
+| Espera máxima en cola (primario) | `WSGI_QUEUE_TIMEOUT` | 10 s | `504` + `Retry-After` |
+| Cola de conexiones (primario) | `WSGI_LISTEN_BACKLOG` (hilos: `WSGI_PROCESSES` × `WSGI_THREADS`, 1 × 15) | 64 | `503` + `Retry-After` |
+| Clientes lentos (primario) | `Timeout` y `RequestReadTimeout` de la plantilla de Apache | 60 s; cabeceras 10-30 s | `408` o conexión cerrada |
+| Concurrencia del secundario | `WEB_SERVER=gunicorn` (`GUNICORN_WORKERS` 2, `GUNICORN_THREADS` 8, `GUNICORN_BACKLOG` 64, `GUNICORN_CONNECTIONS` 100) | `flask run` si no se pide | espera o conexión rechazada |
+| Rotación de logs de Docker | `x-logging` en los dos Compose | 5 × 20 MB por contenedor | — |
+
+- Las variables `WSGI_*`, `GUNICORN_*`, `WEB_SERVER` y `MAX_UPLOAD_BYTES` van en el fichero de entorno de Compose (`docker/.env`, `docker/.env2`). El arranque del contenedor carga después el `.env` de la raíz, que **gana** si define las mismas (también `FLASK_DEBUG`): revísalo.
+- El `503`, el `504` y el `413` que genera Apache llevan CORS: el navegador ve el código en vez de un error de red. Un frontend puede tratarlos como el `429`.
+- `queue-timeout` solo actúa cuando un hilo queda libre. Si **todos** se quedan colgados sin límite (la base de datos deja de responder), las peticiones esperan hasta `Timeout`.
+- Límites de lo que esto cubre: un ataque que sature el ancho de banda o la pila TCP del servidor no se puede frenar desde la aplicación (haría falta un firewall o una CDN).
 
 ## Tope de reservas activas por contacto (`BOOKING_MAX_ACTIVE_PER_CONTACT`)
 
@@ -80,5 +111,5 @@ afecta al texto legal). Con los límites anteriores un script queda acotado; que
 ## Qué vigilar
 
 - `ratelimit.limited` / `ratelimit.would_limit` en los logs: ¿IPs legítimas?, ¿picos a ciertas horas?
-- `ratelimit.unavailable_open`: Redis no responde al limitador.
+- `ratelimit.unavailable_open`: Redis no responde al limitador (el techo anti-flood también deja pasar).
 - `429` en `http.request` (telemetría, `docs/telemetry.md`): si suben justo tras un anuncio o un pico, sube el límite.

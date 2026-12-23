@@ -25,6 +25,31 @@ class TestApacheTemplate(unittest.TestCase):
         self.assertIsNotNone(block)
         self.assertIn('application/json', block.group(1))
 
+    def test_the_wsgi_daemon_has_a_bounded_queue_and_explicit_concurrency(self):
+        line = re.search(r'(?m)^\s*WSGIDaemonProcess\s+booking-api\s+(.*)$', self.https_vhost()).group(1)
+        for option, value in (('processes', 1), ('threads', 15), ('queue-timeout', 10), ('listen-backlog', 64)):
+            self.assertIn(f'{option}={value}', line)
+
+    def test_slow_clients_and_huge_bodies_are_bounded(self):
+        vhost = self.https_vhost()
+        self.assertRegex(vhost, r'(?m)^\s*Timeout\s+60\s*$')
+        self.assertRegex(vhost, r'(?m)^\s*RequestReadTimeout\s+header=\S+\s+body=\S+')
+        limit = int(re.search(r'(?m)^\s*LimitRequestBody\s+(\d+)\s*$', vhost).group(1))
+        self.assertEqual(limit, 16 * 1024 * 1024)  # el mismo que MAX_UPLOAD_BYTES por defecto
+
+    def test_the_errors_apache_generates_carry_cors_without_duplicating_the_app_headers(self):
+        for header in ('Access-Control-Allow-Origin', 'Retry-After'):
+            line = re.search(rf'(?m)^\s*Header always set {header} .*$', self.https_vhost()).group(0)
+            self.assertIn("-z resp('Access-Control-Allow-Origin')", line)
+            for status in ('503', '504'):
+                self.assertIn(f"'{status}'", line)  # mod_wsgi usa 504 para lo que caduca en la cola
+        # El de Allow-Origin va el último: la condición de los otros mira esa misma cabecera.
+        self.assertTrue(re.findall(r'(?m)^\s*Header always set (\S+)', self.https_vhost())[-1] == 'Access-Control-Allow-Origin')
+
+    def test_the_tunable_values_are_literals_so_an_old_entrypoint_still_builds_a_valid_config(self):
+        configured = set(re.findall(r'\$\{(\w+)\}', self.template()))
+        self.assertEqual(configured, {'SERVER_NAME', 'APACHE_LOG_DIR'})
+
     def test_the_http_vhost_only_redirects(self):
         http = re.search(r'<VirtualHost \*:80>(.*?)</VirtualHost>', self.template(), re.S).group(1)
         self.assertNotIn('DEFLATE', http)
