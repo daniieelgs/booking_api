@@ -19,7 +19,7 @@ from helpers.RequestLimits import register_rate_limits
 from helpers.SecurityHeaders import register_security_headers
 from globals import log_exception
 from werkzeug.middleware.proxy_fix import ProxyFix
-from globals import STAGING_MODE, LOG_DIR, PURGE_HOUR, PURGE_MINUTE, TRUSTED_PROXIES, API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
+from globals import STAGING_MODE, LOG_DIR, FILE_SYNC_HOUR, FILE_SYNC_MINUTE, PURGE_HOUR, PURGE_MINUTE, TRUSTED_PROXIES, API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
 from helpers.ReportController import ensureReportsFolder
 from models.session_token import SessionTokenModel
 
@@ -176,6 +176,12 @@ def create_app(config: Config = DefaultConfig()):
                 'purge-expired-data': {
                     'task': 'celery_app.tasks.purge_expired',
                     'schedule': crontab(hour=PURGE_HOUR, minute=PURGE_MINUTE),
+                    "options": {"queue": "default"}
+                },
+                # Ficheros públicos al día con los otros servidores (#319): no hace nada hasta FILE_SYNC_ENABLED=1.
+                'sync-public-files': {
+                    'task': 'celery_app.tasks.sync_public_files',
+                    'schedule': crontab(hour=FILE_SYNC_HOUR, minute=FILE_SYNC_MINUTE),
                     "options": {"queue": "default"}
                 },
                 # El barrido de recordatorios NO va aquí: lo programa su propio beat (make_celery_reminders.py), para que un segundo

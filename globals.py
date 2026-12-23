@@ -18,7 +18,7 @@ from helpers.LogSanitizer import describe_request, describe_response
 
 load_dotenv(verbose=True, override=True)
 
-VERSION = '1.10.0'
+VERSION = '1.11.0'
 
 DEFAULT_SECRET_JWT = '303333537232571254035672536717968198213'
 DEFAULT_CRYPTO_JWT = 'RkElcKTNxr_IfO-puTA7ZjiD9EisBbi0Zeo_Z00NrPA='
@@ -482,6 +482,18 @@ StagingGuard.enforce({
     'CELERY_BROKER_URL': CELERY_BROKER_URL, 'CELERY_RESULT_BACKEND': CELERY_RESULT_BACKEND,
     'WAREHOUSE_DATABASE_URI': WAREHOUSE_DATABASE_URI, 'HOST_BACKUP_API': HOST_BACKUP_API,
 })
+
+#----------------------------------
+
+#---- SINCRONIZACIÓN DE FICHEROS PÚBLICOS (#319, docs/file-sync.md) ------------
+
+# Apagada por defecto y siempre en el modo de pruebas. Gobierna la tarea diaria y la descarga al vuelo; la sincronización manual no depende de esto.
+FILE_SYNC_ENABLED = os.getenv('FILE_SYNC_ENABLED', '0').strip().lower() in ('1', 'true', 'yes') and not STAGING_MODE
+# URL pública de este servidor (https://dominio): se anota como origen de lo que se sube aquí. Vacía = las subidas no se pueden descargar desde otro.
+FILE_SYNC_SELF_URL = os.getenv('FILE_SYNC_SELF_URL', '').strip()
+FILE_SYNC_HOUR = int(os.getenv('FILE_SYNC_HOUR', 5))  # hora local de la tarea diaria
+FILE_SYNC_MINUTE = int(os.getenv('FILE_SYNC_MINUTE', 0))
+FILE_SYNC_FOLDER = os.getenv('FILE_SYNC_FOLDER', 'private/file-sync')  # manifiesto y papelera
 
 #----------------------------------
 

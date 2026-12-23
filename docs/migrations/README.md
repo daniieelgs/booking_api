@@ -74,6 +74,14 @@ Aditivo y online; el código antiguo lo ignora. **Va antes de desplegar el códi
 
 Aditivas e idempotentes; solo crean tablas y vistas nuevas. **Antes de activar `TELEMETRY_ENABLED`** (en cada servidor). Detalle en `docs/telemetry.md`.
 
+## Ficheros públicos entre servidores (#319)
+
+| Fichero | Contenido | Depende de |
+|---|---|---|
+| `files-M1-sync.sql` | `file.sha256` y `file.source_url` (admiten NULL) | — |
+
+Aditivo. **Va antes de desplegar el código** (el modelo lee las dos columnas y la BD es compartida). Puesta en marcha en `docs/file-sync.md`.
+
 ## Orden de aplicación
 
 `order.txt` lista todas las migraciones en el orden en que se aplican; lo usa `scripts/staging.sh` para ensayarlas sobre una réplica de producción (`docs/staging.md`) y `tests/unit/test_staging.py` falla si un `.sql` nuevo no está en la lista.

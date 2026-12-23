@@ -4,8 +4,10 @@ from flask import make_response
 from flask_smorest import Blueprint, abort
 from flask.views import MethodView
 
-from globals import IMAGE_TYPE_GALLERY, IMAGE_TYPE_LOGOS
-from helpers.path import generateImagePath, generatePagePath, getFile
+from globals import DEBUG, IMAGE_TYPE_GALLERY, IMAGE_TYPE_LOGOS
+from helpers.error.FileSyncError.FileDownloadException import FileDownloadException
+from helpers.FileSync import read_public_file
+from helpers.path import generateImagePath, generatePagePath
 from models.file import FileModel
 
 
@@ -14,9 +16,11 @@ blp = Blueprint('public_files', __name__, description='Obtiene archivos público
 def generateFileResponse(local_id, path):
     file = FileModel.query.filter_by(local_id = local_id, path = path).first_or_404()
     try:
-        r = getFile(local_id, file.path)
+        r = read_public_file(local_id, file.path)
     except FileNotFoundError:
         abort(404, message='The file does not exist.')
+    except FileDownloadException as e:
+        abort(500, message=str(e) if DEBUG else 'Cannot retrieve the file.')
 
     response = make_response(r)
     response.headers['Content-Type'] = file.mimetype

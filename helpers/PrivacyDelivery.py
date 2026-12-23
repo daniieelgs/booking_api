@@ -4,11 +4,15 @@ import html
 from typing import Optional
 from urllib.parse import quote
 
+from sqlalchemy.exc import SQLAlchemyError
+
 import globals as g
 from db import commit
 from globals import log
 from helpers.EmailController import mail_local_sender
-from helpers.path import generatePagePath, getFile
+from helpers.error.FileSyncError.FileDownloadException import FileDownloadException
+from helpers.FileSync import read_public_file
+from helpers.path import generatePagePath
 from helpers.Privacy import (KIND_ACCESS, KIND_ERASURE, PrivacyConfigError, find_subject, normalize_identifier, recent_link_exists, register_request, sent_links_today)
 from models.local import LocalModel
 
@@ -44,8 +48,8 @@ PAGES = {KIND_ACCESS: 'email_privacy_access.html', KIND_ERASURE: 'email_privacy_
 def load_local_page(local_id: str, kind: str) -> Optional[str]:
     """La plantilla del local para ese tipo de solicitud, o `None` si no la subió (o no se puede leer)."""
     try:
-        return getFile(local_id, generatePagePath(PAGES[kind])).decode('utf-8')
-    except (OSError, UnicodeDecodeError, TypeError):
+        return read_public_file(local_id, generatePagePath(PAGES[kind])).decode('utf-8')  # si falta aquí, se pide al servidor de origen
+    except (OSError, UnicodeDecodeError, TypeError, FileDownloadException, SQLAlchemyError):
         return None
 
 
