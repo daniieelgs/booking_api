@@ -16,6 +16,7 @@ from default_config import DefaultConfig
 
 from helpers.RequestLogging import register_request_logging
 from helpers.RequestLimits import register_rate_limits
+from helpers.SecurityHeaders import register_security_headers
 from globals import log_exception
 from werkzeug.middleware.proxy_fix import ProxyFix
 from globals import STAGING_MODE, LOG_DIR, PURGE_HOUR, PURGE_MINUTE, TRUSTED_PROXIES, API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
@@ -116,6 +117,7 @@ def create_app(config: Config = DefaultConfig()):
 
     register_request_logging(app)
     register_rate_limits(app)  # después del log de peticiones: el 429 también queda registrado (#204)
+    register_security_headers(app, PUBLIC_FOLDER_URL)
 
     if STAGING_MODE:
         # Que nadie confunda el entorno de pruebas con producción (docs/staging.md): toda respuesta lo declara.
@@ -230,8 +232,10 @@ def create_app(config: Config = DefaultConfig()):
     ##JWT ERRORS
     
     @jwt.invalid_token_loader
-    def invalid_token_callback(error):                
-        return jsonify({"message": error, "error": "invalid_token"}), 401
+    def invalid_token_callback(error):
+        # El motivo concreto (firma, algoritmo, formato) va solo al log: al cliente le daría pistas sobre la librería y su configuración
+        log(f'JWT rejected: {error}')
+        return jsonify({"message": "The token is invalid.", "error": "invalid_token"}), 401
     
     @jwt.needs_fresh_token_loader
     def token_not_fresh_callback(jwt_header, jwt_payload):
@@ -250,7 +254,7 @@ def create_app(config: Config = DefaultConfig()):
     @jwt.unauthorized_loader
     def missing_token_callback(error):
         # Antes volcaba por stdout TODAS las cabeceras de la petición (cookies, credenciales): la línea http.request ya deja el 401
-        return jsonify({"message": error, "error": "token_unauthorized"}), 401
+        return jsonify({"message": "Missing Authorization Header", "error": "token_unauthorized"}), 401
 
     @jwt.revoked_token_loader
     def revoked_token_callback(jwt_header, jwt_payload):
