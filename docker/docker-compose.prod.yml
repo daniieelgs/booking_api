@@ -19,6 +19,12 @@ services:
       - SSL_KEY_FILE=${SSL_KEY_FILE}
       - SERVER_NAME=${SERVER_NAME}
       - APACHE_LOG_DIR=/var/log/apache2
+      # Ajustes de Apache anti-DoS (docs/rate-limits.md). Sin `=`: solo llegan al contenedor si están definidos (vacíos romperían la app).
+      - WSGI_PROCESSES
+      - WSGI_THREADS
+      - WSGI_QUEUE_TIMEOUT
+      - WSGI_LISTEN_BACKLOG
+      - MAX_UPLOAD_BYTES
     volumes:
       - ${SSL_CERT_FILE}:/etc/ssl/certs/fullchain.pem:ro
       - ${SSL_KEY_FILE}:/etc/ssl/private/privkey.pem:ro

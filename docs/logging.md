@@ -139,7 +139,7 @@ Nombre `dominio.accion[.resultado]`. Un evento nuevo se añade a `helpers/LogEve
 | `client.viewed` | Se abrió la ficha de un cliente (client_id; data: role=L\|W, worker_id de quien la abre, results; duration_ms). |
 | `client.search_failed` | Falló la BD al buscar o abrir un cliente (data: what=search\|view, role, error_type). Sin `error` ni traceback: el mensaje de la BD llevaría el texto buscado. |
 | `client.search_rate_limited` | Búsqueda rechazada por el límite de peticiones de la sesión (data: role). |
-| `ratelimit.limited` | Petición rechazada (429) por el límite por IP (data: bucket, method, retry_after). Una línea por IP, cubo y minuto. |
+| `ratelimit.limited` | Petición rechazada (429) por el límite por IP o el techo anti-flood (`bucket: ip-flood`; data: bucket, retry_after). Una línea por IP, cubo y minuto. |
 | `ratelimit.would_limit` | Modo `log` del límite por IP: se habría rechazado, pero se dejó pasar (misma data). |
 | `booking.contact_limit` | Reserva pública rechazada por el tope de reservas activas por teléfono o correo (sin datos del contacto). |
 | `ratelimit.unavailable_open` | El limitador no pudo hablar con Redis y dejó pasar la petición (endpoints autenticados sin envío de correo). |
