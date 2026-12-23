@@ -4,7 +4,7 @@ services:
     environment:
       - PORT=${PORT:-5000}
       - FLASK_ENV=${FLASK_ENV:-development}
-      - FLASK_DEBUG=${FLASK_DEBUG:-1}
+      - FLASK_DEBUG=${FLASK_DEBUG:-0} # el modo debug es solo para desarrollo local y se activa a propósito (docker/.env.local)
     ports:
       - "${PORT:-5000}:${PORT:-5000}"
     volumes:
