@@ -20,3 +20,4 @@ privacy-M3-page-urls.sql
 search-M1-client-search-index.sql
 telemetry-M1-schema.sql
 telemetry-M2-views.sql
+work-group-M1-active.sql
