@@ -72,11 +72,9 @@ def create_app(config: Config = DefaultConfig()):
     FOLDER_LOG = LOG_DIR
     DB_FOLDER = DB_BACKUP_FOLDER[:DB_BACKUP_FOLDER.rfind('/')]
     
-    if not os.path.exists(FOLDER_LOG):
-        os.makedirs(FOLDER_LOG)
-
-    if not os.path.exists(DB_FOLDER):
-        os.makedirs(DB_FOLDER)
+    # `exist_ok`: con varios procesos arrancando a la vez (gunicorn) otro puede crear la carpeta entre medias.
+    os.makedirs(FOLDER_LOG, exist_ok=True)
+    os.makedirs(DB_FOLDER, exist_ok=True)
 
     ensureReportsFolder()
 

@@ -37,9 +37,27 @@ ServerName ${SERVER_NAME}
         AddOutputFilterByType DEFLATE application/json
     </IfModule>
 
+    # Anti-DoS (#322, docs/rate-limits.md). Los números son los valores por defecto: docker-entrypoint.sh los cambia si el entorno define la variable
+    # (la plantilla no usa `${...}` para ellos: así una imagen con un entrypoint antiguo sigue generando una configuración válida).
+    Timeout 60
+    <IfModule mod_reqtimeout.c>
+        # Clientes lentos (slowloris): plazo para las cabeceras y para el cuerpo, ampliable mientras lleguen datos.
+        RequestReadTimeout header=10-30,MinRate=500 body=20,MinRate=500
+    </IfModule>
+    LimitRequestBody 16777216
+
+    # El 504 (demasiado tiempo en cola), el 503 (cola llena) y el 413 los genera Apache, sin las cabeceras CORS de Flask: sin ellas el navegador los ve como un error de red.
+    # La condición evita duplicarlas en las respuestas que sí genera la aplicación.
+    <IfModule mod_headers.c>
+        Header always set Access-Control-Expose-Headers "Retry-After" "expr=%{REQUEST_STATUS} -in {'503', '504', '413'} && -z resp('Access-Control-Allow-Origin')"
+        Header always set Retry-After "5" "expr=%{REQUEST_STATUS} -in {'503', '504'} && -z resp('Access-Control-Allow-Origin')"
+        Header always set Access-Control-Allow-Origin "*" "expr=%{REQUEST_STATUS} -in {'503', '504', '413'} && -z resp('Access-Control-Allow-Origin')"
+    </IfModule>
+
     # Configuración de WSGI
     WSGIPassAuthorization On
-    WSGIDaemonProcess booking-api python-path=/app home=/app user=apiuser group=apiuser
+    # queue-timeout: la petición que ha esperado un hilo más de esos segundos se descarta con 504 al quedar uno libre; con la cola llena, 503.
+    WSGIDaemonProcess booking-api python-path=/app home=/app user=apiuser group=apiuser processes=1 threads=15 queue-timeout=10 listen-backlog=64
     WSGIProcessGroup booking-api
     WSGIScriptAlias / /app/wsgi.py
 
