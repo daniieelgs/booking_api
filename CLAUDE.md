@@ -30,6 +30,7 @@ Backend de reservas multi-tenant ("locals" = negocios). Hoy hay un único client
 | Diseño del almacén de datos | `docs/warehouse.md` |
 | Contrato de la API `/stats` (dashboard, consulta, catálogo) | `docs/stats-api.md` |
 | Buscador de clientes: reglas, roles, rendimiento | `docs/client-search.md` |
+| Sincronización de ficheros públicos | `docs/file-sync.md` |
 | Telemetría técnica (logs → métricas por hora, informe, Grafana) | `docs/telemetry.md` |
 | Límites de peticiones por IP, tope por contacto, anti-abuso | `docs/rate-limits.md` |
 | Ensayar un despliegue sobre una réplica de la BD sin tocar producción | `docs/staging.md` |
@@ -69,7 +70,7 @@ Todos desde la raíz del repo (`booking_api/`): las rutas de ficheros se constru
 - **`@log_route`** (`helpers/LoggingMiddleware.py`) envuelve la mayoría de handlers: inyecta `_uuid`, registra la excepción con su traceback (la línea de cada petición la escribe `helpers/RequestLogging.py`) y convierte las excepciones no controladas en un 500 JSON (y las relanza). Los handlers aceptan `_uuid=None` al final.
 - **Acceso a BD mediante los helpers de `db.py`** (`addAndCommit`, `deleteAndCommit`, `addAndFlush`, `deleteAndFlush`, `commit`, `rollback`), nunca `db.session` directo; rellenan `datetime_created/updated`.
 - **Errores de dominio** en `helpers/error/<Domain>Error/`, una clase por fichero; los handlers hacen `abort(code, message=str(e) if DEBUG else '<genérico>')`, nunca filtran internos con `DEBUG` apagado.
-- **El almacenamiento de ficheros es disco local bajo `os.getcwd()`**: `helpers/path.py` (`PUBLIC_FOLDER`, releído en cada llamada) y `helpers/ReportController.py` (lock de hilo + lock de fichero del SO, seguro con varios procesos).
+- **El almacenamiento de ficheros es disco local bajo `os.getcwd()`** (públicos: `read_public_file`): `helpers/path.py` (`PUBLIC_FOLDER`, releído en cada llamada) y `helpers/ReportController.py` (lock de hilo + lock de fichero del SO, seguro con varios procesos).
 - **Celery:** `make_celery()` en `celery_app/celery_config.py`, tareas en `celery_app/tasks.py`, schedule de beat definido en línea dentro de `create_app()`.
 - **Zona horaria:** todo `datetime` ingenuo de la BD es hora local de reloj en la zona del propio local (`LocalModel.location`): localízalo con `naiveToAware(value, local.location)` y compara con `now(local.location)`. Los instantes absolutos (`exp` del JWT) usan UTC explícito. Ver `helpers/DatetimeHelper.py`.
 

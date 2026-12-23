@@ -1,6 +1,13 @@
 
 # Endpoint changelog
 
+- **Sincronización de ficheros públicos entre servidores** (v1.11.0) :
+    1. Basta con subir un logo, una imagen o una página en un servidor: el otro lo descarga al pedirlo y una tarea diaria actualiza los cambiados y retira los borrados. Apagada hasta `FILE_SYNC_ENABLED=1`. Ver `docs/file-sync.md`.
+    2. `POST /api/v1/admin/files/sync` (`dry_run`): sincronización manual del servidor llamado, con token de administrador.
+    3. `POST /api/v1/files/logos` y `/gallery` con un fichero ya registrado devuelven `409` sin escribir en disco (antes podían responder `500`); `DELETE` funciona aunque ese servidor no tenga el fichero.
+    4. `GET /public/...` de un fichero registrado que no se pudo descargar de su origen devuelve `500`.
+    5. Requiere `docs/migrations/files-M1-sync.sql` antes de desplegar.
+
 - **Todas las respuestas** (v1.9.5) :
     1. Errores `401` de JWT: el `message` pasa a ser fijo y ya no detalla el motivo. Con `error: "invalid_token"` es siempre `The token is invalid.`; con `error: "token_unauthorized"`, `Missing Authorization Header`. Los códigos de estado y el campo `error` no cambian: los frontends deben basarse en ellos, no en el texto.
     2. Nuevas cabeceras `X-Content-Type-Options: nosniff` y `X-Frame-Options: DENY`, y `Content-Security-Policy` en las respuestas JSON. No afectan a `fetch`/XHR. `/public` (imágenes y páginas) y CORS quedan igual.

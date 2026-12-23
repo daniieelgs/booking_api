@@ -5,6 +5,7 @@ from flask import request
 
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from helpers.security import ownerOnly
+from helpers.FileSync import local_path, self_url, sha256_of_file
 from flask_smorest import Blueprint, abort
 from flask.views import MethodView
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError
@@ -48,18 +49,26 @@ def saveRequestFile(request, path_generator_callback, generate_url_callback, upd
         
         path = path_generator_callback(filename)
         
+        # La base de datos manda (la comparten los servidores): se comprueba antes de escribir en disco.
+        image = FileModel.query.filter_by(local_id = get_jwt_identity(), path = path).first()
+        
+        if image:
+            if not update_if_conflict:
+                raise FileExistsError()
+            path = image.path
+        
+        # Aquí solo se llega si hay que escribir: un fichero en disco sin fila en la BD es un resto (borrado en otro servidor).
         try:
-            saveFile(file, path, get_jwt_identity(), update_if_conflict)
+            saveFile(file, path, get_jwt_identity(), True)
         except FileNotFoundError:
             createPathFromLocal(get_jwt_identity())
-            saveFile(file, path, get_jwt_identity(), update_if_conflict)      
-            
-        image = FileModel.query.filter_by(local_id = get_jwt_identity(), path = path).first()
+            saveFile(file, path, get_jwt_identity(), True)
         
         if not image:
             image = FileModel(local_id = get_jwt_identity(), name = filename, path = path, mimetype = file.mimetype)
-        elif not update_if_conflict:
-            raise IntegrityError()
+        
+        image.sha256 = sha256_of_file(local_path(get_jwt_identity(), path))
+        image.source_url = self_url()
             
         addAndCommit(image)
     except (InvalidExtensionException, InvalidFilenameException, NotFileException) as e:
@@ -84,11 +93,15 @@ def deleteFile(local_id, path):
     file = FileModel.query.filter_by(local_id = local_id, path = path).first_or_404()
     try:
         deleteAndFlush(file)
-        removeFile(local_id, path)
+        try:
+            removeFile(local_id, path)
+        except FileNotFoundError:
+            pass  # este servidor aún no lo tenía; basta con quitar el registro
         commit()
-    except FileNotFoundError:
+    except OSError as e:
+        log_exception()
         rollback()
-        abort(404, message='The file does not exist.')
+        abort(500, message = str(e) if DEBUG else 'Cannot delete the file')
     except SQLAlchemyError as e:
         log_exception()
         rollback()

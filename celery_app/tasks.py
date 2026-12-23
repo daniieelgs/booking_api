@@ -13,6 +13,7 @@ from helpers.error.LocalError.LocalNotFoundException import LocalNotFoundExcepti
 from helpers import StructuredLog
 from helpers.security import generateTokens, generateUUID
 from models.booking import BookingModel
+import globals as globals_module
 from globals import REMINDER_QUEUE, DEBUG, CANCELLED_STATUS, CONFIRMED_STATUS, FILENAME_LOG, PENDING_STATUS, EMAIL_CLAIM_TTL, MAX_RETRIES_SEND_EMAIL, RETRY_SEND_EMAIL, USER_ROLE, EmailType, PURGE_ENABLED, WAREHOUSE_ENABLED, WAREHOUSE_QUEUE, is_email_test_mode, log
 from models.local import LocalModel
 from models.session_token import SessionTokenModel
@@ -283,6 +284,17 @@ def purge_expired():
     from helpers.Purge import run_purge
     run_purge(dry_run=False, uuid=uuid)
     return True
+
+
+@shared_task(queue='default')
+def sync_public_files():
+    """Sincronización diaria de los ficheros públicos con los otros servidores (#319, docs/file-sync.md). Apagada hasta `FILE_SYNC_ENABLED=1`."""
+    uuid = generateUUID()
+    if not globals_module.FILE_SYNC_ENABLED:
+        log('Public files sync is disabled (FILE_SYNC_ENABLED is off).', uuid=uuid, event='file_sync.disabled')
+        return False
+    from helpers.FileSync import run_sync
+    return run_sync(uuid=uuid).status == 'done'
 
 
 @shared_task(bind=True, queue='default', max_retries=3, default_retry_delay=120)

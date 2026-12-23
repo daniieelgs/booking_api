@@ -1,17 +1,22 @@
 
 from flask import request
 import jwt
+from helpers.error.SecurityError.AdminTokenIdentityException import AdminTokenIdentityException
+from helpers.error.SecurityError.AdminTokenRoleException import AdminTokenRoleException
+from helpers.error.SecurityError.NoTokenProvidedException import NoTokenProvidedException
+from helpers.error.SecurityError.TokenNotFound import TokenNotFoundException
+from helpers.FileSync import run_sync
 from helpers.LocalController import getLocals
 
 from helpers.LoggingMiddleware import log_route
-from helpers.security import decodeJWT, generateTokens
+from helpers.security import check_admin_request, decodeJWT, generateTokens
 from flask_smorest import Blueprint, abort
 from flask.views import MethodView
 
 from globals import ADMIN_IDENTITY, ADMIN_ROLE, log
 from models.local import LocalModel
 from models.session_token import SessionTokenModel
-from schema import LocalAdminParams, LocalListSchema, LocalTokensSchema
+from schema import FileSyncParams, FileSyncResultSchema, LocalAdminParams, LocalListSchema, LocalTokensSchema
 
 blp = Blueprint('admin', __name__, description='Endpoints de administrador.')
 
@@ -107,4 +112,30 @@ class LocalAll(MethodView):
         locals = getLocals(params)
                 
         return {'locals': locals, 'total': len(locals)}
+        
+@blp.route('files/sync')
+class FilesSync(MethodView):
+
+    @log_route
+    @blp.arguments(FileSyncParams, location='query')
+    @blp.response(403, description='No tienes permisos para usar este endpoint.')
+    @blp.response(401, description='Falta cabecera de autorización. El token no existe, no es válido o ha expirado.')
+    @blp.response(200, FileSyncResultSchema)
+    def post(self, params, _uuid = None):
+        """
+        Sincroniza los ficheros públicos (logos, galería y páginas) de ESTE servidor con la base de datos: descarga los que faltan o han
+        cambiado desde su servidor de origen y mueve a una papelera los que ya no están registrados. Con `dry_run=true` solo informa.
+        """
+        try:
+            check_admin_request(request)
+        except NoTokenProvidedException:
+            abort(401, message='Missing Authorization Header.')
+        except jwt.exceptions.PyJWTError:
+            abort(401, message='The token is not valid or has expired.')
+        except (AdminTokenIdentityException, AdminTokenRoleException):
+            abort(403, message='You are not allowed to use this endpoint.')
+        except TokenNotFoundException:
+            abort(401, message='The token does not exist.')
+
+        return run_sync(dry_run=params['dry_run'], uuid=_uuid).as_dict()
         
