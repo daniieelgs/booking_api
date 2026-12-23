@@ -1,10 +1,12 @@
 """Topes anti-DoS (#322, docs/rate-limits.md): techo anti-flood por IP, tamaño del cuerpo y factor de sesión solo con un token válido."""
 import datetime
+import time
 from unittest import mock
 
 from flask_jwt_extended import create_access_token
 
 import globals as g
+from helpers.security import generateTokens
 from tests.integration.test_absent import A, AbsentCase
 from tests.unit.log_support import capture_logs
 
@@ -139,9 +141,11 @@ class TestBodySize(Protected):
         self.assertEqual(self.post(self.report, headers=headers, **self.body(3000)).status_code, 413)
 
     def test_an_expired_staff_session_gets_401_and_not_413(self):
-        token = create_access_token(identity=A, fresh=True, expires_delta=datetime.timedelta(seconds=-60))
+        with self.client.application.app_context():
+            token = generateTokens(A, A, refresh_token=True, expire_refresh=datetime.timedelta(seconds=1))
+        time.sleep(2.1)
         response = self.post('/api/v1/local/refresh', headers={'Authorization': f'Bearer {token}'}, **self.body(3000))
-        self.assertEqual(response.status_code, 401)
+        self.assertEqual((response.status_code, response.get_json()['error']), (401, 'token_expired'))
 
     def test_a_session_can_send_more_but_never_over_the_general_maximum(self):
         headers = self.owner()
