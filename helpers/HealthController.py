@@ -14,6 +14,7 @@ STATUS_ERROR = 'error'        # Redis down: bookings (slot lock) and the task qu
 STATUS_CRITICAL = 'critical'  # Database down: the API cannot serve anything useful
 
 _worker_cache = {'at': 0.0, 'value': None}
+STATUS_CACHE_MAX_SECONDS = 3  # `/health` es público y no tiene límite por IP: una ráfaga no debe convertirse en una consulta a la BD y a Redis por petición (#322)
 
 
 def check_database() -> bool:
@@ -84,6 +85,17 @@ def compute_status(database: bool, redis: bool, worker: bool) -> str:
 
 
 def get_health_status() -> str:
+    """Estado de `/health`, cacheado unos segundos por app (`HEALTH_CACHE_SECONDS`, con un máximo de `STATUS_CACHE_MAX_SECONDS`; 0 lo desactiva)."""
+    ttl = min(HEALTH_CACHE_SECONDS, STATUS_CACHE_MAX_SECONDS)
+    cached = current_app.extensions.get('health_status')  # (instante, estado)
+    if cached is not None and time.monotonic() - cached[0] < ttl:
+        return cached[1]
+    status = _compute_health_status()
+    current_app.extensions['health_status'] = (time.monotonic(), status)
+    return status
+
+
+def _compute_health_status() -> str:
     database = check_database()
     redis = check_redis()
     # The worker is reached through Redis: with Redis down it cannot answer, so do not wait for the timeout.

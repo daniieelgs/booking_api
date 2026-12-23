@@ -19,7 +19,7 @@ from helpers.RequestLimits import register_rate_limits
 from helpers.SecurityHeaders import register_security_headers
 from globals import log_exception
 from werkzeug.middleware.proxy_fix import ProxyFix
-from globals import STAGING_MODE, LOG_DIR, FILE_SYNC_HOUR, FILE_SYNC_MINUTE, PURGE_HOUR, PURGE_MINUTE, TRUSTED_PROXIES, API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
+from globals import MAX_UPLOAD_BYTES, STAGING_MODE, LOG_DIR, FILE_SYNC_HOUR, FILE_SYNC_MINUTE, PURGE_HOUR, PURGE_MINUTE, TRUSTED_PROXIES, API_PREFIX, DB_MAX_OVERFLOW, DB_POOL_SIZE, BACKUP_COUNT_LOG, DAILY_HOUR, DAILY_MINUTE, DB_BACKUP_FOLDER, DEBUG, CERT_SSL, FILENAME_LOG, KEY_SSL, LOG_NAME, LOGGING_FORMAT, LOGGING_LEVEL, MAX_BYTES_LOG, ROTATING_LOG_WHEN, TEST_PERFORMANCE, TIMEZONE, log, setApp, setLogger
 from helpers.ReportController import ensureReportsFolder
 from models.session_token import SessionTokenModel
 
@@ -109,6 +109,8 @@ def create_app(config: Config = DefaultConfig()):
     log(f"Building app...", uuid=UUID)
             
     app = Flask(__name__, template_folder=TEMPLATE_FOLDER)
+    # Respaldo del tope de `helpers/RequestLimits.py` para los cuerpos sin Content-Length (#322).
+    app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_BYTES or None
     CORS(app, expose_headers=['X-Request-ID', 'X-Stats-Cache', 'Retry-After'])
     # Detrás de un proxy inverso de confianza (secundario), la IP real es la que ese proxy añade a X-Forwarded-For.
     # Solo se confía en las últimas `TRUSTED_PROXIES` entradas: nunca en lo que mande el cliente.
