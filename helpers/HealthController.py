@@ -1,3 +1,4 @@
+import threading
 import time
 
 from flask import current_app
@@ -14,6 +15,8 @@ STATUS_ERROR = 'error'        # Redis down: bookings (slot lock) and the task qu
 STATUS_CRITICAL = 'critical'  # Database down: the API cannot serve anything useful
 
 _worker_cache = {'at': 0.0, 'value': None}
+STATUS_STALE_MAX_SECONDS = 15  # mientras otra petición recalcula se sirve el último estado, pero nunca uno más viejo que esto
+_status_lock = threading.Lock()
 STATUS_CACHE_MAX_SECONDS = 3  # `/health` es público y no tiene límite por IP: una ráfaga no debe convertirse en una consulta a la BD y a Redis por petición (#322)
 
 
@@ -90,9 +93,17 @@ def get_health_status() -> str:
     cached = current_app.extensions.get('health_status')  # (instante, estado)
     if cached is not None and time.monotonic() - cached[0] < ttl:
         return cached[1]
-    status = _compute_health_status()
-    current_app.extensions['health_status'] = (time.monotonic(), status)
-    return status
+    # Al caducar, solo una petición recalcula: si la BD o Redis van lentos, una ráfaga no debe ocupar todos los hilos esperándolos.
+    owner = _status_lock.acquire(blocking=False)
+    if not owner and ttl > 0 and cached is not None and time.monotonic() - cached[0] < STATUS_STALE_MAX_SECONDS:
+        return cached[1]
+    try:
+        status = _compute_health_status()
+        current_app.extensions['health_status'] = (time.monotonic(), status)
+        return status
+    finally:
+        if owner:
+            _status_lock.release()
 
 
 def _compute_health_status() -> str:

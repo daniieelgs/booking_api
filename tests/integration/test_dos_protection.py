@@ -54,9 +54,15 @@ class TestFloodCeiling(Protected):
         self.get('/api/v1/nope')
         self.assertEqual(self.get(headers=headers).status_code, 429)
 
-    def test_images_health_and_preflight_are_not_counted(self):
+    def test_images_have_their_own_higher_ceiling(self):
+        self.patch_setting('RATE_LIMIT_FLOOD_FILES_PER_10_SECONDS', 8)
+        codes = [self.get('/public/nothing.png').status_code for _ in range(10)]
+        self.assertNotIn(429, codes[:8])
+        self.assertEqual(codes[8:], [429, 429])
+        self.assertNotEqual(self.get().status_code, 429)  # no gasta el techo de la API
+
+    def test_health_and_preflight_are_not_counted(self):
         for _ in range(8):
-            self.assertNotEqual(self.get('/public/nothing.png').status_code, 429)
             self.assertEqual(self.get('/health').status_code, 200)
             self.assertNotEqual(self.client.options(PUBLIC_GET, environ_base={'REMOTE_ADDR': IP}).status_code, 429)
         self.assertNotEqual(self.get().status_code, 429)
@@ -102,6 +108,10 @@ class TestSessionFactor(Protected):
         token = create_access_token(identity=A, expires_delta=datetime.timedelta(seconds=-60))
         self.assertEqual(self.codes({'Authorization': f'Bearer {token}'})[2:], [429, 429])
 
+    def test_the_token_of_a_public_booking_does_not_raise_the_limit(self):
+        token = create_access_token(identity=42)  # como el que devuelve la reserva pública: `sub` = id de la reserva
+        self.assertEqual(self.codes({'Authorization': f'Bearer {token}'})[2:], [429, 429])
+
     def test_a_valid_token_raises_the_limit(self):
         self.assertNotIn(429, self.codes(self.owner(), times=10))
 
@@ -123,6 +133,15 @@ class TestBodySize(Protected):
 
     def test_a_made_up_token_does_not_raise_the_size(self):
         self.assertEqual(self.post(self.report, headers={'Authorization': 'Bearer x'}, **self.body(3000)).status_code, 413)
+
+    def test_the_token_of_a_public_booking_does_not_raise_the_size(self):
+        headers = {'Authorization': f'Bearer {create_access_token(identity=42)}'}
+        self.assertEqual(self.post(self.report, headers=headers, **self.body(3000)).status_code, 413)
+
+    def test_an_expired_staff_session_gets_401_and_not_413(self):
+        token = create_access_token(identity=A, fresh=True, expires_delta=datetime.timedelta(seconds=-60))
+        response = self.post('/api/v1/local/refresh', headers={'Authorization': f'Bearer {token}'}, **self.body(3000))
+        self.assertEqual(response.status_code, 401)
 
     def test_a_session_can_send_more_but_never_over_the_general_maximum(self):
         headers = self.owner()

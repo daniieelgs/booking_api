@@ -436,6 +436,7 @@ RATE_LIMIT_AUTH_FACTOR = int(os.getenv('RATE_LIMIT_AUTH_FACTOR', 5))  # con un J
 # Topes anti-DoS (#322). El techo anti-flood va muy por encima del uso normal y tiene su propio modo, independiente de RATE_LIMIT_MODE.
 RATE_LIMIT_FLOOD_MODE = os.getenv('RATE_LIMIT_FLOOD_MODE', 'off').strip().lower()  # off | log | enforce
 RATE_LIMIT_FLOOD_PER_10_SECONDS = int(os.getenv('RATE_LIMIT_FLOOD_PER_10_SECONDS', 300))  # por IP; 0 lo apaga
+RATE_LIMIT_FLOOD_FILES_PER_10_SECONDS = int(os.getenv('RATE_LIMIT_FLOOD_FILES_PER_10_SECONDS', 600))  # el mismo techo para `/public/...`
 MAX_UPLOAD_BYTES = int(os.getenv('MAX_UPLOAD_BYTES', 16 * 1024 * 1024))  # cuerpo máximo de cualquier petición (subida de imágenes); 0 = sin tope
 MAX_ANONYMOUS_BODY_BYTES = int(os.getenv('MAX_ANONYMOUS_BODY_BYTES', 128 * 1024))  # cuerpo máximo sin un JWT válido; 0 = sin tope propio
 RATE_LIMIT_STATS_PER_MINUTE = int(os.getenv('RATE_LIMIT_STATS_PER_MINUTE', 120))  # /stats/* por sesión y minuto (siempre activo; 0 lo apaga)
