@@ -1,6 +1,10 @@
 
 # Endpoint changelog
 
+- **Todas las respuestas** (v1.9.5) :
+    1. Errores `401` de JWT: el `message` pasa a ser fijo y ya no detalla el motivo. Con `error: "invalid_token"` es siempre `The token is invalid.`; con `error: "token_unauthorized"`, `Missing Authorization Header`. Los códigos de estado y el campo `error` no cambian: los frontends deben basarse en ellos, no en el texto.
+    2. Nuevas cabeceras `X-Content-Type-Options: nosniff` y `X-Frame-Options: DENY`, y `Content-Security-Policy` en las respuestas JSON. No afectan a `fetch`/XHR. `/public` (imágenes y páginas) y CORS quedan igual.
+
 - **Reservas desde el backoffice** (v1.9.4) :
     1. `POST /booking/local/{id}`: el tope `BOOKING_MAX_ACTIVE_PER_CONTACT` cuenta solo las reservas hechas en la web. Las creadas por el personal o el administrador ya no gastan el cupo del cliente.
     2. `POST /booking` (personal): **cambio de comportamiento** para el peluquero. Antes su `worker_id` se sustituía siempre por el suyo; ahora puede reservar para cualquier peluquero del local, y **sin `worker_id` se asigna uno libre** (ya no él mismo). El panel debe enviar `worker_id` si quiere que sea para quien reserva. `force` sigue siendo solo de la dueña. El peluquero sigue sin poder ver ni cancelar reservas de otros.
