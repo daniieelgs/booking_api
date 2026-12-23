@@ -5,7 +5,7 @@ from helpers.DatetimeHelper import DATETIME_NOW
 from helpers.error.LocalError.LocalNotFoundException import LocalNotFoundException
 from models import WorkGroupModel
 from models.local import LocalModel
-from schema import DeleteParams, PublicWorkGroupWorkerListSchema, PublicWorkGroupWorkerSchema, WorkGroupListSchema, WorkGroupSchema, WorkGroupServiceListSchema, WorkGroupServiceSchema, WorkGroupWorkerListSchema, WorkGroupWorkerSchema
+from schema import DeleteParams, PublicWorkGroupWorkerListSchema, PublicWorkGroupWorkerSchema, WorkGroupListParams, WorkGroupListSchema, WorkGroupSchema, WorkGroupServiceListSchema, WorkGroupServiceSchema, WorkGroupWorkerListSchema, WorkGroupWorkerSchema
 from db import db, addAndCommit, deleteAndCommit, rollback
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from helpers.security import ownerOnly
@@ -17,60 +17,73 @@ from globals import CONFIRMED_STATUS, DEBUG, PENDING_STATUS
 
 blp = Blueprint('work_group', __name__, description='CRUD de grupos de trabajo.')
 
+
+def _get_local_work_groups(local_id, include_inactive=False):
+    query = LocalModel.query.get_or_404(local_id).work_groups
+    if not include_inactive:
+        query = query.filter_by(active=True)
+    return list(query)
+
+
 @blp.route('/local/<string:local_id>')
 class WorkGroupGetAll(MethodView):
 
+    @blp.arguments(WorkGroupListParams, location='query')
     @blp.response(404, description='El local no existe.')
     @blp.response(200, WorkGroupListSchema)
-    def get(self, local_id):
+    def get(self, params, local_id):
         """
         Devuelve todos los datos públicos de los grupos de trabajo de un local.
+        Por defecto solo devuelve los activos (`include_inactive=true` para incluir inactivos).
         """
-        
-        wg = list(LocalModel.query.get_or_404(local_id).work_groups)
-        
+        wg = _get_local_work_groups(local_id, include_inactive=params['include_inactive'])
+
         return {'work_groups': wg, 'total': len(wg)}
-    
+
 @blp.route('/local/<string:local_id>/workers')
 class WorkGroupWorkersGetAll(MethodView):
 
+    @blp.arguments(WorkGroupListParams, location='query')
     @blp.response(404, description='El local no existe.')
     @blp.response(200, PublicWorkGroupWorkerListSchema)
-    def get(self, local_id):
+    def get(self, params, local_id):
         """
         Devuelve todos los datos públicos de los grupos de trabajo de un local con sus trabajadores.
+        Por defecto solo devuelve los activos (`include_inactive=true` para incluir inactivos).
         """
-        wg = list(LocalModel.query.get_or_404(local_id).work_groups)
-        
+        wg = _get_local_work_groups(local_id, include_inactive=params['include_inactive'])
+
         return {"work_groups": wg, "total": len(wg)}
-    
+
 @blp.route('/workers')
 class WorkGroupWorkersGetAll(MethodView):
 
+    @blp.arguments(WorkGroupListParams, location='query')
     @blp.response(404, description='El local no existe.')
     @blp.response(200, WorkGroupWorkerListSchema)
     @jwt_required(refresh=True)
-    def get(self):
+    def get(self, params):
         """
         Devuelve todos los datos de los grupos de trabajo del local identificado con el token de refresco con sus trabajadores.
+        Por defecto solo devuelve los activos (`include_inactive=true` para incluir inactivos).
         """
-        
-        wg = list(LocalModel.query.get_or_404(get_jwt_identity()).work_groups)
-        
+        wg = _get_local_work_groups(get_jwt_identity(), include_inactive=params['include_inactive'])
+
         return {"work_groups": wg, "total": len(wg)}
-    
+
 @blp.route('/local/<string:local_id>/services')
 class WorkGroupServicesGetAll(MethodView):
 
+    @blp.arguments(WorkGroupListParams, location='query')
     @blp.response(404, description='El local no existe.')
     @blp.response(200, WorkGroupServiceListSchema)
-    def get(self, local_id):
+    def get(self, params, local_id):
         """
         Devuelve todos los datos públicos de los grupos de trabajo de un local con sus servicios.
+        Por defecto solo devuelve los activos (`include_inactive=true` para incluir inactivos).
         """
-        
-        wg = list(LocalModel.query.get_or_404(local_id).work_groups)
-        
+        wg = _get_local_work_groups(local_id, include_inactive=params['include_inactive'])
+
         return {"work_groups": wg, "total": len(wg)}
     
 @blp.route('')

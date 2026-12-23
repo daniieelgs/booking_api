@@ -168,8 +168,12 @@ class WorkGroupSchema(Schema):
     name = fields.Str(required=True, validate=validate.Length(min=3, max=45))
     description = fields.Str()
     local_id = fields.Str(required=True, dump_only=True)
+    active = fields.Bool(required=False)
     datetime_created = fields.DateTime(dump_only=True)
     datetime_updated = fields.DateTime(dump_only=True)
+
+class WorkGroupListParams(Schema):
+    include_inactive = fields.Bool(required=False, load_default=False)
    
 class WorkGroupListSchema(ListSchema):
     work_groups = fields.Nested(WorkGroupSchema, many=True, dump_only=True)

@@ -7,7 +7,8 @@ class WorkGroupModel(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(45), nullable=False)
     description = db.Column(db.Text, nullable=True)
-    local_id = db.Column(db.String(32), db.ForeignKey('local.id')) 
+    local_id = db.Column(db.String(32), db.ForeignKey('local.id'))
+    active = db.Column(db.Boolean, nullable=False, default=True, server_default='1')
     datetime_created = db.Column(db.DateTime, nullable=True)
     datetime_updated = db.Column(db.DateTime, nullable=True)
 
