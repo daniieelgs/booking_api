@@ -80,6 +80,7 @@ class TestWorkGroup(TestCase):
         self.assertEqual(response.status_code, 200)
         self.work_group_get = dict(response.json)
         _work_group_get = self.work_group_post.copy()
+        self.assertTrue(_work_group_get.pop('active'))
         _work_group_get.pop('datetime_created', None)
         _work_group_get.pop('datetime_updated', None)
         _work_group_get.pop('local_id', None)

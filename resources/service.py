@@ -24,15 +24,18 @@ from datetime import datetime
 
 blp = Blueprint('service', __name__, description='CRUD de servicios.')
 
-def getAllServices(local_id):
-    work_groups = LocalModel.query.get_or_404(local_id).work_groups.all()
-    
+def getAllServices(local_id, include_inactive=False):
+    query = LocalModel.query.get_or_404(local_id).work_groups
+    if not include_inactive:
+        query = query.filter_by(active=True)
+    work_groups = query.all()
+
     services = []
-    
+
     for wg in work_groups:
         for service in wg.services.all():
             services.append(service)
-    
+
     return services
 
 @blp.route('local/<string:local_id>')
@@ -211,7 +214,7 @@ class Service(MethodView):
         Elimina todos los servicios de un local. Requiere token de acceso.
         """
         try:
-            deleteAndCommit(*getAllServices(get_jwt_identity()))
+            deleteAndCommit(*getAllServices(get_jwt_identity(), include_inactive=True))
             return {}
         except SQLAlchemyError as e:
             log_exception()

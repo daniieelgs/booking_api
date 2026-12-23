@@ -344,6 +344,8 @@ def createOrUpdateBooking(new_booking, local_id: int = None, bookingModel: Booki
             service = ServiceModel.query.get(service_id)
             if not service or service.work_group.local_id != local_id:
                 raise ServiceNotFoundException(id = service_id)
+            if not force and not service.work_group.active:
+                raise ServiceNotFoundException(id = service_id)
             total_duration += service.duration
             
             if len(services) > 0 and service.work_group_id != services[0].work_group_id:
