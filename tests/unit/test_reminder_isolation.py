@@ -54,7 +54,8 @@ class TestBeatSchedules(unittest.TestCase):
         for enabled in (True, False):
             schedule = shared_schedule(REMINDER_ENABLED=enabled)
 
-            self.assertEqual({entry['task'] for entry in schedule.values()}, {'celery_app.tasks.daily_worker', 'celery_app.tasks.purge_expired'})
+            self.assertEqual({entry['task'] for entry in schedule.values()},
+                             {'celery_app.tasks.daily_worker', 'celery_app.tasks.purge_expired', 'celery_app.tasks.sync_public_files'})
 
     def test_the_reminders_beat_schedules_only_the_sweep_on_its_queue(self):
         with mock.patch('globals.REMINDER_SWEEP_MINUTES', 7), mock.patch('globals.REMINDER_QUEUE', 'reminders'):

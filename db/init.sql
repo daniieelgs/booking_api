@@ -171,6 +171,8 @@ CREATE TABLE file (
     local_id CHAR(32) NOT NULL,
     path VARCHAR(300) NOT NULL,
     mimetype VARCHAR(45) NOT NULL,
+    sha256 VARCHAR(64) NULL,
+    source_url VARCHAR(200) NULL,
     FOREIGN KEY (local_id) REFERENCES local(id) ON DELETE CASCADE,
     UNIQUE (name, path, local_id)
 );
@@ -200,6 +202,7 @@ CREATE TABLE work_group (
     name VARCHAR(45) NOT NULL,
     description MEDIUMTEXT,
     local_id CHAR(32) NOT NULL,
+    active TINYINT(1) NOT NULL DEFAULT 1,
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL,
     FOREIGN KEY (local_id) REFERENCES local(id) ON DELETE CASCADE,

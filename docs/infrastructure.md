@@ -5,7 +5,7 @@ Dos servidores, mismo código, ambos leen y escriben en la **misma MariaDB (en e
 | | Primario `booking-api.es` | Secundario `booking-api.ddns.net` |
 |---|---|---|
 | Rol | API principal + la base de datos | Respaldo cuando el primario está caído o una reserva devuelve 500; el frontend envía entonces un informe a `POST /api/v1/report/fallback` |
-| Stack | Docker Compose prod: `web` (`booking-flask`, Apache + mod_wsgi, termina SSL), `database` (`mariadb:10.5.19`), `worker` + `beat` (`booking-base`, Celery), `reminder-worker` + `reminder-beat` (recordatorios, aislados), `redis` (`redis:7.2.4-bookworm`), `backup`, `autoheal` | Docker; `flask run --port 5001` (Werkzeug), su propio worker/beat de Celery (más `reminder-worker`/`reminder-beat`) y su propio Redis, BD = puerto publicado del primario |
+| Stack | Docker Compose prod: `web` (`booking-flask`, Apache + mod_wsgi, termina SSL), `database` (`mariadb:10.5.19`), `worker` + `beat` (`booking-base`, Celery), `reminder-worker` + `reminder-beat` (recordatorios, aislados), `redis` (`redis:7.2.4-bookworm`), `backup`, `autoheal` | Docker; `web` en el puerto 5001 (gunicorn con `WEB_SERVER=gunicorn`; si no, `flask run`), su propio worker/beat de Celery (más `reminder-worker`/`reminder-beat`) y su propio Redis, BD = puerto publicado del primario |
 | Rama desplegada | `master` | `develop` |
 
 **Una rama por servidor (a propósito):** el primario ejecuta siempre `master`; el secundario, siempre `develop`. Los cambios llegan al secundario por `develop` y al primario por `master`, así que mantén ambas ramas alineadas (merge de `master` a `develop` tras los hotfixes, de `develop` a `master` en las releases) y vuelve a desplegar el secundario tras cada alineación. El secundario puede ir por detrás de `master`: compruébalo antes de asumir paridad.
@@ -18,14 +18,30 @@ El secundario es un servidor personal del dueño con servicios confidenciales aj
 - Puertos publicados: web 443, MariaDB 3307 (lo necesita el secundario). Redis no se publica.
 - Redis es el broker/result backend de Celery y el almacén del lock de reservas: corre con AOF + `--maxmemory-policy noeviction`, contraseña y un volumen con nombre (`redis-data`). No debe perder ni expulsar datos.
 - El servicio de BD de prod corre con binlogs activados para recuperación a un punto en el tiempo (ver `docs/db-backups.md`).
+- `docker/Dockerfile.base` fija la distribución (`slim-bookworm`, #323): el `mod_wsgi` de Debian tiene que usar el mismo Python que la app. Al cambiar de imagen base, comprueba en local que Apache sirve `/health` antes de desplegar.
+- `docker-entrypoint.sh` va **dentro de la imagen**: un cambio en él requiere `./build.sh`. `apache-flask.conf.template` se lee del repo: basta reiniciar `web`.
+- Los logs de los contenedores rotan (5 × 20 MB). La rotación se aplica al recrear el contenedor (`up -d`), incluidos la BD y Redis: hazlo en una ventana de poca carga.
 
 ## Secundario
 - Docker allí es el paquete snap (el socket `/var/run/docker.sock` es `root:docker`; el snap asigna ese grupo cada vez que arranca `dockerd`, así que no debería hacer falta ningún `chgrp` manual; si alguna vez aparece `root root`, ejecuta `sudo snap disable docker && sudo snap enable docker`, que reinicia todos los contenedores de ese host).
 - Arranca el stack con el fichero de entorno propio del secundario, **no** con `docker/.env` (ese es la config de prod: Apache/SSL, puerto 442, y deja el contenedor web en bucle de caídas): `docker compose --env-file ./docker/.env2 -f ./docker/docker-compose.yml up -d` (`PORT=5001`, `FLASK_ENV=development`, `REDIS_PORT=6378`, más `REDIS_PASSWORD`, que también debe estar en `.env` y dentro de `CELERY_BROKER_URL`/`CELERY_RESULT_BACKEND`).
 - El tráfico público llega por el 443 (un proxy frontal); el puerto 5001 no es accesible desde fuera.
+- **`FLASK_DEBUG=0` en cualquier servidor accesible** (en el `.env` de la raíz y en el fichero de entorno de Compose). Comprobación tras desplegar: `/swagger-ui` y `/openapi.json` deben dar `404`. El entorno del contenedor no se relee con `restart`: tras cambiar el fichero de Compose, `up -d`.
 - El Apache del sistema hace de proxy inverso y añade `X-Forwarded-For`: pon `TRUSTED_PROXIES=1` en el `.env` de la raíz del repo (la app lo lee de ahí vía `load_dotenv`; `docker/.env2` solo alimenta a Compose) y reinicia `web`, `worker`, `beat` y los de recordatorios, para que los logs registren la IP real del cliente (el primario lleva `0`: su Apache va dentro del contenedor y no hay proxy delante). Ver `docs/logging.md`.
 - Otros proyectos ajenos comparten ese daemon de Docker: toca solo contenedores llamados `docker-*`; nunca reinicies el snap ni otros proyectos compose.
 - Tiene su **propio** Redis, así que el lock de reservas no abarca ambos servidores; solo lo hace la comprobación de solapes en BD (registrado en el backlog).
+- **Servidor web:** `WEB_SERVER=gunicorn` en `docker/.env2` (concurrencia fija, `docs/rate-limits.md`); necesita las imágenes reconstruidas y `up -d`. Si la imagen no tiene gunicorn, arranca `flask run` y lo avisa en el log.
+- **Topes en el Apache del sistema** (se comparte con otros proyectos: no está en el repo, requiere `sudo`). Dentro del `<VirtualHost *:443>` de `/etc/apache2/sites-enabled/booking-api.conf`:
+
+  ```apache
+  LimitRequestBody 16777216
+  ProxyTimeout 60
+  <IfModule mod_reqtimeout.c>
+      RequestReadTimeout header=10-30,MinRate=500 body=20,MinRate=500
+  </IfModule>
+  ```
+
+  y aplica con `sudo apachectl configtest && sudo systemctl reload apache2` (**reload, nunca restart**). `mod_reqtimeout` suele estar activo (`sudo a2enmod reqtimeout` si no).
 
 ### Acceso Docker restringido para el desarrollador del proyecto (secundario)
 La cuenta del desarrollador no tiene grupo `docker` ni sudo general. Ejecuta `sudo booking-docker <acción>`, un wrapper propiedad de root (`/usr/local/bin/booking-docker`, permitido por `/etc/sudoers.d/booking-docker`) que solo acepta `ps` (lista los contenedores `docker-*` de este proyecto), `logs <contenedor> [1-2000 líneas]` y `restart <contenedor>` (solo `docker-web-1`, `docker-worker-1`, `docker-beat-1`). Todo lo demás se rechaza; los nombres de contenedor son una lista cerrada. **Estos dos ficheros viven solo en el secundario y no están en el repo a propósito**; si cambian los nombres de contenedor o la ruta del proyecto, edita el wrapper allí con `sudo`.
@@ -63,7 +79,7 @@ Los recordatorios (#133; runbook en [`reminders.md`](reminders.md)) corren en **
 **Redis compartido.** La cola `reminders` usa el mismo Redis (`noeviction`, 256 MB): una ráfaga de recordatorios ocupa memoria, pero no puede retrasar a la cola `priority`, que es otra lista y la consume otro worker. Longitud de la cola: `redis-cli -a "$REDIS_PASSWORD" -n <db del broker> LLEN reminders`. La caché de la API `/stats` (claves `stats:*`, TTL de 5 minutos) también vive en este Redis y, con `noeviction`, un Redis lleno rechazaría hasta el encolado de emails: está acotada por tamaño y TTL, pero sin tope de entradas; ver «Riesgos y límites conocidos» en [`stats-api.md`](stats-api.md) y #265 (Redis propio para cachés).
 
 ## Endpoint de salud
-`GET /health` devuelve solo `{"status": ...}` (siempre HTTP 200): `ok` (base de datos, Redis y un worker de Celery de la cola de emails responden; el worker de recordatorios no cuenta), `degraded` (worker caído: las reservas funcionan, los emails se retrasan), `error` (Redis caído: no hay reservas) o `critical` (base de datos caída); gana el peor fallo (`helpers/HealthController.py`; el ping al worker se cachea `HEALTH_CACHE_SECONDS`=10 s, timeout `HEALTH_WORKER_TIMEOUT`=1 s). `GET /version` devuelve `VERSION` de `globals.py`.
+`GET /health` devuelve solo `{"status": ...}` (siempre HTTP 200): `ok` (base de datos, Redis y un worker de Celery de la cola de emails responden; el worker de recordatorios no cuenta), `degraded` (worker caído: las reservas funcionan, los emails se retrasan), `error` (Redis caído: no hay reservas) o `critical` (base de datos caída); gana el peor fallo (`helpers/HealthController.py`; el ping al worker se cachea `HEALTH_CACHE_SECONDS`=10 s, timeout `HEALTH_WORKER_TIMEOUT`=1 s, y la respuesta entera como mucho 3 s por proceso). `GET /version` devuelve `VERSION` de `globals.py`.
 
 ## Ficheros Compose
 `docker/docker-compose.yml` (dev, lo usa también el secundario), `docker/docker-compose.prod.yml`, `docker/docker-compose.test.yml` (nivel de tests con servicios reales), `docker/docker-compose.staging.yml` (entorno de pruebas aislado en el secundario con una réplica de la BD: [`staging.md`](staging.md)). Construye las imágenes con `./build.sh` o `./build.ps1`.

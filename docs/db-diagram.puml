@@ -89,6 +89,7 @@ entity "file" as file {
     --
     * local_id : CHAR(32) <<FK>>
     * name, path, mimetype
+    sha256, source_url : opcional (sincronización)
     UNIQUE (name, path, local_id)
 }
 

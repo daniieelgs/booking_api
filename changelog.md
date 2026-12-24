@@ -1,6 +1,24 @@
 
 # Endpoint changelog
 
+- **Protección ante ráfagas de peticiones** (#322; v1.10.0; ver `docs/rate-limits.md`) :
+    1. Cualquier petición con cuerpo de más de **16 MB** recibe `413`; sin un token válido, el tope es de **128 KB** (`413`; `411` si llega sin `Content-Length`).
+    2. Con el servidor saturado, el primario responde `503` o `504` con `Retry-After` y cabeceras CORS. Conviene tratarlos como el `429`: avisar y reintentar.
+    3. Con `RATE_LIMIT_FLOOD_MODE=enforce` (apagado por defecto), más de 300 peticiones en 10 s desde una IP reciben `429` con `Retry-After`.
+    4. El margen extra de `RATE_LIMIT_AUTH_FACTOR` exige un token con firma válida; antes bastaba la cabecera `Authorization`.
+    5. `GET /health` puede devolver un estado de hasta 3 s de antigüedad.
+
+- **Sincronización de ficheros públicos entre servidores** (v1.10.0) :
+    1. Basta con subir un logo, una imagen o una página en un servidor: el otro lo descarga al pedirlo y una tarea diaria actualiza los cambiados y retira los borrados. Apagada hasta `FILE_SYNC_ENABLED=1`. Ver `docs/file-sync.md`.
+    2. `POST /api/v1/admin/files/sync` (`dry_run`): sincronización manual del servidor llamado, con token de administrador.
+    3. `POST /api/v1/files/logos` y `/gallery` con un fichero ya registrado devuelven `409` sin escribir en disco (antes podían responder `500`); `DELETE` funciona aunque ese servidor no tenga el fichero.
+    4. `GET /public/...` de un fichero registrado que no se pudo descargar de su origen devuelve `500`.
+    5. Requiere `docs/migrations/files-M1-sync.sql` antes de desplegar.
+
+- **Todas las respuestas** (v1.9.5) :
+    1. Errores `401` de JWT: el `message` pasa a ser fijo y ya no detalla el motivo. Con `error: "invalid_token"` es siempre `The token is invalid.`; con `error: "token_unauthorized"`, `Missing Authorization Header`. Los códigos de estado y el campo `error` no cambian: los frontends deben basarse en ellos, no en el texto.
+    2. Nuevas cabeceras `X-Content-Type-Options: nosniff` y `X-Frame-Options: DENY`, y `Content-Security-Policy` en las respuestas JSON. No afectan a `fetch`/XHR. `/public` (imágenes y páginas) y CORS quedan igual.
+
 - **Reservas desde el backoffice** (v1.9.4) :
     1. `POST /booking/local/{id}`: el tope `BOOKING_MAX_ACTIVE_PER_CONTACT` cuenta solo las reservas hechas en la web. Las creadas por el personal o el administrador ya no gastan el cupo del cliente.
     2. `POST /booking` (personal): **cambio de comportamiento** para el peluquero. Antes su `worker_id` se sustituía siempre por el suyo; ahora puede reservar para cualquier peluquero del local, y **sin `worker_id` se asigna uno libre** (ya no él mismo). El panel debe enviar `worker_id` si quiere que sea para quien reserva. `force` sigue siendo solo de la dueña. El peluquero sigue sin poder ver ni cancelar reservas de otros.

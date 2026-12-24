@@ -54,8 +54,22 @@ class TestHealthDegraded(TestCase):
         worker.assert_not_called()
 
     def test_health_reflects_recovery(self):
-        self.assertEqual(self.get_health(redis=False).json['status'], 'error')
-        self.assertEqual(self.get_health().json['status'], 'ok')
+        with mock.patch.object(HealthController, 'HEALTH_CACHE_SECONDS', 0):
+            self.assertEqual(self.get_health(redis=False).json['status'], 'error')
+            self.assertEqual(self.get_health().json['status'], 'ok')
+
+    def test_the_status_is_cached_so_a_burst_does_not_reach_the_database(self):
+        with mock.patch.object(HealthController, 'HEALTH_CACHE_SECONDS', 10), mock.patch('helpers.HealthController.check_database', return_value=True) as database:
+            for _ in range(5):
+                self.client.get('/health')
+
+        self.assertEqual(database.call_count, 1)
+
+    def test_the_cached_status_expires_after_a_few_seconds_even_with_a_longer_worker_cache(self):
+        with mock.patch.object(HealthController, 'HEALTH_CACHE_SECONDS', 600), mock.patch('helpers.HealthController.time.monotonic', return_value=1000.0):
+            self.assertEqual(self.get_health(redis=False).json['status'], 'error')
+        with mock.patch.object(HealthController, 'HEALTH_CACHE_SECONDS', 600), mock.patch('helpers.HealthController.time.monotonic', return_value=1003.1):
+            self.assertEqual(self.get_health().json['status'], 'ok')
 
     def test_real_database_check_passes_against_the_test_database(self):
         self.assertTrue(HealthController.check_database())

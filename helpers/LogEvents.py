@@ -79,9 +79,19 @@ EVENTS = {
     'client.search_failed': 'Falló la BD al buscar o abrir un cliente (data: what=search|view, role, error_type). Sin `error` ni traceback: el mensaje de la BD llevaría el texto buscado.',
     'client.search_rate_limited': 'Búsqueda rechazada por el límite de peticiones de la sesión (data: role).',
     'booking.contact_limit': 'Reserva pública rechazada por el tope de reservas activas por teléfono o correo (sin datos del contacto).',
-    'ratelimit.limited': 'Petición rechazada (429) por el límite por IP (data: bucket, method, retry_after). Una línea por IP, cubo y minuto.',
+    'ratelimit.limited': 'Petición rechazada (429) por el límite por IP o el techo anti-flood (`bucket: ip-flood`; data: bucket, retry_after). Una línea por IP, cubo y minuto.',
     'ratelimit.would_limit': 'Modo `log` del límite por IP: se habría rechazado, pero se dejó pasar (data: bucket, method, retry_after).',
     'ratelimit.unavailable_open': 'El limitador no pudo hablar con Redis y dejó pasar la petición (endpoints autenticados sin envío de correo).',
+
+    # Sincronización de ficheros públicos entre servidores (#319)
+    'file_sync.run': 'Resumen de una sincronización (data: outcome, note, dry_run, checked, unchanged, downloaded, updated, removed, skipped, failed).',
+    'file_sync.downloaded': 'Se descargó al vuelo un fichero registrado que faltaba en este servidor (local_id; data: file).',
+    'file_sync.download_failed': 'No se pudo descargar o verificar un fichero de su servidor de origen; se conserva lo que haya (local_id; data: file, reason).',
+    'file_sync.removed': 'Un fichero que ya no está en la base de datos se movió a la papelera (local_id; data: file).',
+    'file_sync.write_failed': 'No se pudo escribir o mover un fichero público, con traceback (local_id; data: file).',
+    'file_sync.query_failed': 'No se pudo leer la lista de ficheros: la sincronización no tocó nada.',
+    'file_sync.registered': 'Carga inicial de huella y origen (data: dry_run, checked, registered, failed).',
+    'file_sync.disabled': 'La tarea diaria de sincronización se omitió porque FILE_SYNC_ENABLED está apagado.',
 
     'purge.step': 'Un paso de la purga terminó (data: step, dry_run, found, deleted, seconds, note).',
     'purge.run': 'Resumen de una ejecución de la purga (data: steps, dry_run, found, deleted, seconds).',

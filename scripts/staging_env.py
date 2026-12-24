@@ -3,7 +3,7 @@
     python scripts/staging_env.py --source .env --out docker/.env.staging --db-out docker/.env.staging.db --allow-email yo@dominio.es
 
 Parte del `.env` real del servidor (para que el entorno de pruebas tenga la misma configuración: claves, plantillas, tiempos...) pero **quita todo
-lo que apunta fuera** (BD, Redis, Celery, almacén, subida de backups, SSL, recordatorios, purga) y lo sustituye por servicios propios con
+lo que apunta fuera** (BD, Redis, Celery, almacén, subida de backups, SSL, recordatorios, purga, sincronización de ficheros) y lo sustituye por servicios propios con
 contraseñas nuevas al azar. `docker/.env.staging` se monta sobre `/app/.env` de los contenedores (si no, `globals.py` cargaría con
 `override=True` el `.env` del servidor, que apunta a la BD del primario); `docker/.env.staging.db` solo lo ve el contenedor de la BD.
 """
@@ -21,7 +21,7 @@ DROP_EXACT = {
     'REMINDER_ENABLED', 'PURGE_ENABLED', 'EMAIL_TEST_MODE', 'TRUSTED_PROXIES',
     'FLASK_ENV', 'FLASK_DEBUG', 'FLASK_RUN_PORT', 'PORT', 'SERVER_NAME', 'TEST_PERFORMANCE',
 }
-DROP_PREFIXES = ('WAREHOUSE_', 'STAGING_', 'SSL_', 'DB_POOL_')
+DROP_PREFIXES = ('WAREHOUSE_', 'STAGING_', 'SSL_', 'DB_POOL_', 'FILE_SYNC_')
 
 LINE = re.compile(r'^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=')
 
@@ -82,6 +82,7 @@ def build(source_text, allow_emails='', port=5002, bind='127.0.0.1', reminders=F
         f'WAREHOUSE_DATABASE_URI=mysql+pymysql://{db_user}:{db_pw}@database:3306/booking_dw',
         f'REMINDER_ENABLED={"True" if reminders else "False"}',
         'PURGE_ENABLED=False',
+        'FILE_SYNC_ENABLED=False',
         'EMAIL_TEST_MODE=False',
         f'STAGING_PORT={int(port)}',
         f'STAGING_BIND={bind}',

@@ -168,8 +168,12 @@ class WorkGroupSchema(Schema):
     name = fields.Str(required=True, validate=validate.Length(min=3, max=45))
     description = fields.Str()
     local_id = fields.Str(required=True, dump_only=True)
+    active = fields.Bool(required=False)
     datetime_created = fields.DateTime(dump_only=True)
     datetime_updated = fields.DateTime(dump_only=True)
+
+class WorkGroupListParams(Schema):
+    include_inactive = fields.Bool(required=False, load_default=False)
    
 class WorkGroupListSchema(ListSchema):
     work_groups = fields.Nested(WorkGroupSchema, many=True, dump_only=True)
@@ -352,6 +356,21 @@ class FileSchema(Schema):
 class CommentSchema(Schema):
     comment = fields.Str(required=False)    
     
+class FileSyncParams(Schema):
+    dry_run = fields.Bool(required=False, load_default=False, description='Solo informa de lo que se haría; no escribe nada.')
+
+class FileSyncResultSchema(Schema):
+    dry_run = fields.Bool(dump_only=True)
+    status = fields.Str(dump_only=True, description='`done`, `skipped` (ya hay otra en marcha o modo de pruebas) o `failed`.')
+    note = fields.Str(dump_only=True, allow_none=True, description='Motivo: `already_running`, `staging`, `query_failed` o `empty_table`.')
+    checked = fields.Int(dump_only=True, description='Ficheros registrados revisados.')
+    unchanged = fields.Int(dump_only=True)
+    downloaded = fields.List(fields.Str(), dump_only=True, description='Faltaban y se han descargado.')
+    updated = fields.List(fields.Str(), dump_only=True, description='Habían cambiado y se han sustituido.')
+    removed = fields.List(fields.Str(), dump_only=True, description='Ya no están en la base de datos; movidos a la papelera.')
+    skipped = fields.List(fields.Dict(), dump_only=True, description='`{file, reason}`: `no_hash`, `recently_modified` o `unmanaged_path`.')
+    failed = fields.List(fields.Dict(), dump_only=True, description='`{file, reason}`: se conserva la copia local y se reintenta en la siguiente ejecución.')
+
 class BookingParams(Schema):
     date = fields.Date(required=False, description='Espefica una fecha para ver las reservas de todo el día.')
     datetime_init = fields.DateTime(required=False, description='Espefica una fecha y hora inicial para ver las reservas.')
