@@ -9,6 +9,7 @@ from models.booking import BookingModel
 from models.service import ServiceModel
 from models.service_booking import ServiceBookingModel
 from models.status import StatusModel
+from models.work_group import WorkGroupModel
 from models.worker import WorkerModel
 from tests.config_test import config_test, getUrl
 
@@ -43,15 +44,25 @@ class TestDeleteServiceWithPastBookings(TestCase):
             self.service_ids.append(res.json["id"])
 
         worker = WorkerModel(name="Barbero", last_name="Test")
+        worker.work_groups.append(WorkGroupModel.query.get(group.json["id"]))
         db.session.add(worker)
-        init = datetime.now() - timedelta(days=5)
-        booking = BookingModel(datetime_init=init, datetime_end=init + timedelta(minutes=60), client_name="Cliente Historico",
+        db.session.commit()
+        self.worker_id = worker.id
+        self.booking_id = self._booking(self.service_ids, days=-5, status="D")
+
+    def _booking(self, service_ids, days, status="C"):
+        init = datetime.now() + timedelta(days=days)
+        booking = BookingModel(datetime_init=init, datetime_end=init + timedelta(minutes=30 * len(service_ids)), client_name="Cliente Historico",
                                client_tlf="600123123", client_email="hist@test.com",
-                               status_id=StatusModel.query.filter_by(status="D").first().id, worker=worker,
-                               services=[ServiceModel.query.get(i) for i in self.service_ids])
+                               status_id=StatusModel.query.filter_by(status=status).first().id, worker_id=self.worker_id,
+                               services=[ServiceModel.query.get(i) for i in service_ids])
         db.session.add(booking)
         db.session.commit()
-        self.booking_id = booking.id
+        return booking.id
+
+    def _remove_worker_from_past_booking(self):
+        BookingModel.query.get(self.booking_id).worker_id = None
+        db.session.commit()
 
     def tearDown(self):
         db.session.remove()
@@ -77,3 +88,24 @@ class TestDeleteServiceWithPastBookings(TestCase):
         self.assertEqual(ServiceModel.query.count(), 0)
         self.assertEqual(ServiceBookingModel.query.count(), 0)
         self.assertIsNotNone(BookingModel.query.get(self.booking_id))
+
+    def test_delete_all_services_is_refused_with_pending_bookings(self):
+        booking_id = self._booking(self.service_ids, days=3)
+
+        res = self.client.delete(getUrl("service"), headers=self.fresh_auth)
+
+        self.assertEqual(res.status_code, 409)
+        db.session.expire_all()
+        self.assertEqual(ServiceModel.query.count(), 2)
+        self.assertEqual(len(BookingModel.query.get(booking_id).services), 2)
+
+    def test_delete_is_refused_if_a_booking_without_worker_would_lose_its_local(self):
+        first, second = self.service_ids
+        self._remove_worker_from_past_booking()
+
+        self.assertEqual(self.client.delete(getUrl("service"), headers=self.fresh_auth).status_code, 409)
+        self.assertEqual(self.client.delete(getUrl("service", first), headers=self.fresh_auth).status_code, 204)  # le queda otro servicio
+        self.assertEqual(self.client.delete(getUrl("service", second), headers=self.fresh_auth).status_code, 409)
+        self.assertEqual(self.client.delete(getUrl("service", second) + "?force=true", headers=self.fresh_auth).status_code, 409)
+        db.session.expire_all()
+        self.assertEqual([s.id for s in BookingModel.query.get(self.booking_id).services], [second])
