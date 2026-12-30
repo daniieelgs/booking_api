@@ -302,7 +302,10 @@ def createOrUpdateBooking(new_booking, local_id: int = None, bookingModel: Booki
     new_booking['services_ids'] = list(set(new_booking['services_ids']))
     new_booking['client_name'] = new_booking['client_name'].strip().title()
     
+    current_services_ids = set()  # los que la reserva ya tiene: los conserva aunque se hayan desactivado
+    
     if bookingModel:
+        current_services_ids = {service.id for service in bookingModel.services}
         if [service.id for service in bookingModel.services] == new_booking['services_ids'] and 'worker_id' not in new_booking:
             new_booking['worker_id'] = bookingModel.worker_id
     
@@ -345,6 +348,8 @@ def createOrUpdateBooking(new_booking, local_id: int = None, bookingModel: Booki
             if not service or service.work_group.local_id != local_id:
                 raise ServiceNotFoundException(id = service_id)
             if not force and not service.work_group.active:
+                raise ServiceNotFoundException(id = service_id)
+            if not force and not service.active and service.id not in current_services_ids:
                 raise ServiceNotFoundException(id = service_id)
             total_duration += service.duration
             

@@ -23,3 +23,11 @@ class WorkGroupModel(db.Model):
     local = db.relationship('LocalModel', back_populates='work_groups')
 
     __table_args__ = (UniqueConstraint('name', 'local_id', name='name'),)
+
+    include_inactive_services = False  # no es una columna: lo activa un listado con `include_inactive=true`
+
+    @property
+    def listed_services(self):
+        """Servicios que se muestran en los listados: solo los activos, salvo que se pidan también los inactivos."""
+        query = self.services if self.include_inactive_services else self.services.filter_by(active=True)
+        return query.all()

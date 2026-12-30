@@ -10,6 +10,7 @@ class ServiceModel(db.Model):
     price = db.Column(db.Float, nullable=False)
     work_group_id = db.Column(db.Integer, db.ForeignKey('work_group.id'), nullable=False)
     description = db.Column(db.Text)
+    active = db.Column(db.Boolean, nullable=False, default=True, server_default='1')  # inactivo: no se ofrece ni admite reservas nuevas
     datetime_created = db.Column(db.DateTime, nullable=True)
     datetime_updated = db.Column(db.DateTime, nullable=True)
     

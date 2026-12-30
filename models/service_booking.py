@@ -9,5 +9,5 @@ class ServiceBookingModel(db.Model):
     datetime_created = db.Column(db.DateTime, nullable=True)
     datetime_updated = db.Column(db.DateTime, nullable=True)
     
-    service = db.relationship('ServiceModel', backref='service_bookings')
+    service = db.relationship('ServiceModel', backref=db.backref('service_bookings', passive_deletes=True))  # sin esto, borrar un servicio usado daba 500
     booking = db.relationship('BookingModel', backref=db.backref('service_bookings', passive_deletes=True))  # la BD borra las filas (cascada, #220)
