@@ -17,8 +17,9 @@ from helpers.error.LocalError.LocalNotFoundException import LocalNotFoundExcepti
 from models.service import ServiceModel
 
 from models import LocalModel
+from models.booking import BookingModel
 from models.work_group import WorkGroupModel
-from schema import DeleteParams, ServiceSchema, ServiceWorkGroup, ServiceWorkGroupListSchema, UpdateParams
+from schema import DeleteParams, ServiceListParams, ServiceSchema, ServiceWorkGroup, ServiceWorkGroupListSchema, UpdateParams
 
 from datetime import datetime
 
@@ -34,20 +35,33 @@ def getAllServices(local_id, include_inactive=False):
 
     for wg in work_groups:
         for service in wg.services.all():
-            services.append(service)
+            if include_inactive or service.active:
+                services.append(service)
 
     return services
+
+ORPHANED_BOOKINGS_MESSAGE = 'Some past bookings without a worker only keep these services. Deactivate them instead of deleting them.'
+
+def leavesBookingsWithoutLocal(services):
+    """Una reserva sin peluquero solo pertenece a su local a través de sus servicios: si se borran todos, la purga y las solicitudes de privacidad
+    dejan de verla y sus datos personales se conservarían sin plazo."""
+    ids = [service.id for service in services]
+    return BookingModel.query.filter(BookingModel.worker_id.is_(None),
+                                     BookingModel.services.any(ServiceModel.id.in_(ids)),
+                                     ~BookingModel.services.any(ServiceModel.id.notin_(ids))).first() is not None
 
 @blp.route('local/<string:local_id>')
 class AllServices(MethodView):
 
+    @blp.arguments(ServiceListParams, location='query')
     @blp.response(404, description='El local no existe.')
     @blp.response(200, ServiceWorkGroupListSchema)
-    def get(self, local_id):
+    def get(self, params, local_id):
         """
         Devuelve todos los datos públicos de servicios de un local.
+        Por defecto solo devuelve los activos de grupos activos (`include_inactive=true` para incluir los inactivos).
         """
-        services = getAllServices(local_id)
+        services = getAllServices(local_id, include_inactive=params['include_inactive'])
         return {'services': services, "total": len(services)}
     
 @blp.route('<int:service_id>')
@@ -72,6 +86,9 @@ class ServiceById(MethodView):
     def put(self, params, service_data, service_id):
         """
         Actualiza los datos del servicio.
+
+        Con `active: false` se desactiva: deja de mostrarse y no admite reservas nuevas, pero las reservas que ya lo tienen lo conservan y se pueden
+        modificar. Con `active: true` se vuelve a activar. Cuando no le queden reservas pendientes o confirmadas se puede eliminar.
         """
         service = ServiceModel.query.get_or_404(service_id)
         
@@ -130,6 +147,7 @@ class ServiceById(MethodView):
     @blp.arguments(DeleteParams, location='query')
     @blp.response(404, description='El servicio no existe.')
     @blp.response(403, description='No tienes permisos para eliminar este servicio.')
+    @blp.response(409, description='El servicio tiene reservas pendientes o confirmadas, o hay reservas antiguas sin peluquero que solo tienen este servicio.')
     @blp.response(204, description='El servicio ha sido eliminado.')
     @jwt_required(fresh=True)
     @ownerOnly
@@ -151,7 +169,11 @@ class ServiceById(MethodView):
             
             if not force and bookings:
                 abort(409, message = 'The service has bookings.')
-            elif force and bookings:
+            
+            if leavesBookingsWithoutLocal([service]):
+                abort(409, message = ORPHANED_BOOKINGS_MESSAGE)
+            
+            if force and bookings:
                 for booking in bookings:
                     cancelBooking(booking, params['comment'] if 'comment' in params else None) #TODO add comment
             
@@ -206,6 +228,7 @@ class Service(MethodView):
         return service
     
     @blp.response(404, description='El local no existe.')
+    @blp.response(409, description='Hay reservas pendientes o confirmadas, o reservas antiguas sin peluquero que solo tienen estos servicios.')
     @blp.response(204, description='Servicios eliminados.')
     @jwt_required(fresh=True)
     @ownerOnly
@@ -214,7 +237,16 @@ class Service(MethodView):
         Elimina todos los servicios de un local. Requiere token de acceso.
         """
         try:
-            deleteAndCommit(*getAllServices(get_jwt_identity(), include_inactive=True))
+            services = getAllServices(get_jwt_identity(), include_inactive=True)
+            
+            bookings = getBookings(get_jwt_identity(), datetime_init=DATETIME_NOW, datetime_end=None, status=[CONFIRMED_STATUS, PENDING_STATUS])
+            if any(booking.services for booking in bookings):
+                abort(409, message = 'The services have bookings.')
+            
+            if leavesBookingsWithoutLocal(services):
+                abort(409, message = ORPHANED_BOOKINGS_MESSAGE)
+            
+            deleteAndCommit(*services)
             return {}
         except SQLAlchemyError as e:
             log_exception()

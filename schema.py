@@ -161,8 +161,13 @@ class ServiceSchema(Schema):
     duration = fields.Int(required=True, validate=validate.Range(min=0))
     price = fields.Float(required=True, validate=validate.Range(min=0))
     work_group = fields.Int(required=True, load_only=True)
+    active = fields.Bool(required=False, metadata={'description': '`false`: no se muestra en los listados ni admite reservas nuevas. Si se omite al actualizar, no cambia.'})
     datetime_created = fields.DateTime(dump_only=True)
     datetime_updated = fields.DateTime(dump_only=True)
+
+class ServiceListParams(Schema):
+    include_inactive = fields.Bool(required=False, load_default=False)
+
 class WorkGroupSchema(Schema):
     id = fields.Int(required=True, dump_only=True)
     name = fields.Str(required=True, validate=validate.Length(min=3, max=45))
@@ -210,7 +215,7 @@ class WorkGroupWorkerListSchema(ListSchema):
     work_groups = fields.Nested(WorkGroupWorkerSchema, many=True, dump_only=True)
 
 class WorkGroupServiceSchema(WorkGroupSchema):
-    services = fields.Nested(ServiceSchema, many=True, dump_only=True)
+    services = fields.Nested(ServiceSchema, many=True, dump_only=True, attribute='listed_services')
     
 class WorkGroupServiceListSchema(ListSchema):
     work_groups = fields.Nested(WorkGroupServiceSchema, many=True, dump_only=True)

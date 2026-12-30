@@ -5,7 +5,7 @@ from helpers.DatetimeHelper import DATETIME_NOW
 from helpers.error.LocalError.LocalNotFoundException import LocalNotFoundException
 from models import WorkGroupModel
 from models.local import LocalModel
-from schema import DeleteParams, PublicWorkGroupWorkerListSchema, PublicWorkGroupWorkerSchema, WorkGroupListParams, WorkGroupListSchema, WorkGroupSchema, WorkGroupServiceListSchema, WorkGroupServiceSchema, WorkGroupWorkerListSchema, WorkGroupWorkerSchema
+from schema import DeleteParams, ServiceListParams, PublicWorkGroupWorkerListSchema, PublicWorkGroupWorkerSchema, WorkGroupListParams, WorkGroupListSchema, WorkGroupSchema, WorkGroupServiceListSchema, WorkGroupServiceSchema, WorkGroupWorkerListSchema, WorkGroupWorkerSchema
 from db import db, addAndCommit, deleteAndCommit, rollback
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from helpers.security import ownerOnly
@@ -80,9 +80,11 @@ class WorkGroupServicesGetAll(MethodView):
     def get(self, params, local_id):
         """
         Devuelve todos los datos públicos de los grupos de trabajo de un local con sus servicios.
-        Por defecto solo devuelve los activos (`include_inactive=true` para incluir inactivos).
+        Por defecto solo devuelve los grupos y servicios activos (`include_inactive=true` para incluir inactivos).
         """
         wg = _get_local_work_groups(local_id, include_inactive=params['include_inactive'])
+        for work_group in wg:
+            work_group.include_inactive_services = params['include_inactive']
 
         return {"work_groups": wg, "total": len(wg)}
     
@@ -149,13 +151,17 @@ class WorkGroupWorkerByID(MethodView):
 @blp.route('/<int:work_group_id>/services')
 class WorkGroupServicesByID(MethodView):
 
+    @blp.arguments(ServiceListParams, location='query')
     @blp.response(404, description='El grupo de trabajo no existe.')
     @blp.response(200, WorkGroupServiceSchema)
-    def get(self, work_group_id):
+    def get(self, params, work_group_id):
         """
         Devuelve los datos públicos de un grupo de trabajo identificado por ID con sus servicios.
+        Por defecto solo devuelve los servicios activos (`include_inactive=true` para incluir inactivos).
         """
-        return WorkGroupModel.query.get_or_404(work_group_id)
+        work_group = WorkGroupModel.query.get_or_404(work_group_id)
+        work_group.include_inactive_services = params['include_inactive']
+        return work_group
 
 @blp.route('/<int:work_group_id>')
 class WorkGroupByID(MethodView):
