@@ -6,7 +6,7 @@
     2. Un servicio inactivo no sale en `GET /service/local/{local_id}`, `GET /work_group/local/{local_id}/services`, `GET /work_group/{id}/services` ni en los grupos de los endpoints de peluqueros. La web no necesita cambios.
     3. **El backoffice debe listar con `include_inactive=true`** (en los tres primeros) para ver los inactivos y poder reactivarlos o eliminarlos. En `/service/local` y `/work_group/local/.../services` incluye también los grupos inactivos.
     4. Reservar un servicio inactivo devuelve `404`, igual que uno que no existe. El personal tampoco puede; la dueña solo con `force=true`. Las reservas que ya lo tenían lo conservan y se pueden modificar.
-    5. `DELETE /service/{id}` sigue respondiendo `409` mientras tenga reservas pendientes o confirmadas sin terminar. **Arreglado:** borrar un servicio usado por reservas ya terminadas respondía `500`; ahora lo elimina y esas reservas dejan de mostrarlo (y de sumar su precio).
+    5. `DELETE /service/{id}` sigue respondiendo `409` mientras tenga reservas pendientes o confirmadas sin terminar. **Arreglado:** borrar un servicio usado por reservas ya terminadas respondía `500`; ahora lo elimina y esas reservas dejan de mostrarlo (y de sumar su precio). Sigue respondiendo `409` si alguna reserva antigua sin peluquero solo tiene ese servicio (se perdería de qué local es): se deja desactivado. `DELETE /service` (todos) responde `409` con reservas pendientes o confirmadas.
     6. Requiere `docs/migrations/service-M1-active.sql` antes de desplegar.
 
 - **Protección ante ráfagas de peticiones** (#322; v1.10.0; ver `docs/rate-limits.md`) :
