@@ -239,6 +239,7 @@ CREATE TABLE service (
     price DOUBLE NOT NULL,
     work_group_id INT NOT NULL,
     description MEDIUMTEXT,
+    active TINYINT(1) NOT NULL DEFAULT 1,
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL,
     FOREIGN KEY (work_group_id) REFERENCES work_group(id) ON DELETE CASCADE,

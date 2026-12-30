@@ -18,7 +18,7 @@ from models.service import ServiceModel
 
 from models import LocalModel
 from models.work_group import WorkGroupModel
-from schema import DeleteParams, ServiceSchema, ServiceWorkGroup, ServiceWorkGroupListSchema, UpdateParams
+from schema import DeleteParams, ServiceListParams, ServiceSchema, ServiceWorkGroup, ServiceWorkGroupListSchema, UpdateParams
 
 from datetime import datetime
 
@@ -34,20 +34,23 @@ def getAllServices(local_id, include_inactive=False):
 
     for wg in work_groups:
         for service in wg.services.all():
-            services.append(service)
+            if include_inactive or service.active:
+                services.append(service)
 
     return services
 
 @blp.route('local/<string:local_id>')
 class AllServices(MethodView):
 
+    @blp.arguments(ServiceListParams, location='query')
     @blp.response(404, description='El local no existe.')
     @blp.response(200, ServiceWorkGroupListSchema)
-    def get(self, local_id):
+    def get(self, params, local_id):
         """
         Devuelve todos los datos públicos de servicios de un local.
+        Por defecto solo devuelve los activos de grupos activos (`include_inactive=true` para incluir los inactivos).
         """
-        services = getAllServices(local_id)
+        services = getAllServices(local_id, include_inactive=params['include_inactive'])
         return {'services': services, "total": len(services)}
     
 @blp.route('<int:service_id>')
@@ -72,6 +75,9 @@ class ServiceById(MethodView):
     def put(self, params, service_data, service_id):
         """
         Actualiza los datos del servicio.
+
+        Con `active: false` se desactiva: deja de mostrarse y no admite reservas nuevas, pero las reservas que ya lo tienen lo conservan y se pueden
+        modificar. Con `active: true` se vuelve a activar. Cuando no le queden reservas pendientes o confirmadas se puede eliminar.
         """
         service = ServiceModel.query.get_or_404(service_id)
         
