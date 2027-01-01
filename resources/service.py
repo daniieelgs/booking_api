@@ -89,6 +89,8 @@ class ServiceById(MethodView):
 
         Con `active: false` se desactiva: deja de mostrarse y no admite reservas nuevas, pero las reservas que ya lo tienen lo conservan y se pueden
         modificar. Con `active: true` se vuelve a activar. Cuando no le queden reservas pendientes o confirmadas se puede eliminar.
+
+        Cambiar el precio no afecta a las reservas ya creadas: conservan el que tenían al reservar.
         """
         service = ServiceModel.query.get_or_404(service_id)
         

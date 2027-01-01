@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 from db import db
 from helpers import WarehouseEtl
 from helpers.WarehouseEtl import create_schema, run_etl, verified_booking_ids
-from helpers.WarehouseSchema import (fact_booking, fact_booking_service, fact_reminder, dim_client, etl_state, personal_columns, sum_capacity_day,
+from helpers.WarehouseSchema import (fact_booking, fact_booking_service, fact_reminder, dim_client, dim_service, etl_state, personal_columns, sum_capacity_day,
                                      sum_client_month, sum_consent_day, sum_day, sum_hour, sum_origin_day, sum_period_clients, sum_reminder_day,
                                      sum_service_day, sum_service_pair_day, sum_status_day, sum_worker_service_day, warehouse_metadata)
 from models.booking import BookingModel
@@ -181,13 +181,27 @@ class TestIncremental(EtlTestCase):
         row = self.fact(b)
         self.assertEqual((row.status, float(row.price), row.duration_min), ('D', 15.0, 30))
 
-    def test_an_open_booking_follows_the_current_catalog(self):
-        b = self.book(status=CONFIRMED)
-        self.etl()
+    def _raise_price_and_reprocess(self, booking_id):
         db.session.query(ServiceModel).filter_by(id=self.service[A]).update({'price': 20.0})
         db.session.commit()
-        self.touch(b, T0 + datetime.timedelta(hours=2))
+        self.touch(booking_id, T0 + datetime.timedelta(hours=2))
         self.etl()
+
+    def test_an_open_booking_keeps_the_price_it_was_booked_with(self):
+        b = self.book(status=CONFIRMED)
+        self.etl()
+        self._raise_price_and_reprocess(b)
+        self.assertEqual(float(self.fact(b).price), 15.0)
+        self.assertEqual([float(r[0]) for r in self.q(select(fact_booking_service.c.price).where(fact_booking_service.c.booking_id == b))], [15.0])
+        # la dimensión sí lleva el precio vigente del catálogo
+        self.assertEqual(float(self.q(select(dim_service.c.price).where(dim_service.c.service_id == self.service[A]))[0][0]), 20.0)
+
+    def test_a_line_without_stored_price_follows_the_current_catalog(self):
+        b = self.book(status=CONFIRMED)
+        db.session.query(ServiceBookingModel).filter_by(booking_id=b).update({'price': None})
+        db.session.commit()
+        self.etl()
+        self._raise_price_and_reprocess(b)
         self.assertEqual(float(self.fact(b).price), 20.0)
 
     def test_moving_a_booking_to_another_day_rebuilds_both_days(self):

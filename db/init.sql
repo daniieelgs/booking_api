@@ -508,6 +508,7 @@ CREATE TABLE service_booking (
     id INT PRIMARY KEY AUTO_INCREMENT,
     service_id INT NOT NULL,
     booking_id INT NOT NULL,
+    price DOUBLE NULL,
     datetime_created DATETIME NOT NULL,
     datetime_updated DATETIME NOT NULL,
     FOREIGN KEY (service_id) REFERENCES service(id) ON DELETE CASCADE,
@@ -572,6 +573,7 @@ FOR EACH ROW
 BEGIN
     SET NEW.datetime_created = NOW();
     SET NEW.datetime_updated = NOW();
+    SET NEW.price = COALESCE(NEW.price, (SELECT price FROM service WHERE id = NEW.service_id));
 END $$
 
 CREATE TRIGGER before_insert_service

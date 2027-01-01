@@ -50,6 +50,9 @@ class BookingModel(db.Model):
         back_populates='bookings',
         overlaps="booking,service_bookings,service"
     )
+    # Líneas de la reserva, solo para leer el precio guardado (#340). `viewonly` y aparte del backref `service_bookings`: cargarlas no hace que el ORM
+    # intente tocarlas al borrar o modificar la reserva.
+    booked_lines = db.relationship('ServiceBookingModel', viewonly=True)
     worker = db.relationship('WorkerModel', back_populates='bookings')
     staff_creation = db.relationship('BookingStaffCreationModel', back_populates='booking', uselist=False, cascade='all, delete-orphan',
                                      passive_deletes=True, lazy='selectin')  # una consulta por lote al listar, no una por reserva
@@ -83,6 +86,13 @@ class BookingModel(db.Model):
     #         return None
         
     @property
+    def booked_prices(self):
+        """`{service_id: precio}` de la reserva: el guardado al reservar y, si la línea no lo tiene, el vigente (#340)."""
+        stored = {line.service_id: line.price for line in self.booked_lines if line.price is not None}
+        return {service.id: stored.get(service.id, service.price) for service in self.services}
+
+    @property
     def total_price(self):
-        # Suma sobre `services` (que el listado ya trae cargado), no sobre `service_bookings`: así no hay una consulta más por reserva
-        return sum(service.price for service in self.services)
+        # `services` y `booked_lines` llegan ya cargados en el listado: no hay una consulta más por reserva
+        prices = self.booked_prices
+        return sum(prices[service.id] for service in self.services)

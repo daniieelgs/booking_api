@@ -1,6 +1,12 @@
 
 # Endpoint changelog
 
+- **Precio por reserva** (#340; v1.12.0; sin cambios de contrato, el frontend no necesita cambios):
+    1. `services[].price` y `total_price` de una reserva son los del momento de reservar: cambiar el precio de un servicio ya no cambia las reservas creadas. Vale para todas las respuestas con reservas (`/booking`, sus listados, `GET /client/{id}`), los emails, el informe de privacidad y las estadísticas.
+    2. Cambiar fecha, hora o peluquero conserva el precio; un servicio añadido al modificar la reserva entra al precio vigente.
+    3. Los endpoints de `/service` y `/work_group` siguen devolviendo el precio vigente del catálogo.
+    4. Requiere `docs/migrations/prices-M1-service-booking-price.sql` y `prices-M2-backfill.sql` antes de desplegar; después, una vez, `scripts/fix_frozen_prices.py` corrige el almacén.
+
 - **Desactivar servicios** (v1.11.0; **el backoffice necesita cambios para usarlo**) :
     1. Los servicios ganan el campo **`active`** (`true` por defecto). Se cambia con `PUT /service/{id}` enviando el servicio completo más `"active": false` o `true`; si se omite, no cambia.
     2. Un servicio inactivo no sale en `GET /service/local/{local_id}`, `GET /work_group/local/{local_id}/services`, `GET /work_group/{id}/services` ni en los grupos de los endpoints de peluqueros. La web no necesita cambios.
