@@ -274,7 +274,8 @@ def history(local_id: str, client_id: int, workers: Sequence[int], limit: int = 
     services: Dict[int, List[dict]] = {}
     if ids:
         for booking_id, service_id, name, price in (ServiceBookingModel.query.join(ServiceModel, ServiceModel.id == ServiceBookingModel.service_id)
-                                                    .with_entities(ServiceBookingModel.booking_id, ServiceModel.id, ServiceModel.name, ServiceModel.price)
+                                                    .with_entities(ServiceBookingModel.booking_id, ServiceModel.id, ServiceModel.name,
+                                                                   func.coalesce(ServiceBookingModel.price, ServiceModel.price))  # el precio al reservar (#340)
                                                     .filter(ServiceBookingModel.booking_id.in_(ids)).all()):
             services.setdefault(booking_id, []).append({'id': service_id, 'name': name, 'price': price})
     worker_names = {w.id: w for w in WorkerModel.query.filter(WorkerModel.id.in_({b.worker_id for b in page if b.worker_id})).all()} if page else {}

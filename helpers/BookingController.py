@@ -80,8 +80,8 @@ def getBookings(local_id, datetime_init, datetime_end, status = None, worker_id 
     
     bookings_query = getBookingsQuery(local_id, datetime_init=datetime_init, datetime_end=datetime_end)
 
-    # Servicios de todas las reservas en UNA consulta (selectin) en vez de una por reserva: un mes con ~500 reservas pasó de ~950 consultas a unas 10
-    bookings_query = bookings_query.options(selectinload(BookingModel.services))
+    # Servicios (y el precio de cada línea) de todas las reservas en UNA consulta (selectin) cada uno, en vez de una por reserva: un mes con ~500 reservas pasó de ~950 consultas a unas 10
+    bookings_query = bookings_query.options(selectinload(BookingModel.services), selectinload(BookingModel.booked_lines))
 
     status_ids = [StatusModel.query.filter(StatusModel.status == s).first().id for s in status] if status else None
 

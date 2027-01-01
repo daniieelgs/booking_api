@@ -23,3 +23,5 @@ telemetry-M2-views.sql
 work-group-M1-active.sql
 service-M1-active.sql
 files-M1-sync.sql
+prices-M1-service-booking-price.sql
+prices-M2-backfill.sql

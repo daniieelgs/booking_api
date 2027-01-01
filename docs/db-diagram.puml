@@ -180,6 +180,7 @@ entity "service_booking" as service_booking {
     --
     * service_id : INT <<FK>>
     * booking_id : INT <<FK>>
+    * price : DOUBLE  <color:#777777>// precio al reservar; NULL = el vigente</color>
     * datetime_created, datetime_updated
 }
 

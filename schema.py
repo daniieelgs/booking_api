@@ -269,7 +269,19 @@ class PublicBookingPatchSchema(Schema):
     datetime_end = fields.DateTime(required=True, dump_only=True)
     worker = fields.Nested(PublicWorkerSchema(), dump_only=True)    
 
-class BookingSchema(PublicBookingSchema):
+class BookedPricesMixin:
+    """`services[].price` de una reserva es el precio con el que se reservó, no el vigente del catálogo (#340)."""
+
+    @post_dump(pass_original=True)
+    def apply_booked_prices(self, data, original, **kwargs):
+        prices = getattr(original, 'booked_prices', None)
+        if prices:
+            for service in data.get('services') or []:
+                if service.get('id') in prices:
+                    service['price'] = prices[service['id']]
+        return data
+
+class BookingSchema(BookedPricesMixin, PublicBookingSchema):
     client_name = fields.Str(required=True, validate=validate.Length(min=3, max=45))
     client_email = fields.Str(required=True, validate=validate.Email())
     client_tlf = fields.Str(required=True, validate=validate.Length(min=9, max=13))
@@ -287,7 +299,7 @@ class BookingSchema(PublicBookingSchema):
 class BookingCreateSchema(BookingSchema):
     reminder_opt_in = fields.Bool(required=False, load_only=True, description='Estado de la casilla de recordatorios: `true` acepta, `false` rechaza de forma explícita. Si se omite, no se registra decisión y no se enviarán recordatorios. El texto de la casilla se obtiene en `GET /reminder/local/{local_id}/consent`.')
 
-class WorkerBookingSchema(PublicBookingSchema):
+class WorkerBookingSchema(BookedPricesMixin, PublicBookingSchema):
     client_name = fields.Str(required=True, validate=validate.Length(min=3, max=45))
     comment = fields.Str()
     datetime_created = fields.DateTime(dump_only=True)
@@ -302,7 +314,7 @@ class WorkerBookingSchema(PublicBookingSchema):
     client_email = fields.Str(dump_only=True, description='Correo del cliente. El peluquero lo ve solo en sus propias reservas (decisión del 13/12/2026, #267).')
     client_tlf = fields.Str(dump_only=True, description='Teléfono del cliente. El peluquero lo ve solo en sus propias reservas (decisión del 13/12/2026, #267).')
 
-class BookingPatchSchema(PublicBookingPatchSchema):
+class BookingPatchSchema(BookedPricesMixin, PublicBookingPatchSchema):
     client_name = fields.Str(required=False, validate=validate.Length(min=3, max=45))
     client_email = fields.Str(required=False, validate=validate.Email())
     client_tlf = fields.Str(required=False, validate=validate.Length(min=9, max=13))
