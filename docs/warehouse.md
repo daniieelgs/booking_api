@@ -42,7 +42,7 @@ Otro esquema, `booking_dw`, en la **misma MariaDB** del primario (los dos servid
 | `fact_booking_service` | reserva y servicio | importe y minutos por servicio; de aquí salen los servicios que se reservan juntos |
 | `fact_reminder` | un recordatorio | `local_id`, `booking_id`, fecha, canal, estado (enviado, fallido, baja…) |
 
-El precio y la duración se **congelan al cerrar la reserva** (estado `D`/`X`) con el catálogo vigente en ese momento: un cambio posterior de tarifa no reescribe el histórico. La casilla de recordatorios se copia a `fact_booking` porque `reminder_consent` se borra con su reserva.
+El precio de cada servicio es el que guarda la línea de la reserva (`service_booking.price`, el del momento de reservar, #340); `dim_service` lleva el vigente. El precio y la duración del hecho se **congelan al cerrar la reserva** (estado `D`/`X`/`N`): un cambio posterior no reescribe el histórico. Si el ETL copió un precio nuevo antes de existir la columna, `scripts/fix_frozen_prices.py --since <instante UTC del cambio> --dry-run` lo muestra y sin `--dry-run` lo corrige. La casilla de recordatorios se copia a `fact_booking` porque `reminder_consent` se borra con su reserva.
 
 **Dimensiones:** `dim_service` y `dim_worker` (nombre y precio vigentes; el nombre del trabajador es del empleado, no del cliente) y `dim_client` (`client_ref`, primera y última reserva activa, **sin** nombre ni teléfono). El local, la fecha y el estado no necesitan tabla propia: `local_id` va en todas las filas, el día, la hora y el día de la semana se guardan en el hecho y el estado es una letra.
 

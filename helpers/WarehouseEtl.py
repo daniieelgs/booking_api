@@ -11,7 +11,8 @@ Propiedades que se mantienen:
   y una pausa entre lotes. No bloquea `booking`.
 - **Sin datos personales.** Se lee `client_id` pero nunca nombre, teléfono, correo ni comentario (ni siquiera se seleccionan). El único
   vínculo con una persona es `client_ref` (= `client.id`).
-- **Precio y duración se congelan** cuando la reserva se cierra (`D` o `X`): mientras está `P` o `C` se copian del catálogo vigente.
+- **Precio:** el guardado en cada línea de la reserva (`service_booking.price`, #340). **Precio y duración se congelan** en el hecho cuando la
+  reserva se cierra (`D`, `X` o `N`).
 - **Verificación para borrar** (#220): `verified_booking_ids` dice qué reservas ya tienen su hecho copiado y coincidente.
 - **`dry_run=True` solo cuenta** lo pendiente; no escribe nada.
 
@@ -250,10 +251,13 @@ def _process_bookings(conn, catalog: _Catalog, rows, stats: EtlStats):
     catalog.load_workers({r.worker_id for r in rows if r.worker_id})
 
     services_of: Dict[int, List[int]] = defaultdict(list)
+    booked_price: Dict[Tuple[int, int], float] = {}
     for chunk in _chunks(ids):
-        for booking_id, service_id in (db.session.query(ServiceBookingModel.booking_id, ServiceBookingModel.service_id)
-                                       .filter(ServiceBookingModel.booking_id.in_(chunk)).order_by(ServiceBookingModel.id).all()):
+        for booking_id, service_id, price in (db.session.query(ServiceBookingModel.booking_id, ServiceBookingModel.service_id, ServiceBookingModel.price)
+                                              .filter(ServiceBookingModel.booking_id.in_(chunk)).order_by(ServiceBookingModel.id).all()):
             services_of[booking_id].append(service_id)
+            if price is not None:
+                booked_price[(booking_id, service_id)] = float(price)
     catalog.load_services({s for ss in services_of.values() for s in ss})
 
     consent: Dict[int, bool] = {}
@@ -295,13 +299,15 @@ def _process_bookings(conn, catalog: _Catalog, rows, stats: EtlStats):
         if frozen:
             price, duration = float(old.price), int(old.duration_min)
         else:
-            price = round(sum(catalog.service(s)[2] for s in service_ids if catalog.service(s)), 2)
+            # El precio es el de la línea (#340); `dim_service` guarda el vigente del catálogo.
+            price = round(sum(booked_price.get((r.id, s), catalog.service(s)[2]) for s in service_ids if catalog.service(s)), 2)
             duration = minutes
             replace_services.append(r.id)
             for sid in service_ids:
                 info = catalog.service(sid)
                 if info:
-                    service_rows.append({'local_id': local_id, 'booking_id': r.id, 'service_id': sid, 'price': round(info[2], 2), 'minutes': info[3]})
+                    service_rows.append({'local_id': local_id, 'booking_id': r.id, 'service_id': sid,
+                                         'price': round(booked_price.get((r.id, sid), info[2]), 2), 'minutes': info[3]})
                     dims_services.add(sid)
         lead = None
         if r.datetime_created and r.datetime_created < r.datetime_init:

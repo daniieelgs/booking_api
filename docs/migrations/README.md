@@ -82,6 +82,15 @@ Aditivas e idempotentes; solo crean tablas y vistas nuevas. **Antes de activar `
 
 Aditivo. **Va antes de desplegar el código** (el modelo lee las dos columnas y la BD es compartida). Puesta en marcha en `docs/file-sync.md`.
 
+## Precio por reserva (#340)
+
+| Fichero | Contenido | Depende de |
+|---|---|---|
+| `prices-M1-service-booking-price.sql` | `service_booking.price` (admite NULL) y el disparador `before_insert_service_booking`, que lo rellena | — |
+| `prices-M2-backfill.sql` | precio de las líneas anteriores (arreglo de datos de una vez para los cambios del 01/01/2027) | M1 |
+
+Aditivas. **Van antes de desplegar el código** (el modelo lee la columna y la BD es compartida). Antes de M2, las comprobaciones de su cabecera: un cambio de precio posterior que no esté en el fichero quedaría mal rellenado. M1 crea un disparador: aplicar con una cuenta con permiso `TRIGGER`.
+
 ## Orden de aplicación
 
 `order.txt` lista todas las migraciones en el orden en que se aplican; lo usa `scripts/staging.sh` para ensayarlas sobre una réplica de producción (`docs/staging.md`) y `tests/unit/test_staging.py` falla si un `.sql` nuevo no está en la lista.

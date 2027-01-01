@@ -126,11 +126,11 @@ CLIENT_DATA_MAP: Dict[str, ClientDataEntry] = {e.table: e for e in (
         inactivity=Rule(Action.NOT_APPLICABLE, reason='Sin datos personales; ya purgado a los 90 días.')),
     ClientDataEntry(
         table='service_booking',
-        description='Servicios de una reserva (union). Solo enlaza la reserva con el servicio.',
+        description='Servicios de una reserva (union). Enlaza la reserva con el servicio y guarda su precio al reservar.',
         locate=Locate('booking', ('booking_id',)),
         columns=(),
         links=('booking_id',),
-        export=('service_id',),
+        export=('service_id', 'price'),
         separation=Rule(Action.DELETE, reason='Se borra con su reserva. Se va por cascada (`ON DELETE CASCADE`, #220) y el borrado la elimina además a mano.'),
         erase=Rule(Action.DELETE, reason='Se borra con su reserva (mismo motivo que a los 18 meses).'),
         inactivity=Rule(Action.NOT_APPLICABLE, reason='Sin datos personales.')),
